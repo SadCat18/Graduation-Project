@@ -144,18 +144,19 @@ test('fills the gap before read, respects scrolling during GET and retries on re
   expect(await rows.locator('.message-bubble p').allTextContents()).toEqual(history.slice(30).map(m => m.content))
   await page.screenshot({ path: info.outputPath('burst-31.png') })
 
-  const pending = Promise.withResolvers()
-  const release = Promise.withResolvers()
+  let notifyPending, resumeRequest
+  const pending = new Promise(resolve => { notifyPending = resolve })
+  const release = new Promise(resolve => { resumeRequest = resolve })
   await page.route('**' + thread + '/messages?size=30', async route => {
-    pending.resolve()
-    await release.promise
+    notifyPending()
+    await release
     await route.fallback()
   }, { times: 1 })
   append(1)
   await page.clock.fastForward(10000)
-  await pending.promise
+  await pending
   await scroller.evaluate(el => { el.scrollTop = 0 })
-  release.resolve()
+  resumeRequest()
   await expect(rows).toHaveCount(62)
   await expect(page.getByRole('button', { name: '有新消息' })).toBeVisible()
   expect(await scroller.evaluate(el => el.scrollTop)).toBe(0)
