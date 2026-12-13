@@ -56,6 +56,7 @@ services:
         condition: service_healthy
     environment:
       SERVER_PORT: 8080
+      PRIVATE_MESSAGE_DIR: /app/private-messages
       DB_URL: ${DB_URL:-jdbc:mysql://mysql:3306/${MYSQL_DATABASE}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true}
       DB_USERNAME: ${DB_USERNAME:-${MYSQL_USER}}
       DB_PASSWORD: ${DB_PASSWORD:-${MYSQL_PASSWORD}}
@@ -91,6 +92,7 @@ services:
       AI_MODEL_COACH_CHAT: ${AI_MODEL_COACH_CHAT:-doubao-seed-evolving}
     volumes:
       - ../../upload:/app/upload
+      - private_messages:/app/private-messages
 
   frontend:
     build:
@@ -113,3 +115,4 @@ services:
 volumes:
   mysql_data:
   redis_data:
+  private_messages:

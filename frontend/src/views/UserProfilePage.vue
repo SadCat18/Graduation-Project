@@ -38,7 +38,7 @@
             <button class="follow-button" type="button" @click="copyProfileLink">复制主页链接</button>
           </template>
           <template v-else>
-            <button class="message-button" type="button" :disabled="actionLoading" @click="startConversation">私信</button>
+            <button v-if="!isLoggedIn || getRole() === 'USER'" class="message-button" type="button" :disabled="actionLoading" @click="startConversation">私信</button>
             <button class="follow-button" type="button" :disabled="actionLoading" @click="toggleFollow">
               {{ followStatus?.following ? (followStatus?.mutual ? '互相关注' : '已关注') : '关注' }}
             </button>
@@ -166,7 +166,7 @@
 
       <Transition name="mobile-actions">
         <div v-if="showMobileActions && !isSelf" class="mobile-profile-actions" aria-label="用户快捷操作">
-          <button class="message-button" type="button" :disabled="actionLoading" @click="startConversation">私信</button>
+          <button v-if="!isLoggedIn || getRole() === 'USER'" class="message-button" type="button" :disabled="actionLoading" @click="startConversation">私信</button>
           <button class="follow-button" type="button" :disabled="actionLoading" @click="toggleFollow">
             {{ followStatus?.following ? '已关注' : '关注' }}
           </button>
@@ -184,7 +184,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
 import { api } from '../api'
-import { getToken } from '../utils/auth'
+import { getRole, getToken } from '../utils/auth'
 import { localImageFallback } from '../utils/imageFallback'
 import { normalizeMediaUrl } from '../utils/url'
 

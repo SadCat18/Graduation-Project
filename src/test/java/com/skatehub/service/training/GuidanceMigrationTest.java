@@ -28,7 +28,7 @@ class GuidanceMigrationTest {
   db.update("insert into tb_user_training_plan(user_plan_id,user_id,plan_id,status,completed_days) values(94,91,92,'COMPLETED',1)");
   db.update("insert into tb_user_training_record(record_id,user_plan_id,task_id,user_id,practice_minutes,exp_awarded) values(95,94,93,91,15,8)");
   String record=db.queryForMap("select * from tb_user_training_record where record_id=95").toString();
-  var result=Flyway.configure().dataSource(ds).load().migrate();assertThat(result.migrationsExecuted).isEqualTo(3);
+  var result=Flyway.configure().dataSource(ds).target("13").load().migrate();assertThat(result.migrationsExecuted).isEqualTo(3);
   assertThat(db.queryForMap("select * from tb_user_training_record where record_id=95").toString()).isEqualTo(record);
   assertThat(db.queryForObject("select mode from tb_user_training_plan where user_plan_id=94",String.class)).isEqualTo("LEGACY");
   assertThat(db.queryForObject("select plan_id from tb_user_training_plan where user_plan_id=94",Long.class)).isEqualTo(92);
@@ -37,6 +37,6 @@ class GuidanceMigrationTest {
   assertThatThrownBy(()->db.update("insert into tb_user_training_record(user_plan_id,task_id,user_id) values(94,93,91)")).isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
   assertThatThrownBy(()->db.update("insert into tb_user_training_plan(user_id,plan_id,mode) values(91,null,'LEGACY')")).isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
   assertThatThrownBy(()->db.update("insert into tb_user_training_plan(user_id,plan_id,mode) values(91,0,'GUIDED')")).isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
-  assertThat(Flyway.configure().dataSource(ds).load().migrate().migrationsExecuted).isZero();
+  assertThat(Flyway.configure().dataSource(ds).target("13").load().migrate().migrationsExecuted).isZero();
  }
 }

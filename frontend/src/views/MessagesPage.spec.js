@@ -10,6 +10,8 @@ const { route, router, api } = vi.hoisted(() => ({
     privateConversations: vi.fn(),
     privateMessages: vi.fn(),
     readPrivateConversation: vi.fn(),
+    sendPrivateAttachment: vi.fn(),
+    privateAttachment: vi.fn(),
     sendPrivateMessage: vi.fn()
   }
 }))
@@ -86,6 +88,11 @@ async function submitMessage(wrapper, content) {
 }
 
 beforeEach(() => {
+  // jsdom has no layout. Chromium separately checks actual row geometry at XHR dispatch.
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function () {
+    return this.classList.contains('message-scroll') || this.classList.contains('message-row')
+      ? { top: 20, bottom: 220 } : { top: 0, bottom: 0 }
+  })
   for (const fn of Object.values(api)) fn.mockReset()
   route.params.conversationId = '1'
   api.profile.mockResolvedValue({ userId: 7 })
@@ -111,6 +118,23 @@ afterEach(() => {
 })
 
 describe('MessagesPage runtime behavior', () => {
+  it('applies the recipient read cursor only to earlier outgoing messages without another read request', async () => {
+    const own = { ...initialMessage, messageId: 11, senderId: 7, receiverId: 9, content: '我的消息', readStatus: '0' }
+    const older = { ...own, messageId: 9, content: '更早的消息' }
+    const newer = { ...own, messageId: 12, content: '尚未阅读' }
+    const received = { ...initialMessage, messageId: 13, readStatus: '1' }
+    api.privateMessages.mockResolvedValueOnce(messagePage({ list: [older, own, newer, received] }))
+    const wrapper = await mountPage()
+    const receipts = () => wrapper.findAll('.message-row.mine .message-meta em').map(item => item.text())
+    expect(receipts()).toEqual(['已发送', '已发送', '已发送'])
+    api.privateMessages.mockResolvedValue(messagePage({ list: [{ ...own, readStatus: '1' }, newer, received] }))
+    await wrapper.vm.pollForUpdates()
+    await flushPromises()
+    expect(receipts()).toEqual(['已读', '已读', '已发送'])
+    expect(wrapper.find('.message-row:not(.mine) .message-meta em').exists()).toBe(false)
+    expect(api.readPrivateConversation).toHaveBeenCalledTimes(1)
+  })
+
   it('loads the selected conversation and marks the latest visible message read', async () => {
     const wrapper = await mountPage()
 
@@ -365,5 +389,272 @@ describe('SYNTHETIC messages remediation; mocked APIs do not prove server accept
     const wrapper=await mountPage(); wrapper.unmount()
     a.resolve(messagePage()); await flushPromises()
     expect(api.readPrivateConversation).not.toHaveBeenCalled(); expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
+describe('private conversation continuity with controlled API responses', () => {
+  const received = id => ({ ...initialMessage, messageId: id, content: '消息 ' + id, readStatus: '0' })
+  const mine = (id, readStatus = '0') => ({ ...received(id), senderId: 7, receiverId: 9, readStatus, content: '相同内容' })
+  const ids = wrapper => wrapper.vm.messages.map(item => item.messageId)
+  const reads = () => api.readPrivateConversation.mock.calls.map(([id, body]) => [id, body.lastReadMessageId])
+  const range = (start, count) => Array.from({ length: count }, (_, i) => received((i + start) * 7))
+  function pageFrom(history, { beforeMessageId, size }) {
+    const available = history.filter(m => !beforeMessageId || m.messageId < beforeMessageId)
+    const list = available.slice(-size).map(m => ({ ...m }))
+    const hasMore = available.length > size
+    return messagePage({ list, hasMore, nextBeforeMessageId: hasMore ? list[0].messageId : null })
+  }
+  function fixture(history) {
+    api.privateMessages.mockImplementation(async (_, params) => pageFrom(history, params))
+  }
+  function scrollModel(wrapper) {
+    const el = wrapper.get('.message-scroll').element
+    Object.defineProperties(el, { clientHeight: { value: 300 }, scrollHeight: { value: 1000 } })
+    el.scrollTop = 700
+    return el
+  }
+  it.each([30, 31, 61])('bridges %i new messages using exclusive cursors despite non-contiguous IDs', async count => {
+    const history = range(1, 60)
+    fixture(history)
+    const wrapper = await mountPage()
+    history.push(...range(61, count))
+    await wrapper.vm.pollForUpdates()
+    await wrapper.vm.pollForUpdates()
+    expect(ids(wrapper)).toEqual(history.slice(30).map(m => m.messageId))
+    expect(wrapper.vm.nextBeforeMessageId).toBe(31 * 7)
+    expect(reads()).toEqual([[1, 420], [1, (60 + count) * 7]])
+    await wrapper.get('.load-older').trigger('click')
+    await flushPromises()
+    expect(ids(wrapper)).toEqual(history.map(m => m.messageId))
+  })
+
+  it('does not commit a partial burst or skip the gap after a local send', async () => {
+    const history = range(1, 30)
+    fixture(history)
+    const wrapper = await mountPage()
+    history.push(...range(31, 31), mine(500))
+    api.sendPrivateMessage.mockResolvedValueOnce({ message: mine(500) })
+    await submitMessage(wrapper, '相同内容')
+    await flushPromises()
+    api.privateMessages.mockResolvedValueOnce(pageFrom(history, { size: 30 })).mockRejectedValueOnce(new Error('补页失败'))
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await wrapper.vm.pollForUpdates()
+    expect(ids(wrapper)).toEqual([...history.slice(0, 30).map(m => m.messageId), 500])
+    expect(reads()).toEqual([[1, 210]])
+    await wrapper.vm.pollForUpdates()
+    expect(ids(wrapper)).toEqual(history.map(m => m.messageId))
+    expect(reads()).toEqual([[1, 210], [1, 500]])
+  })
+
+  it('discards a pending gap page after changing conversations', async () => {
+    const history = range(1, 30), gap = deferred()
+    fixture(history)
+    api.privateConversations.mockResolvedValue(twoConversations())
+    const wrapper = await mountPage()
+    history.push(...range(31, 61))
+    api.privateMessages.mockImplementation((id, params) => id === 2 ? Promise.resolve(bPage())
+      : params.beforeMessageId ? gap.promise : Promise.resolve(pageFrom(history, params)))
+    const pending = wrapper.vm.pollForUpdates()
+    await flushPromises()
+    expect(api.privateMessages).toHaveBeenLastCalledWith(1, { beforeMessageId: 62 * 7, size: 30 })
+    await selectB(wrapper)
+    gap.resolve(pageFrom(history, { beforeMessageId: 62 * 7, size: 30 }))
+    await pending
+    expect(ids(wrapper)).toEqual([20])
+    expect(reads()).toEqual([[1, 210], [2, 20]])
+  })
+
+  it.each(['button', 'scroll'])('acknowledges once after returning via %s, never while reading older rows', async mode => {
+    const wrapper = await mountPage(), delayed = deferred()
+    const el = scrollModel(wrapper)
+    api.privateMessages.mockReturnValueOnce(delayed.promise)
+    const polling = wrapper.vm.pollForUpdates()
+    await flushPromises()
+    el.scrollTop = 0
+    const next = messagePage({ list: [initialMessage, received(35)] })
+    api.privateMessages.mockResolvedValue(next)
+    delayed.resolve(next)
+    await polling
+    expect(el.scrollTop).toBe(0)
+    expect(reads()).toEqual([[1, 10]])
+    expect(wrapper.get('.new-message-tip').exists()).toBe(true)
+    if (mode === 'button') await wrapper.get('.new-message-tip').trigger('click')
+    else { el.scrollTop = 700; await wrapper.get('.message-scroll').trigger('scroll') }
+    await flushPromises()
+    await wrapper.vm.pollForUpdates()
+    await wrapper.vm.pollForUpdates()
+    expect(reads()).toEqual([[1, 10], [1, 35]])
+  })
+
+  it('retries a failed read without hiding messages and stops after success', async () => {
+    api.readPrivateConversation.mockRejectedValueOnce(new Error('回执失败'))
+    const wrapper = await mountPage()
+    expect(wrapper.findAll('.message-row')).toHaveLength(1)
+    await wrapper.vm.pollForUpdates()
+    await wrapper.vm.pollForUpdates()
+    expect(reads()).toEqual([[1, 10], [1, 10]])
+  })
+
+  it.each(['initial', 'poll'])('defers an in-flight %s read while hidden until visibility returns', async phase => {
+    const delayed = deferred()
+    if (phase === 'initial') api.privateMessages.mockReturnValueOnce(delayed.promise)
+    const wrapper = await mountPage()
+    if (phase === 'poll') api.privateMessages.mockReturnValueOnce(delayed.promise)
+    const pending = phase === 'poll' ? wrapper.vm.pollForUpdates() : Promise.resolve()
+    await flushPromises()
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true })
+    document.dispatchEvent(new Event('visibilitychange'))
+    const next = messagePage({ list: [initialMessage, received(31)] })
+    api.privateMessages.mockResolvedValue(next)
+    delayed.resolve(next)
+    await pending
+    await flushPromises()
+    expect(reads()).toEqual(phase === 'poll' ? [[1, 10]] : [])
+    Object.defineProperty(document, 'hidden', { configurable: true, value: false })
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+    expect(reads().at(-1)).toEqual([1, 31])
+  })
+
+  it.each(['0', '1'])('checks one older outgoing boundary per poll using server status %s', async status => {
+    const history = [mine(3), mine(4), ...range(1, 29)]
+    fixture(history)
+    const wrapper = await mountPage()
+    await wrapper.get('.load-older').trigger('click')
+    await flushPromises()
+    history[1].readStatus = status
+    history.push(...range(30, 1))
+    api.privateMessages.mockClear()
+    await wrapper.vm.pollForUpdates()
+    expect(api.privateMessages.mock.calls.map(([, p]) => p.beforeMessageId)).toEqual([undefined, 7])
+    expect(wrapper.findAll('.mine em').map(x => x.text())).toEqual(status === '1' ? ['已读', '已读'] : ['已发送', '已发送'])
+    await wrapper.vm.pollForUpdates()
+    expect(api.privateMessages).toHaveBeenCalledTimes(status === '1' ? 3 : 4)
+    await wrapper.vm.loadMessages(1)
+    await wrapper.vm.loadOlderMessages()
+    expect(wrapper.findAll('.mine em').at(-1).text()).toBe(status === '1' ? '已读' : '已发送')
+  })
+
+  it.each(['poll', 'send'])('keeps exactly one confirmed row when %s finishes first, even for identical text', async first => {
+    const wrapper = await mountPage(), send = deferred()
+    api.sendPrivateMessage.mockReturnValueOnce(send.promise)
+    await submitMessage(wrapper, '相同内容')
+    api.privateMessages.mockResolvedValue(messagePage({ list: [initialMessage, mine(31, '1')] }))
+    if (first === 'poll') await wrapper.vm.pollForUpdates()
+    send.resolve({ message: mine(31) })
+    await flushPromises()
+    await wrapper.vm.pollForUpdates()
+    api.sendPrivateMessage.mockResolvedValueOnce({ message: mine(32) })
+    await submitMessage(wrapper, '相同内容')
+    await flushPromises()
+    expect(ids(wrapper)).toEqual([10, 31, 32])
+    expect(wrapper.findAll('.mine em').map(x => x.text())).toEqual(['已读', '已发送'])
+  })
+
+  it('keeps a successful load and a successful send visible if list refresh fails', async () => {
+    const wrapper = await mountPage()
+    api.privateConversations.mockRejectedValue(new Error('摘要加载失败'))
+    await wrapper.vm.loadMessages(1)
+    expect(wrapper.findAll('.message-row')).toHaveLength(1)
+    await submitMessage(wrapper, '收到，七点见')
+    await flushPromises()
+    expect(wrapper.get('.conversation-list .inline-error').text()).toBe('摘要加载失败')
+    expect(wrapper.get('.mine em').text()).toBe('已发送')
+    expect(wrapper.find('.composer-error, .retry-link').exists()).toBe(false)
+    expect(wrapper.get('textarea').attributes('disabled')).toBeUndefined()
+  })
+
+  it('preserves the visible rows and history cursor across a failed earlier page and retry', async () => {
+    const history = range(1, 60)
+    fixture(history)
+    const wrapper = await mountPage()
+    api.privateMessages.mockRejectedValueOnce(new Error('历史暂不可用'))
+    await wrapper.vm.loadOlderMessages()
+    expect(wrapper.findAll('.message-row')).toHaveLength(30)
+    expect(wrapper.get('.message-scroll .inline-error').text()).toBe('历史暂不可用')
+    await wrapper.get('.load-older').trigger('click')
+    await flushPromises()
+    expect(api.privateMessages.mock.calls.slice(-2).map(([, p]) => p.beforeMessageId)).toEqual([217, 217])
+    expect(wrapper.findAll('.message-row')).toHaveLength(60)
+    expect(wrapper.find('.message-scroll .inline-error, .load-older').exists()).toBe(false)
+  })
+})
+
+async function choose(wrapper, file) {
+  const input = wrapper.get('input[type=file]')
+  Object.defineProperty(input.element, 'files', { configurable: true, value: [file] })
+  await input.trigger('change')
+}
+
+describe('private attachments and Shanghai dates', () => {
+  it.each(['jpg', 'jpeg', 'png', 'pdf', 'docx', 'xlsx', 'pptx', 'zip', 'txt', 'md'])('accepts .%s up to its limit and rejects one extra byte', async ext => {
+    const wrapper = await mountPage()
+    const file = new File(['a'], '文档.' + ext.toUpperCase())
+    const size = (['jpg', 'jpeg', 'png'].includes(ext) ? 10 : 20) * 1048576
+    Object.defineProperty(file, 'size', { configurable: true, value: size })
+    await choose(wrapper, file)
+    expect(wrapper.get('.chosen-file').text()).toContain(file.name)
+    Object.defineProperty(file, 'size', { value: size + 1 })
+    await choose(wrapper, file)
+    expect(wrapper.get('.composer-error').text()).toMatch(/DOCX.*ZIP/)
+    expect(wrapper.find('.chosen-file').exists()).toBe(false)
+  })
+
+  it('rejects empty, invalid and unsupported files and clears pending files on switch', async () => {
+    const wrapper = await mountPage()
+    for (const file of [new File([], '空.txt'), new File(['a'], '../a.md'), new File(['a'], 'test.exe')]) {
+      await choose(wrapper, file)
+      expect(wrapper.find('.composer-error').exists()).toBe(true)
+      expect(wrapper.get('.btn-primary').element.disabled).toBe(true)
+    }
+    await choose(wrapper, new File(['a'], 'test.zip'))
+    await wrapper.vm.selectConversation(2)
+    expect(wrapper.find('.chosen-file').exists()).toBe(false)
+  })
+
+  it('retries the same File, keeps text draft and reconciles poll before confirmation across midnight', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-31T15:59:00Z'))
+    const wrapper = await mountPage()
+    const file = new File(['abc'], '练习.docx')
+    await wrapper.get('textarea').setValue('草稿')
+    await choose(wrapper, file)
+    api.sendPrivateAttachment.mockRejectedValueOnce(new Error('上传失败'))
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.get('.mine .message-meta').text()).toContain('23:59')
+    expect(wrapper.get('textarea').element.value).toBe('草稿')
+    await wrapper.get('.thread-refresh').trigger('click')
+    await flushPromises()
+    let confirm
+    api.sendPrivateAttachment.mockReturnValueOnce(new Promise(resolve => { confirm = resolve }))
+    await wrapper.get('.retry-link').trigger('click')
+    expect(api.sendPrivateAttachment.mock.calls[1][1]).toBe(file)
+    const message = { ...initialMessage, messageId: 12, messageType: 'file', senderId: 7, readStatus: '1',
+      attachment: { fileName: file.name, size: file.size }, createTime: '2027-01-01T00:01:00+08:00' }
+    api.privateMessages.mockResolvedValue(messagePage({ list: [initialMessage, message] }))
+    await wrapper.vm.pollForUpdates()
+    confirm({ message: { ...message, readStatus: '0' } })
+    await flushPromises()
+    expect(wrapper.findAll('.mine')).toHaveLength(1)
+    expect(wrapper.get('.mine .message-meta').text()).toMatch(/00:01.*已读/)
+    expect(wrapper.findAll('.date-divider').at(-1).text()).toBe('2027-01-01')
+    expect(api.sendPrivateMessage).not.toHaveBeenCalled()
+  })
+
+  it('cancels an in-flight download on switch and ignores its stale blob', async () => {
+    const message = { ...initialMessage, messageType: 'file', attachment: { fileName: 'abc.zip', size: 3 } }
+    api.privateMessages.mockResolvedValueOnce(messagePage({ list: [message] }))
+    let finish
+    api.privateAttachment.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click')
+    const wrapper = await mountPage()
+    await wrapper.get('.document button').trigger('click')
+    await wrapper.vm.selectConversation(2)
+    expect(api.privateAttachment.mock.calls[0][1].aborted).toBe(true)
+    finish(new Blob(['abc']))
+    await flushPromises()
+    expect(click).not.toHaveBeenCalled()
+    expect(wrapper.find('.document').exists()).toBe(false)
   })
 })
