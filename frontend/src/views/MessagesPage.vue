@@ -83,7 +83,8 @@
         </button>
       </aside>
 
-      <section ref="threadPanel" class="message-thread" aria-label="私信对话">
+      <section ref="threadPanel" class="message-thread" aria-label="私信对话"
+        @dragover="allowFileDrop" @drop="dropFiles">
         <div v-if="!selectedConversationId" class="thread-empty">
           <span class="thread-empty-icon"><AppIcon name="message" :size="26" /></span>
           <strong>选择一个会话</strong>
@@ -166,36 +167,37 @@
             </button>
           </div>
 
-          <p v-if="sendError" class="composer-error">{{ sendError }}</p>
+          <p v-if="sendError" role="alert" class="composer-error">{{ sendError }}</p>
           <form class="composer" @submit.prevent="sendMessage">
-            <input ref="picker" hidden type="file" accept=".jpg,.jpeg,.png,.pdf,.docx,.xlsx,.pptx,.zip,.txt,.md" @change="pickFile" />
+            <input :key="selectedConversationId" ref="picker" hidden type="file" accept=".jpg,.jpeg,.png,.pdf,.docx,.xlsx,.pptx,.zip,.txt,.md" @change="pickFile" />
             <button type="button" class="icon-button attach" aria-label="选择图片或文件" :title="fileHint"
               :disabled="sendingMessage || loadingMessages" @click="picker.click()">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                 <path d="M21 11 12 20a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-9 9a2 2 0 0 1-2.8-2.8l8.5-8.5" />
               </svg>
             </button>
-            <div v-if="pendingFile" class="chosen-file">
-              <span>{{ pendingFile.name }}</span>
-              <button type="button" aria-label="移除附件" @click="pendingFile = null">×</button>
-            </div>
-            <label v-else class="composer-input">
+            <div class="composer-input">
+              <div v-if="pendingFile" class="chosen-file">
+                <img v-if="previewUrl" :src="previewUrl" alt="待发送图片" />
+                <span :title="pendingFile.name">{{ pendingFile.name }}</span>
+                <button type="button" aria-label="移除附件" @click="removeAttachment">×</button>
+              </div>
               <textarea
+                ref="editor"
                 v-model="messageInput"
                 maxlength="1000"
                 rows="1"
                 placeholder="输入消息..."
-                :disabled="sendingMessage"
-                @keydown.ctrl.enter.prevent="sendMessage"
-                @keydown.meta.enter.prevent="sendMessage"
+                @paste="pasteFile"
+                @keydown.enter="handleEnter"
               ></textarea>
               <span class="composer-meta">
-                <small>Ctrl / Cmd + Enter 发送</small>
+                <small>Enter 发送，Shift + Enter 换行</small>
                 <b>{{ remainingChars }} / 1000</b>
               </span>
-            </label>
+            </div>
             <button ref="sendButton" class="btn-primary" type="submit" :disabled="sendDisabled">
-              {{ sendingMessage ? '发送中...' : '发送' }}
+              {{ sendingMessage ? '发送中...' : pendingFile ? '发附件' : '发送' }}
             </button>
           </form>
         </template>
@@ -233,6 +235,9 @@ const conversationError = ref('')
 const messageError = ref('')
 const olderError = ref('')
 const sendError = ref('')
+const editor = ref(null)
+const drafts = new Map()
+const previewUrl = ref('')
 const picker = ref(null)
 const pendingFile = ref(null)
 const fileHint = '支持 JPG、JPEG、PNG（最多 10 MiB、2500 万像素）和 PDF、DOCX、XLSX、PPTX、ZIP、UTF-8 TXT / MD（最多 20 MiB）'
@@ -267,7 +272,10 @@ function isCurrentThread(context) {
   return !disposed && context.epoch === threadEpoch && context.id === selectedConversationId.value
 }
 function changeThread(id) {
-  pendingFile.value = null
+  if (messageInput.value) drafts.set(selectedConversationId.value, messageInput.value)
+  messageInput.value = drafts.get(id) || ''
+  drafts.delete(id)
+  clearAttachment()
   ++threadEpoch
   ++messageLoadSequence
   syncedThrough = confirmedReadId = readingThrough = 0
@@ -293,18 +301,72 @@ const remainingChars = computed(() => messageInput.value.length)
 const sendDisabled = computed(() => sendingMessage.value || loadingMessages.value ||
   (!pendingFile.value && (!messageInput.value.trim() || messageInput.value.length > 1000)))
 
-function pickFile(event) {
-  const file = event.target.files[0]
-  event.target.value = ''
-  if (!file) return
+function clearAttachment() {
+  if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
+  previewUrl.value = ''
   pendingFile.value = null
+}
+
+function removeAttachment() {
+  clearAttachment()
+  sendError.value = ''
+  editor.value.focus()
+}
+
+function pickFile(event) {
+  if (event.target !== picker.value) return
+  stageAttachment(event.target.files)
+  event.target.value = ''
+}
+
+function pasteFile(event) {
+  const files = event.clipboardData?.files
+  if (!files?.length) return
+  event.preventDefault()
+  stageAttachment(files)
+}
+
+function allowFileDrop(event) {
+  if (event.dataTransfer?.types.includes('Files')) event.preventDefault()
+}
+
+function dropFiles(event) {
+  const files = event.dataTransfer?.files
+  if (!files?.length) return
+  event.preventDefault()
+  stageAttachment(files)
+}
+
+function stageAttachment(files) {
+  if (!files.length || !selectedConversationId.value || loadingMessages.value || sendingMessage.value) return
+  editor.value.focus()
+  if (pendingFile.value) {
+    sendError.value = '请先发送或移除当前附件'
+    return
+  }
+  if (files.length !== 1) {
+    sendError.value = '一次只能发送一个附件'
+    return
+  }
+  const file = files[0]
   sendError.value = ''
   const ext = file.name.slice(file.name.lastIndexOf('.')).toLowerCase()
   const image = ['.jpg', '.jpeg', '.png'].includes(ext)
   if (!file.size) sendError.value = '不能发送空文件'
   else if (file.name.length > 150 || /[\\/\p{Cc}]/u.test(file.name)) sendError.value = '请使用不含路径和控制字符的文件名，最多 150 个字符'
   else if (!picker.value.accept.split(',').includes(ext) || file.size > (image ? 10 : 20) * 1048576) sendError.value = fileHint
-  else pendingFile.value = file
+  else {
+    const follow = isNearBottom()
+    pendingFile.value = file
+    if (image) previewUrl.value = URL.createObjectURL(file)
+    if (follow) scrollToBottom()
+  }
+}
+
+function handleEnter(event) {
+  if (event.isComposing || event.keyCode === 229 || event.target.composing || event.shiftKey) return
+  event.preventDefault()
+  if (!event.repeat) sendMessage()
 }
 
 function normalizeList(value) {
@@ -708,6 +770,7 @@ function buildOptimisticMessage(content, existingMessage = null) {
 async function sendOptimistic(content, existingMessage = null, file = existingMessage?.file) {
   const context = captureThread()
   const current = () => isCurrentThread(context)
+  editor.value?.focus()
   const optimistic = buildOptimisticMessage(content, existingMessage), clientKey = optimistic.clientId
   if (file) {
     optimistic.file = file
@@ -752,7 +815,7 @@ async function sendMessage() {
   if (!selectedConversationId.value || sendDisabled.value) return
   if (pendingFile.value) {
     const file = pendingFile.value
-    pendingFile.value = null
+    clearAttachment()
     return sendOptimistic('', null, file)
   }
   messageInput.value = ''
@@ -852,6 +915,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  clearAttachment()
   disposed = true
   ++threadEpoch
   ++conversationLoadSequence
@@ -1360,10 +1424,13 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 66px;
+  padding: 4px 6px;
+  background: #f1f3f0;
+  border-radius: 10px;
 }
+.chosen-file img { width: 44px; height: 44px; object-fit: contain; border-radius: 6px; }
 .chosen-file span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.chosen-file button { font-size: 20px; border: none; background: transparent; cursor: pointer; }
+.chosen-file button { margin-left: auto; min-width: 36px; min-height: 36px; font-size: 20px; border: none; background: transparent; cursor: pointer; }
 .composer .attach { align-self: center; }
 .composer {
   display: grid;
@@ -1377,6 +1444,7 @@ onBeforeUnmount(() => {
 
 .composer-input {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   min-width: 0;
 }
