@@ -1,0 +1,171 @@
+package com.skatehub.service;
+
+import com.skatehub.pojo.PrivateMessage;
+import com.skatehub.util.BizException;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.web.multipart.MultipartFile;
+
+import javax.imageio.ImageIO;
+import javax.imageio.stream.MemoryCacheImageInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+import java.util.regex.Pattern;
+
+@Service
+@Slf4j
+public class PrivateAttachmentStorage {
+    private static final String OFFICE = "application/vnd.openxmlformats-officedocument.";
+    private static final Map<String, String> TYPES = Map.of(
+            "jpg", "image/jpeg", "jpeg", "image/jpeg", "png", "image/png",
+            "txt", "text/plain", "md", "text/plain", "pdf", "application/pdf", "docx", OFFICE + "wordprocessingml.document",
+            "xlsx", OFFICE + "spreadsheetml.sheet", "pptx", OFFICE + "presentationml.presentation",
+            "zip", "application/zip");
+    private static final Pattern ACTIVE_PDF = Pattern.compile(
+            "/(?:JS|JavaScript|Launch|EmbeddedFile|RichMedia|XFA|Encrypt)\\b");
+    private final Path directory;
+
+    public PrivateAttachmentStorage(@Value("${PRIVATE_MESSAGE_DIR:}") String directory) {
+        this.directory = directory.isBlank() ? null : Path.of(directory).toAbsolutePath().normalize();
+    }
+
+    void store(MultipartFile file, PrivateMessage message) {
+        String name = file.getOriginalFilename();
+        if (name == null || name.isBlank() || name.length() > 150 || !name.equals(name.strip())
+                || name.startsWith(".") || name.matches("(?s).*[\\\\/:*?\"<>|\\p{Cc}\\p{Cf}].*")) {
+            throw new BizException("文件名不合法");
+        }
+        String ext = name.substring(name.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
+        String type = TYPES.get(ext);
+        if (!name.contains(".") || type == null) {
+            throw new BizException("不支持此文件格式");
+        }
+        boolean image = type.startsWith("image/");
+        if (file.isEmpty() || file.getSize() > (image ? FileStorageService.MAX_IMAGE_SIZE : 20L * 1024 * 1024)) {
+            throw new BizException(image ? "图片不能为空且不能超过 10 MiB" : "文件不能为空且不能超过 20 MiB");
+        }
+        String declared = file.getContentType();
+        if (declared != null && !declared.isBlank() && !"application/octet-stream".equalsIgnoreCase(declared)
+                && !("zip".equals(ext) && "application/x-zip-compressed".equalsIgnoreCase(declared))
+                && !(type.startsWith(OFFICE) && "application/zip".equalsIgnoreCase(declared))
+                && !type.equalsIgnoreCase(declared) && !("md".equals(ext) && "text/markdown".equalsIgnoreCase(declared))) {
+            throw new BizException("文件类型与扩展名不匹配");
+        }
+
+        String key = UUID.randomUUID().toString();
+        try {
+            Path path = root().resolve(key);
+            // Never expose a partial file. The UUID is reachable only after the message transaction commits.
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCompletion(int status) {
+                    if (status != STATUS_COMMITTED) {
+                        try {
+                            Files.deleteIfExists(path);
+                        } catch (IOException e) {
+                            log.error("私信附件回滚清理失败 {}", key, e);
+                        }
+                    }
+                }
+            });
+            try (InputStream in = file.getInputStream()) {
+                Files.copy(in, path);
+            }
+            if (Files.size(path) != file.getSize()) {
+                throw new IOException("Incomplete transfer");
+            }
+            validate(path, type, ext);
+        } catch (IOException e) {
+            throw new BizException("附件保存失败，请重试");
+        }
+        message.setAttachmentKey(key);
+        message.setAttachmentName(name);
+        message.setAttachmentType(type);
+        message.setAttachmentSize(file.getSize());
+        message.setMessageType(image ? "image" : "file");
+        message.setContent(image ? "[图片]" : "[文件] " + name);
+    }
+
+    FileSystemResource open(PrivateMessage message) {
+        String key = message.getAttachmentKey();
+        if (key == null || !key.matches("[a-f0-9-]{36}") || !TYPES.containsValue(message.getAttachmentType())) {
+            return null;
+        }
+        try {
+            Path path = root().resolve(key);
+            return Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) && Files.size(path) == message.getAttachmentSize()
+                    ? new FileSystemResource(path) : null;
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    private Path root() throws IOException {
+        if (directory == null) {
+            throw new IOException("Private message storage not configured");
+        }
+        Path root = Files.createDirectories(directory).toRealPath();
+        Path uploads = Path.of("upload").toAbsolutePath();
+        if (root.startsWith(Files.exists(uploads) ? uploads.toRealPath() : uploads)) {
+            throw new IOException("Public directory not allowed");
+        }
+        return root;
+    }
+
+    private static void validate(Path path, String type, String ext) {
+        try {
+            if (type.startsWith("image/")) {
+                try (var raw = Files.newInputStream(path); var in = new MemoryCacheImageInputStream(raw)) {
+                    var readers = ImageIO.getImageReaders(in);
+                    if (readers.hasNext()) {
+                        var reader = readers.next();
+                        try {
+                            reader.setInput(in);
+                            if (type.equalsIgnoreCase("image/" + reader.getFormatName())
+                                    && (long) reader.getWidth(0) * reader.getHeight(0) <= 25_000_000) {
+                                var params = reader.getDefaultReadParam();
+                                params.setSourceSubsampling(8, 8, 0, 0);
+                                if (reader.read(0, params) != null) {
+                                    return;
+                                }
+                            }
+                        } finally {
+                            reader.dispose();
+                        }
+                    }
+                }
+            } else if (type.startsWith(OFFICE) || "zip".equals(ext)) {
+                if (PrivateArchive.valid(path, ext)) {
+                    return;
+                }
+            } else if ("application/pdf".equals(type)) {
+                String pdf = Files.readString(path, StandardCharsets.ISO_8859_1);
+                if (pdf.startsWith("%PDF-") && pdf.stripTrailing().endsWith("%%EOF")
+                        && !ACTIVE_PDF.matcher(pdf).find()) {
+                    return;
+                }
+            } else {
+                String text = Files.readString(path, StandardCharsets.UTF_8);
+                if (text.indexOf('\0') < 0 && !text.stripLeading().startsWith("MZ")
+                        && !text.stripLeading().startsWith("#!")
+                        && !Pattern.compile("(?i)<\\s*(?:!doctype|html|script|iframe|svg|object|embed)\\b").matcher(text).find()) {
+                    return;
+                }
+            }
+        } catch (IOException | IllegalArgumentException ignored) {
+            // Invalid content is a client error. Never return filesystem paths.
+        }
+        throw new BizException("文件内容不符合格式或包含不支持的活动内容");
+    }
+}

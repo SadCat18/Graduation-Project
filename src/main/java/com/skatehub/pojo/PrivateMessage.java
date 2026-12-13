@@ -1,5 +1,10 @@
 package com.skatehub.pojo;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
+import com.skatehub.pojo.message.PrivateMessageTime;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.Setter;
@@ -37,7 +42,21 @@ public class PrivateMessage {
     @Column(length = 20)
     private String status = "NORMAL";
 
+    @JdbcTypeCode(SqlTypes.LOCAL_DATE_TIME)
+    @JsonSerialize(using = PrivateMessageTime.class)
     private LocalDateTime createTime;
+
+    @JsonIgnore
+    @Column(length = 36)
+    private String attachmentKey;
+
+    @Column(length = 150)
+    private String attachmentName;
+
+    @Column(length = 100)
+    private String attachmentType;
+
+    private Long attachmentSize;
 
     @PrePersist
     public void prePersist() {
@@ -51,7 +70,7 @@ public class PrivateMessage {
             status = "NORMAL";
         }
         if (createTime == null) {
-            createTime = LocalDateTime.now();
+            createTime = PrivateMessageTime.now();
         }
     }
 }

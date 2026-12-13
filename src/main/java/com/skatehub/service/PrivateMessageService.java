@@ -7,6 +7,7 @@ import com.skatehub.pojo.PrivateConversation;
 import com.skatehub.pojo.PrivateMessage;
 import com.skatehub.pojo.User;
 import com.skatehub.pojo.message.MessageSendRequest;
+import com.skatehub.pojo.message.PrivateAttachmentView;
 import com.skatehub.pojo.message.PrivateConversationPageResponse;
 import com.skatehub.pojo.message.PrivateConversationView;
 import com.skatehub.pojo.message.PrivateMessagePageResponse;
@@ -15,11 +16,13 @@ import com.skatehub.pojo.message.PrivateMessageView;
 import com.skatehub.util.BizException;
 import com.skatehub.util.CurrentUser;
 import lombok.RequiredArgsConstructor;
+import org.springframework.core.io.FileSystemResource;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Slice;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -35,6 +38,7 @@ public class PrivateMessageService {
     private final PrivateConversationRepository conversationRepository;
     private final PrivateMessageRepository messageRepository;
     private final UserRepository userRepository;
+    private final PrivateAttachmentStorage storage;
 
     @Transactional
     public PrivateConversation createOrGetConversation(CurrentUser currentUser, Long targetUserId) {
@@ -145,10 +149,41 @@ public class PrivateMessageService {
             throw new BizException("私信内容长度不能超过 1000");
         }
         PrivateMessage message = new PrivateMessage();
+        message.setContent(content);
+        return persistMessage(conversation, currentUserId, message);
+    }
+
+    @Transactional
+    public PrivateMessageSendResponse sendAttachment(CurrentUser currentUser, Long conversationId, MultipartFile file) {
+        Long currentUserId = requireUserId(currentUser);
+        PrivateConversation conversation = requireParticipant(conversationId, currentUserId);
+        PrivateMessage message = new PrivateMessage();
+        storage.store(file, message);
+        return persistMessage(conversation, currentUserId, message);
+    }
+
+    public record Attachment(FileSystemResource resource, String name, String type) {}
+
+    public Attachment attachment(CurrentUser currentUser, Long conversationId, Long messageId) {
+        Long userId = requireUserId(currentUser);
+        PrivateConversation conversation = conversationRepository.findById(conversationId).orElse(null);
+        if (conversation == null || !participates(conversation, userId)) {
+            return null;
+        }
+        return messageRepository.findByConversationIdAndMessageId(conversationId, messageId)
+                .filter(m -> "NORMAL".equals(m.getStatus()) && m.getAttachmentKey() != null)
+                .map(m -> {
+                    FileSystemResource resource = storage.open(m);
+                    return resource == null ? null : new Attachment(resource, m.getAttachmentName(), m.getAttachmentType());
+                }).orElse(null);
+    }
+
+    private PrivateMessageSendResponse persistMessage(PrivateConversation conversation, Long currentUserId,
+                                                      PrivateMessage message) {
         message.setConversationId(conversation.getConversationId());
         message.setSenderId(currentUserId);
         message.setReceiverId(otherUserId(conversation, currentUserId));
-        message.setContent(content);
+        String content = message.getContent();
         PrivateMessage saved = messageRepository.save(message);
         conversation.setLastMessageId(saved.getMessageId());
         conversation.setLastMessageContent(content.length() > 200 ? content.substring(0, 200) : content);
@@ -192,6 +227,8 @@ public class PrivateMessageService {
                 .receiverId(message.getReceiverId())
                 .messageType(message.getMessageType())
                 .content(message.getContent())
+                .attachment(message.getAttachmentKey() == null ? null : new PrivateAttachmentView(
+                        message.getAttachmentName(), message.getAttachmentType(), message.getAttachmentSize()))
                 .readStatus(message.getReadStatus())
                 .status(message.getStatus())
                 .createTime(message.getCreateTime())
@@ -201,10 +238,14 @@ public class PrivateMessageService {
     private PrivateConversation requireParticipant(Long conversationId, Long currentUserId) {
         PrivateConversation conversation = conversationRepository.findById(conversationId)
                 .orElseThrow(() -> new BizException("会话不存在"));
-        if (!currentUserId.equals(conversation.getUserAId()) && !currentUserId.equals(conversation.getUserBId())) {
+        if (!participates(conversation, currentUserId)) {
             throw new BizException("无权访问该会话");
         }
         return conversation;
+    }
+
+    private boolean participates(PrivateConversation conversation, Long userId) {
+        return userId.equals(conversation.getUserAId()) || userId.equals(conversation.getUserBId());
     }
 
     private Long otherUserId(PrivateConversation conversation, Long currentUserId) {

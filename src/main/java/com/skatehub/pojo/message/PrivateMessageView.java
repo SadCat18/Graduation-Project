@@ -1,5 +1,6 @@
 package com.skatehub.pojo.message;
 
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import lombok.Builder;
 import lombok.Data;
 
@@ -15,7 +16,9 @@ public class PrivateMessageView {
     private Long receiverId;
     private String messageType;
     private String content;
+    private PrivateAttachmentView attachment;
     private String readStatus;
     private String status;
+    @JsonSerialize(using = PrivateMessageTime.class)
     private LocalDateTime createTime;
 }

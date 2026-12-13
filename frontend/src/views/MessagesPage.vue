@@ -122,41 +122,44 @@
             >
               {{ loadingMoreMessages ? '加载中...' : '加载更早消息' }}
             </button>
+            <p v-if="olderError" class="inline-error">{{ olderError }}</p>
             <p v-if="loadingMessages" class="muted">消息加载中...</p>
             <p v-else-if="messageError" class="inline-error">{{ messageError }}</p>
             <div v-else-if="!messages.length" class="empty-tip">这段会话还没有消息。</div>
-            <div v-if="messages.length && !loadingMessages && !messageError" class="date-divider">
-              <span>今天</span>
-            </div>
             <template v-if="!loadingMessages && !messageError">
-              <div
-                v-for="message in messages"
-                :key="message.clientId || message.messageId"
-                class="message-row"
-                :class="{ mine: isMine(message), failed: message.deliveryStatus === 'failed' }"
-              >
-                <img v-if="!isMine(message)" class="message-avatar" :src="avatarFor(activeConversation)" alt="" />
-                <div class="message-stack">
-                  <div class="message-bubble">
-                    <p>{{ message.content }}</p>
-                  </div>
-                  <span class="message-meta">
-                    {{ formatMessageTime(message.createTime) }}
-                    <em v-if="message.deliveryStatus === 'sending'">发送中...</em>
-                    <em v-else-if="message.deliveryStatus === 'failed'">发送失败</em>
-                    <em v-else-if="isMine(message)">已发送</em>
-                  </span>
-                  <button
-                    v-if="message.deliveryStatus === 'failed'"
-                    class="retry-link"
-                    type="button"
-                    :disabled="sendingMessage"
-                    @click="retryMessage(message)"
-                  >
-                    重试
-                  </button>
+              <template v-for="(message, index) in messages" :key="message.clientId || message.messageId">
+                <div v-if="times[index].date && times[index].date !== times[index - 1]?.date" class="date-divider">
+                  <span>{{ times[index].date === today ? '今天' : times[index].date }}</span>
                 </div>
-              </div>
+                <div
+                  :data-message-id="message.messageId"
+                  class="message-row"
+                  :class="{ mine: isMine(message), failed: message.deliveryStatus === 'failed' }"
+                >
+                  <img v-if="!isMine(message)" class="message-avatar" :src="avatarFor(activeConversation)" alt="" />
+                  <div class="message-stack">
+                    <div class="message-bubble">
+                      <MessageAttachment v-if="message.attachment" :message="message" />
+                      <p v-else>{{ message.content }}</p>
+                    </div>
+                    <span class="message-meta">
+                      {{ times[index].time }}
+                      <em v-if="message.deliveryStatus === 'sending'">发送中...</em>
+                      <em v-else-if="message.deliveryStatus === 'failed'">发送失败</em>
+                      <em v-else-if="isMine(message)">{{ message.readStatus === '1' ? '已读' : '已发送' }}</em>
+                    </span>
+                    <button
+                      v-if="message.deliveryStatus === 'failed'"
+                      class="retry-link"
+                      type="button"
+                      :disabled="sendingMessage"
+                      @click="retryMessage(message)"
+                    >
+                      重试
+                    </button>
+                  </div>
+                </div>
+              </template>
             </template>
             <button v-if="hasNewMessages" class="new-message-tip" type="button" @click="scrollToBottom()">
               有新消息
@@ -165,7 +168,18 @@
 
           <p v-if="sendError" class="composer-error">{{ sendError }}</p>
           <form class="composer" @submit.prevent="sendMessage">
-            <label class="composer-input">
+            <input ref="picker" hidden type="file" accept=".jpg,.jpeg,.png,.pdf,.docx,.xlsx,.pptx,.zip,.txt,.md" @change="pickFile" />
+            <button type="button" class="icon-button attach" aria-label="选择图片或文件" :title="fileHint"
+              :disabled="sendingMessage || loadingMessages" @click="picker.click()">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M21 11 12 20a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-9 9a2 2 0 0 1-2.8-2.8l8.5-8.5" />
+              </svg>
+            </button>
+            <div v-if="pendingFile" class="chosen-file">
+              <span>{{ pendingFile.name }}</span>
+              <button type="button" aria-label="移除附件" @click="pendingFile = null">×</button>
+            </div>
+            <label v-else class="composer-input">
               <textarea
                 v-model="messageInput"
                 maxlength="1000"
@@ -194,6 +208,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { gsap } from 'gsap'
 import { useRoute, useRouter } from 'vue-router'
+import MessageAttachment from '../components/MessageAttachment.vue'
 import AppIcon from '../components/AppIcon.vue'
 import { api } from '../api'
 import { normalizeMediaUrl } from '../utils/url'
@@ -215,7 +230,11 @@ const loadingMoreMessages = ref(false)
 const sendingMessage = ref(false)
 const conversationError = ref('')
 const messageError = ref('')
+const olderError = ref('')
 const sendError = ref('')
+const picker = ref(null)
+const pendingFile = ref(null)
+const fileHint = '支持 JPG、JPEG、PNG（最多 10 MiB、2500 万像素）和 PDF、DOCX、XLSX、PPTX、ZIP、UTF-8 TXT / MD（最多 20 MiB）'
 const messageInput = ref('')
 const conversationKeyword = ref('')
 const unreadOnly = ref(false)
@@ -236,6 +255,9 @@ let threadEpoch = 0
 let messageLoadSequence = 0
 let conversationLoadSequence = 0
 let conversationRequestSequence = 0
+let syncedThrough = 0
+let confirmedReadId = 0
+let readingThrough = 0
 let pollInFlight = false
 let pollFailureReported = false
 
@@ -244,8 +266,11 @@ function isCurrentThread(context) {
   return !disposed && context.epoch === threadEpoch && context.id === selectedConversationId.value
 }
 function changeThread(id) {
+  pendingFile.value = null
   ++threadEpoch
   ++messageLoadSequence
+  syncedThrough = confirmedReadId = readingThrough = 0
+  olderError.value = ''
   selectedConversationId.value = id
   messages.value = []
   nextBeforeMessageId.value = null
@@ -264,7 +289,22 @@ const activeConversation = computed(() => {
 })
 
 const remainingChars = computed(() => messageInput.value.length)
-const sendDisabled = computed(() => sendingMessage.value || !messageInput.value.trim() || messageInput.value.length > 1000)
+const sendDisabled = computed(() => sendingMessage.value || loadingMessages.value ||
+  (!pendingFile.value && (!messageInput.value.trim() || messageInput.value.length > 1000)))
+
+function pickFile(event) {
+  const file = event.target.files[0]
+  event.target.value = ''
+  if (!file) return
+  pendingFile.value = null
+  sendError.value = ''
+  const ext = file.name.slice(file.name.lastIndexOf('.')).toLowerCase()
+  const image = ['.jpg', '.jpeg', '.png'].includes(ext)
+  if (!file.size) sendError.value = '不能发送空文件'
+  else if (file.name.length > 150 || /[\\/\p{Cc}]/u.test(file.name)) sendError.value = '请使用不含路径和控制字符的文件名，最多 150 个字符'
+  else if (!picker.value.accept.split(',').includes(ext) || file.size > (image ? 10 : 20) * 1048576) sendError.value = fileHint
+  else pendingFile.value = file
+}
 
 function normalizeList(value) {
   if (Array.isArray(value)) return value
@@ -293,24 +333,27 @@ function normalizeConversationId(value) {
   return Number.isFinite(id) && id > 0 ? id : null
 }
 
-function formatTime(value) {
-  return value ? String(value).replace('T', ' ').slice(0, 16) : ''
+const shanghai = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+})
+
+function messageTime(value) {
+  // Legacy offset-free values are already Shanghai wall time.
+  const iso = String(value || '').replace(' ', 'T')
+  const stamp = Date.parse(/(Z|[+-]\d\d:\d\d)$/i.test(iso) ? iso : iso + '+08:00')
+  if (!Number.isFinite(stamp)) return { date: '', time: '' }
+  const [date, time] = shanghai.format(stamp).split(' ')
+  return { date, time }
 }
 
-function formatMessageTime(value) {
-  return value ? String(value).replace('T', ' ').slice(11, 16) : ''
-}
+const today = ref(messageTime(new Date().toISOString()).date)
+const times = computed(() => messages.value.map(message => messageTime(message.createTime)))
 
 function formatConversationTime(value) {
-  if (!value) return ''
-  const normalized = String(value).replace('T', ' ')
-  const now = new Date()
-  const today = [
-    now.getFullYear(),
-    String(now.getMonth() + 1).padStart(2, '0'),
-    String(now.getDate()).padStart(2, '0')
-  ].join('-')
-  return normalized.startsWith(today) ? normalized.slice(11, 16) : normalized.slice(5, 10)
+  const { date, time } = messageTime(value)
+  if (date === today.value) return time
+  return date.slice(0, 4) === today.value.slice(0, 4) ? date.slice(5) : date
 }
 
 function avatarFor(conversation) {
@@ -390,35 +433,73 @@ function isMine(message) {
     : false
 }
 
-function latestVisibleMessageId() {
-  const ids = messages.value
-    .map(item => Number(item.messageId))
-    .filter(id => Number.isFinite(id) && id > 0)
-  return ids.length ? Math.max(...ids) : null
-}
-
 function isNearBottom() {
   const el = messageScroller.value
-  if (!el) return true
-  return el.scrollHeight - el.scrollTop - el.clientHeight < 96
+  return !!el && el.scrollHeight - el.scrollTop - el.clientHeight < 96
 }
 
 function scrollToBottom(context = captureThread()) {
-  nextTick(() => {
+  return nextTick(() => {
     if (!isCurrentThread(context)) return
-    if (messageScroller.value) {
-      messageScroller.value.scrollTop = messageScroller.value.scrollHeight
-    }
+    if (messageScroller.value) messageScroller.value.scrollTop = messageScroller.value.scrollHeight
     hasNewMessages.value = false
   })
 }
 
+function applyReceipts(incoming) {
+  const lastReadId = incoming.reduce((id, item) =>
+    isMine(item) && item.readStatus === '1' ? Math.max(id, Number(item.messageId)) : id, 0)
+  if (lastReadId) {
+    for (const item of messages.value) {
+      if (item.messageId && Number(item.messageId) <= lastReadId && isMine(item) && item.readStatus !== '1') {
+        item.readStatus = '1'
+      }
+    }
+  }
+  return lastReadId
+}
+
 function mergeMessages(incoming) {
-  const existing = new Set(messages.value.map(item => String(item.messageId || item.clientId)))
-  const fresh = incoming.filter(item => !existing.has(String(item.messageId || item.clientId)))
-  if (!fresh.length) return 0
-  messages.value = [...messages.value, ...fresh].sort((a, b) => Number(a.messageId || 0) - Number(b.messageId || 0))
+  const existing = new Set(messages.value.map(item => String(item.messageId)))
+  const fresh = incoming.filter(item => {
+    const id = String(item.messageId)
+    if (Number(item.messageId) <= syncedThrough || existing.has(id)) return false
+    existing.add(id)
+    return true
+  })
+  if (fresh.length) {
+    messages.value = [...messages.value, ...fresh].sort((a, b) =>
+      Number(a.messageId || Infinity) - Number(b.messageId || Infinity))
+  }
   return fresh.length
+}
+
+// A send response alone cannot establish that intervening messages were fetched.
+async function pollMessages(id, current) {
+  const pages = []
+  let beforeMessageId
+  do {
+    const params = { size: MESSAGE_PAGE_SIZE }
+    if (beforeMessageId) params.beforeMessageId = beforeMessageId
+    const page = normalizeMessagePage(await api.privateMessages(id, params))
+    if (!current()) return null
+    pages.push(page.list)
+    if (!page.hasMore || page.list.some(item => Number(item.messageId) === syncedThrough)) break
+    const cursor = Number(page.nextBeforeMessageId)
+    if (!cursor || cursor >= (beforeMessageId || Infinity)) throw new Error('消息分页游标无效')
+    beforeMessageId = cursor
+  } while (true)
+  return pages.reverse().flat()
+}
+
+async function refreshOlderReceipt(id, firstFetchedId, lastReadId, current) {
+  // One exclusive cursor targets the newest pending outgoing row outside this poll.
+  const index = messages.value.findLastIndex(item => isMine(item) && item.readStatus === '0' &&
+    Number(item.messageId) > lastReadId && Number(item.messageId) < firstFetchedId)
+  if (index < 0) return
+  const beforeMessageId = messages.value[index + 1]?.messageId || firstFetchedId
+  const page = normalizeMessagePage(await api.privateMessages(id, { beforeMessageId, size: MESSAGE_PAGE_SIZE }))
+  if (current()) applyReceipts(page.list)
 }
 
 function handleMessageScroll() {
@@ -510,10 +591,38 @@ async function selectConversation(conversationId, options = {}) {
   await loadMessages(normalizedId)
 }
 
-async function markVisibleMessagesRead(context, current = () => isCurrentThread(context)) {
-  if (!current()) return
-  const lastReadMessageId = latestVisibleMessageId()
-  if (lastReadMessageId) await api.readPrivateConversation(context.id, { lastReadMessageId })
+async function markVisibleMessagesRead(context, current) {
+  const el = messageScroller.value
+  if (!current() || document.hidden || loadingMessages.value || readingThrough || !isNearBottom()) return false
+  const received = messages.value.findLast(item => item.messageId && !isMine(item))
+  if (!received || Number(received.messageId) <= confirmedReadId || Number(received.messageId) > syncedThrough) return false
+  const row = el.querySelector(`[data-message-id="${received.messageId}"]`)
+  if (!row) return false
+  const box = el.getBoundingClientRect()
+  const rect = row.getBoundingClientRect()
+  if (Math.min(box.bottom, rect.bottom, window.innerHeight) <= Math.max(box.top, rect.top, 0)) return false
+
+  const lastReadMessageId = syncedThrough
+  readingThrough = lastReadMessageId
+  try {
+    await api.readPrivateConversation(context.id, { lastReadMessageId })
+    if (!isCurrentThread(context)) return false
+    confirmedReadId = lastReadMessageId
+    return true
+  } catch (_) {
+    // Keep the same boundary eligible on the next visible poll.
+    return false
+  } finally {
+    if (isCurrentThread(context)) readingThrough = 0
+  }
+}
+
+async function refreshThreadSummary(current) {
+  try {
+    if (await refreshConversations({ guard: current }) && current()) conversationError.value = ''
+  } catch (error) {
+    if (current()) conversationError.value = error?.message || '会话加载失败，请稍后重试'
+  }
 }
 
 async function loadMessages(conversationId) {
@@ -524,42 +633,49 @@ async function loadMessages(conversationId) {
   loadingMessages.value = true
   loadingMoreMessages.value = false
   messageError.value = ''
+  olderError.value = ''
   try {
     const page = normalizeMessagePage(await api.privateMessages(normalizedId, { size: MESSAGE_PAGE_SIZE }))
     if (!current()) return
-    messages.value = page.list
+    // A manual refresh must not discard a pending upload or its retry File.
+    messages.value = [...page.list, ...messages.value.filter(item => item.file)]
+    syncedThrough = Number(page.list.at(-1)?.messageId) || 0
     nextBeforeMessageId.value = page.nextBeforeMessageId
     hasMoreMessages.value = page.hasMore
-    await markVisibleMessagesRead(context, current)
-    if (!current()) return
-    if (!await refreshConversations({ guard: current }) || !current()) return
-    scrollToBottom(context)
-    animateThreadSwitch()
-    await nextTick()
-    if (current()) animateRecentMessages()
   } catch (error) {
     if (current()) messageError.value = error?.message || '消息加载失败，请稍后重试'
+    return
   } finally {
     if (current()) loadingMessages.value = false
   }
+  await scrollToBottom(context)
+  if (!current()) return
+  await markVisibleMessagesRead(context, current)
+  if (!current()) return
+  animateThreadSwitch()
+  animateRecentMessages()
+  await refreshThreadSummary(current)
 }
 
 async function loadOlderMessages() {
   if (!selectedConversationId.value || !hasMoreMessages.value || loadingMoreMessages.value || loadingMessages.value) return
   const context = captureThread(), load = messageLoadSequence
   const current = () => isCurrentThread(context) && load === messageLoadSequence
-  const scroller = messageScroller.value, previousHeight = scroller?.scrollHeight || 0
+  const scroller = messageScroller.value
+  const anchor = scroller?.querySelector('.message-row')
   loadingMoreMessages.value = true
   try {
     const page = normalizeMessagePage(await api.privateMessages(context.id, { beforeMessageId: nextBeforeMessageId.value, size: MESSAGE_PAGE_SIZE }))
     if (!current()) return
+    const previousTop = anchor?.getBoundingClientRect().top
+    olderError.value = ''
     messages.value = [...page.list, ...messages.value]
     nextBeforeMessageId.value = page.nextBeforeMessageId
     hasMoreMessages.value = page.hasMore
     await nextTick()
-    if (current() && scroller) scroller.scrollTop = scroller.scrollHeight - previousHeight
+    if (current() && anchor) scroller.scrollTop += anchor.getBoundingClientRect().top - previousTop
   } catch (error) {
-    if (current()) messageError.value = error?.message || '更早消息加载失败'
+    if (current()) olderError.value = error?.message || '更早消息加载失败'
   } finally {
     if (current()) loadingMoreMessages.value = false
   }
@@ -581,36 +697,56 @@ function buildOptimisticMessage(content, existingMessage = null) {
   }
 }
 
-async function sendOptimistic(content, existingMessage = null) {
+async function sendOptimistic(content, existingMessage = null, file = existingMessage?.file) {
   const context = captureThread()
   const current = () => isCurrentThread(context)
   const optimistic = buildOptimisticMessage(content, existingMessage), clientKey = optimistic.clientId
+  if (file) {
+    optimistic.file = file
+    optimistic.attachment = { fileName: file.name, size: file.size }
+  }
   if (existingMessage) messages.value = messages.value.map(item => item.clientId === clientKey ? optimistic : item)
   else messages.value.push(optimistic)
   scrollToBottom(context)
   sendingMessage.value = true
   sendError.value = ''
+  let sentMessage
   try {
     animateSendPress()
-    const result = await api.sendPrivateMessage(context.id, { content })
+    const result = file
+      ? await api.sendPrivateAttachment(context.id, file)
+      : await api.sendPrivateMessage(context.id, { content })
     if (!current()) return
-    const sentMessage = { ...(result?.message || result), deliveryStatus: 'sent' }
-    messages.value = messages.value.map(item => item.clientId === clientKey ? sentMessage : item)
-    if (!await refreshConversations({ guard: current }) || !current()) return
-    await nextTick()
-    if (current()) animateRecentMessages()
+    sentMessage = { ...(result?.message || result), deliveryStatus: 'sent' }
   } catch (error) {
     if (!current()) return
     messages.value = messages.value.map(item => item.clientId === clientKey ? { ...item, deliveryStatus: 'failed' } : item)
     sendError.value = error?.message || '发送失败，请重试'
+    return
   } finally {
     if (current()) sendingMessage.value = false
   }
+  const follow = isNearBottom()
+  const polled = messages.value.find(item => item.messageId && String(item.messageId) === String(sentMessage.messageId))
+  if (polled) {
+    messages.value = messages.value.filter(item => item.clientId !== clientKey)
+    if (sentMessage.readStatus === '1') polled.readStatus = '1'
+  } else {
+    messages.value = messages.value.map(item => item.clientId === clientKey ? sentMessage : item)
+  }
+  if (follow) await scrollToBottom(context)
+  if (current()) await refreshThreadSummary(current)
+  if (current()) animateRecentMessages()
 }
 
 async function sendMessage() {
   const content = messageInput.value.trim()
-  if (!selectedConversationId.value || !content || sendDisabled.value) return
+  if (!selectedConversationId.value || sendDisabled.value) return
+  if (pendingFile.value) {
+    const file = pendingFile.value
+    pendingFile.value = null
+    return sendOptimistic('', null, file)
+  }
   messageInput.value = ''
   await sendOptimistic(content)
 }
@@ -621,6 +757,7 @@ async function retryMessage(message) {
 }
 
 async function pollForUpdates() {
+  today.value = messageTime(new Date().toISOString()).date
   if (disposed || document.hidden || loadingMessages.value || loadingConversations.value || pollInFlight) return
   const context = captureThread(), load = messageLoadSequence
   const current = () => isCurrentThread(context) && load === messageLoadSequence
@@ -629,19 +766,26 @@ async function pollForUpdates() {
     if (!await refreshConversations({ guard: current }) || !current()) return
     if (context.id) {
       const wasAtBottom = isNearBottom()
-      const page = normalizeMessagePage(await api.privateMessages(context.id, { size: MESSAGE_PAGE_SIZE }))
-      if (!current()) return
-      const added = mergeMessages(page.list)
+      const incoming = await pollMessages(context.id, current)
+      if (!current() || !incoming || document.hidden) return
+      const follow = wasAtBottom && isNearBottom()
+      const added = mergeMessages(incoming)
+      syncedThrough = Math.max(syncedThrough, Number(incoming.at(-1)?.messageId) || 0)
+      const lastReadId = applyReceipts(incoming)
       if (added) {
-        await nextTick()
+        if (follow) await scrollToBottom(context)
+        else {
+          hasNewMessages.value = true
+          await nextTick()
+        }
         if (!current()) return
-        animateRecentMessages()
-        if (wasAtBottom) {
-          await markVisibleMessagesRead(context, current)
-          if (!current()) return
-          scrollToBottom(context)
-          if (!await refreshConversations({ guard: current }) || !current()) return
-        } else hasNewMessages.value = true
+      }
+      const acknowledged = await markVisibleMessagesRead(context, current)
+      if (!current()) return
+      if (added) animateRecentMessages()
+      if (acknowledged) await refreshThreadSummary(current)
+      if (current() && incoming.length) {
+        await refreshOlderReceipt(context.id, Number(incoming[0].messageId), lastReadId, current)
       }
     }
     if (current()) pollFailureReported = false
@@ -1010,6 +1154,7 @@ onBeforeUnmount(() => {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto auto;
   min-width: 0;
+  min-height: 0;
   background: #fff;
 }
 
@@ -1130,6 +1275,7 @@ onBeforeUnmount(() => {
 }
 
 .message-stack {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -1201,9 +1347,19 @@ onBeforeUnmount(() => {
   font-weight: 700;
 }
 
+.chosen-file {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 66px;
+}
+.chosen-file span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.chosen-file button { font-size: 20px; border: none; background: transparent; cursor: pointer; }
+.composer .attach { align-self: center; }
 .composer {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: end;
   gap: 12px;
   padding: 16px 30px 18px;

@@ -38,13 +38,14 @@ class PrivateMessageServiceTest {
     @Mock private PrivateConversationRepository conversationRepository;
     @Mock private PrivateMessageRepository messageRepository;
     @Mock private UserRepository userRepository;
+    @Mock private PrivateAttachmentStorage storage;
 
     private PrivateMessageService service;
     private CurrentUser currentUser;
 
     @BeforeEach
     void setUp() {
-        service = new PrivateMessageService(conversationRepository, messageRepository, userRepository);
+        service = new PrivateMessageService(conversationRepository, messageRepository, userRepository, storage);
         currentUser = new CurrentUser(9L, "USER", "sender");
     }
 

@@ -1,5 +1,9 @@
 package com.skatehub.pojo;
 
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
+import com.skatehub.pojo.message.PrivateMessageTime;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.Setter;
@@ -30,17 +34,23 @@ public class PrivateConversation {
     private String lastMessageContent;
 
     @Column(name = "last_message_time")
+    @JdbcTypeCode(SqlTypes.LOCAL_DATE_TIME)
+    @JsonSerialize(using = PrivateMessageTime.class)
     private LocalDateTime lastMessageTime;
 
     @Column(name = "create_time")
+    @JdbcTypeCode(SqlTypes.LOCAL_DATE_TIME)
+    @JsonSerialize(using = PrivateMessageTime.class)
     private LocalDateTime createTime;
 
     @Column(name = "update_time")
+    @JdbcTypeCode(SqlTypes.LOCAL_DATE_TIME)
+    @JsonSerialize(using = PrivateMessageTime.class)
     private LocalDateTime updateTime;
 
     @PrePersist
     public void prePersist() {
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = PrivateMessageTime.now();
         if (createTime == null) {
             createTime = now;
         }
@@ -51,6 +61,6 @@ public class PrivateConversation {
 
     @PreUpdate
     public void preUpdate() {
-        updateTime = LocalDateTime.now();
+        updateTime = PrivateMessageTime.now();
     }
 }

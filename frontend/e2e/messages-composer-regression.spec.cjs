@@ -1,0 +1,308 @@
+const { test, expect } = require('@playwright/test')
+
+// Synthetic sender only. The intercepted server changes readStatus independently of /read.
+async function mockThread(page, viewport) {
+  await page.setViewportSize(viewport)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.addInitScript(() => {
+    window.receiptChecks = []
+    const send = XMLHttpRequest.prototype.send
+    XMLHttpRequest.prototype.send = function (body) {
+      if (typeof body === 'string' && body.includes('"lastReadMessageId"')) {
+        const box = document.querySelector('.message-scroll').getBoundingClientRect()
+        const rows = document.querySelectorAll('.message-row:not(.mine)')
+        const row = rows[rows.length - 1]?.getBoundingClientRect()
+        window.receiptChecks.push({
+          id: JSON.parse(body).lastReadMessageId, rows: rows.length, hidden: document.hidden,
+          visible: !!row && row.bottom > Math.max(box.top, 0) && row.top < Math.min(box.bottom, innerHeight),
+          rowTop: row?.top, rowBottom: row?.bottom, scrollTop: box.top, scrollBottom: box.bottom
+        })
+      }
+      return send.call(this, body)
+    }
+    localStorage.setItem('skate_token', 'mock-token')
+    localStorage.setItem('skate_role', 'USER')
+    localStorage.setItem('skate_name', '测试滑手')
+  })
+  const thread = '/api/messages/conversations/1'
+  const history = Array.from({ length: 60 }, (_, i) => ({
+    conversationId: 1, messageId: i + 1, senderId: i % 2 ? 7 : 9, receiverId: i % 2 ? 9 : 7,
+    content: `历史消息 ${i + 1}`, readStatus: '0', createTime: '2026-12-11T10:00:00'
+  }))
+  const reads = []
+  const unexpected = []
+  await page.route('**/*', async route => {
+    const request = route.request()
+    const url = new URL(request.url())
+    if (!['127.0.0.1', 'localhost'].includes(url.hostname)) {
+      if (request.resourceType() === 'image') return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg"/>' })
+      return route.abort()
+    }
+    if (!url.pathname.startsWith('/api/')) return route.continue()
+    let data
+    if (url.pathname === '/api/user/profile') data = { userId: 7 }
+    else if (url.pathname === '/api/messages/conversations') data = { list: [{ conversationId: 1, otherUserId: 9, otherUsername: '测试会话', lastMessageTime: history.at(-1).createTime, lastMessageContent: history.at(-1).content }], total: 1, totalPages: 1 }
+    else if (url.pathname === thread + '/messages') {
+      const before = Number(url.searchParams.get('beforeMessageId')) || Infinity
+      const list = history.filter(item => item.messageId < before).slice(-30)
+      data = { list, hasMore: list[0].messageId > 1, nextBeforeMessageId: list[0].messageId }
+    } else if (url.pathname === thread + '/send' && request.method() === 'POST') {
+      const message = { ...history[59], messageId: history.length + 1, content: request.postDataJSON().content, readStatus: '0' }
+      history.push(message)
+      data = { message }
+    } else if (url.pathname === '/api/messages/unread-count') data = { unreadCount: 0 }
+    else if (url.pathname === thread + '/read' && request.method() === 'POST') {
+      reads.push(request.postDataJSON().lastReadMessageId)
+      data = {}
+    } else unexpected.push(request.method() + ' ' + url.pathname)
+    await route.fulfill({ json: { code: 200, data } })
+  })
+
+  return { history, thread, reads, unexpected }
+}
+
+async function expectVisibleReceipt(page, id) {
+  const checks = await page.evaluate(() => window.receiptChecks)
+  expect(checks.at(-1)).toMatchObject({ id, hidden: false, visible: true })
+  expect(checks.at(-1).rows).toBeGreaterThan(0)
+  console.log('read geometry', checks.at(-1))
+}
+
+for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+  test(`long conversation keeps the composer usable and polls receipts at ${viewport.width}px`, async ({ page }, info) => {
+    test.setTimeout(45000)
+    const { history, thread, reads, unexpected } = await mockThread(page, viewport)
+    await page.goto('/messages/1')
+    const rows = page.locator('.message-row')
+    const input = page.getByPlaceholder('输入消息...')
+    const send = page.getByRole('button', { name: '发送', exact: true })
+    const scroller = page.locator('.message-scroll')
+    const composer = page.locator('.composer')
+    const receipt = page.locator('.message-row.mine').filter({ hasText: '连续发送 3' }).locator('.message-meta em')
+    await expect(rows).toHaveCount(30)
+    await expect.poll(() => reads).toEqual([60])
+    await expectVisibleReceipt(page, 60)
+    await page.getByRole('button', { name: '加载更早消息' }).click()
+    await expect(rows).toHaveCount(60)
+    expect(await scroller.evaluate(el => el.scrollHeight > el.clientHeight && el.scrollTop > 0)).toBe(true)
+
+    for (let n = 1; n <= 3; n++) {
+      await expect(input).toBeEditable()
+      await expect(composer).toBeInViewport({ ratio: 1 })
+      await input.fill(`连续发送 ${n}`)
+      await send.click()
+      await expect(rows).toHaveCount(60 + n)
+      await expect(rows.last().locator('.message-meta em')).toHaveText('已发送')
+      await expect(input).toBeEditable()
+      await expect(composer).toBeInViewport({ ratio: 1 })
+    }
+    await expect(page.getByRole('button', { name: '选择图片或文件' })).toBeInViewport({ ratio: 1 })
+    await input.fill('继续输入')
+    const poll = () => page.waitForResponse(response => {
+      const url = new URL(response.url())
+      return url.pathname === thread + '/messages' && !url.searchParams.has('beforeMessageId') && response.ok()
+    }, { timeout: 16000 })
+    await poll()
+    await expect(receipt).toHaveText('已发送')
+    for (const item of history) if (item.senderId === 7) item.readStatus = '1'
+    await poll()
+    await expect(receipt).toHaveText('已读')
+    await expect(input).toHaveValue('继续输入')
+    await expect(rows).toHaveCount(63)
+    expect(reads).toEqual([60])
+    await page.screenshot({ path: info.outputPath(`messages-${viewport.width}.png`) })
+
+    await page.reload()
+    await expect(receipt).toHaveText('已读')
+    await expect(rows).toHaveCount(30)
+    await expect(input).toBeEditable()
+    await expect.poll(() => reads).toEqual([60, 63])
+    await expectVisibleReceipt(page, 63)
+    expect(unexpected).toEqual([])
+  })
+}
+
+test('fills the gap before read, respects scrolling during GET and retries on returning to bottom', async ({page}, info) => {
+  const { history, thread, reads, unexpected } = await mockThread(page, { width: 1440, height: 900 })
+  await page.clock.install()
+  await page.goto('/messages/1')
+  const rows = page.locator('.message-row')
+  const scroller = page.locator('.message-scroll')
+  await expect.poll(() => reads).toEqual([60])
+  await expectVisibleReceipt(page, 60)
+  const append = count => {
+    for (let i = 0; i < count; i++) {
+      const messageId = history.at(-1).messageId + 7
+      history.push({ ...history[58], messageId, content: '新收 ' + messageId })
+    }
+  }
+  append(31)
+  await page.clock.fastForward(10000)
+  await expect(rows).toHaveCount(61)
+  await expect.poll(() => reads).toEqual([60, 277])
+  await expectVisibleReceipt(page, 277)
+  expect(await rows.locator('.message-bubble p').allTextContents()).toEqual(history.slice(30).map(m => m.content))
+  await page.screenshot({ path: info.outputPath('burst-31.png') })
+
+  const pending = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  await page.route('**' + thread + '/messages?size=30', async route => {
+    pending.resolve()
+    await release.promise
+    await route.fallback()
+  }, { times: 1 })
+  append(1)
+  await page.clock.fastForward(10000)
+  await pending.promise
+  await scroller.evaluate(el => { el.scrollTop = 0 })
+  release.resolve()
+  await expect(rows).toHaveCount(62)
+  await expect(page.getByRole('button', { name: '有新消息' })).toBeVisible()
+  expect(await scroller.evaluate(el => el.scrollTop)).toBe(0)
+  expect(reads).toEqual([60, 277])
+  await page.getByRole('button', { name: '有新消息' }).click()
+  await page.clock.fastForward(10000)
+  await expect.poll(() => reads).toEqual([60, 277, 284])
+  await expectVisibleReceipt(page, 284)
+  expect(unexpected).toEqual([])
+})
+
+test('a failed history page leaves the thread visible and a retry preserves the reading position', async ({ page }) => {
+  const { thread, reads, history } = await mockThread(page, { width: 1440, height: 900 })
+  for (const item of history.slice(0, 20)) item.createTime = '2026-12-10T15:59:00Z'
+  await page.goto('/messages/1')
+  await expect.poll(() => reads).toEqual([60])
+  const older = page.getByRole('button', { name: '加载更早消息' })
+  const rows = page.locator('.message-row')
+  await page.route('**' + thread + '/messages?beforeMessageId=31&size=30', route =>
+    route.fulfill({ json: { code: 503, message: '历史请求暂时失败' } }), { times: 1 })
+  await older.click()
+  await expect(page.getByText('历史请求暂时失败')).toBeVisible()
+  await expect(rows).toHaveCount(30)
+  const previousFirst = page.locator('[data-message-id="31"]')
+  // Measure after the browser scrolls the retry button into view, before the response.
+  let top
+  await page.route('**' + thread + '/messages?beforeMessageId=31&size=30', async route => {
+    top = (await previousFirst.boundingBox()).y
+    await route.fallback()
+  }, { times: 1 })
+  await older.click()
+  await expect(rows).toHaveCount(60)
+  await expect(page.getByText('历史请求暂时失败')).toHaveCount(0)
+  await expect(page.locator('.date-divider')).toHaveCount(2)
+  const after = (await previousFirst.boundingBox()).y
+  console.log('history anchor', { top, after })
+  expect(Math.abs(after - top)).toBeLessThan(2)
+  expect(reads).toEqual([60])
+})
+
+test.describe('private media', () => {
+  test.use({ timezoneId: 'America/Los_Angeles' })
+
+  for (const width of [390, 1440]) test(`Shanghai midnight and authenticated attachments at ${width}px`, async ({ page }, info) => {
+    const { history, thread, unexpected } = await mockThread(page, { width, height: 844 })
+    await page.clock.setFixedTime(new Date('2026-12-31T16:01:00Z'))
+    for (const item of history) item.createTime = '2026-12-31 23:59:00'
+    history[59].createTime = '2026-12-31T16:00:00Z'
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+    const zip = Buffer.from('PK-synthetic-zip')
+    const uploads = []
+    const downloads = []
+    const auth = request => {
+      expect(request.headers().authorization).toBe('Bearer mock-token')
+      expect(new URL(request.url()).search).toBe('')
+    }
+    await page.route('**' + thread + '/send', route => {
+      const request = route.request()
+      auth(request)
+      expect(request.headers()['content-type']).toContain('multipart/form-data; boundary=')
+      const body = request.postDataBuffer()
+      const image = body.includes(png)
+      const fileName = image ? '练习.png' : '资料.zip'
+      expect(body.includes(Buffer.from(`name="file"; filename="${fileName}"`))).toBe(true)
+      if (!image) expect(body.includes(zip)).toBe(true)
+      uploads.push(fileName)
+      if (uploads.length === 1) return route.fulfill({ json: { code: 400, message: '上传中断' } })
+      const message = { ...history[59], messageId: history.length + 1, messageType: image ? 'image' : 'file',
+        content: image ? '[图片]' : '[文件] ' + fileName,
+        attachment: { fileName, contentType: image ? 'image/png' : 'application/zip', size: image ? png.length : zip.length },
+        createTime: '2027-01-01T00:02:00+08:00' }
+      history.push(message)
+      return route.fulfill({ json: { code: 200, data: { message } } })
+    })
+    await page.route('**' + thread + '/messages/*/attachment', route => {
+      auth(route.request())
+      const image = route.request().url().endsWith('/61/attachment')
+      if (!image && !downloads.length) {
+        downloads.push('json')
+        return route.fulfill({ json: { code: 400 } })
+      }
+      return route.fulfill({ contentType: image ? 'image/png' : 'application/octet-stream', body: image ? png : zip })
+    })
+    page.on('download', item => downloads.push(item.suggestedFilename()))
+    await page.goto('/messages/1')
+    await expect(page.locator('.date-divider')).toHaveText(['2026-12-31', '今天'])
+    await expect(page.locator('.message-meta').first()).toContainText('23:59')
+    await expect(page.locator('.conversation-topline small')).toHaveText('00:00')
+    await expect(page.locator('.thread-header')).toContainText('最近消息 00:00')
+    const send = async (name, mimeType, buffer) => {
+      const attach = page.getByRole('button', { name: '选择图片或文件' })
+      await expect(attach).toBeInViewport({ ratio: 1 })
+      const chooser = page.waitForEvent('filechooser')
+      await attach.click()
+      await (await chooser).setFiles({ name, mimeType, buffer })
+      await expect(page.locator('.chosen-file')).toContainText(name)
+      await page.locator('.composer .btn-primary').click()
+    }
+    await send('练习.png', 'image/png', png)
+    await expect(page.locator('.composer-error')).toHaveText('上传中断')
+    await page.locator('.retry-link').click()
+    const img = page.getByAltText('练习.png')
+    await expect(img).toHaveAttribute('src', /^blob:/)
+    await expect.poll(() => img.evaluate(el => el.naturalWidth)).toBe(1)
+    await expect(page.locator('.message-meta').last()).toContainText('00:02')
+    await send('资料.zip', 'application/zip', zip)
+    await expect(page.locator('.document')).toContainText('16 B')
+    await expect(page.locator('.conversation-preview')).toHaveText('[文件] 资料.zip')
+    await page.getByText('下载', { exact: true }).click()
+    await expect(page.getByText('下载失败，重试')).toBeVisible()
+    expect(downloads).toEqual(['json'])
+    const download = page.waitForEvent('download')
+    await page.getByText('下载失败，重试').click()
+    const item = await download
+    expect(item.suggestedFilename()).toBe('资料.zip')
+    expect(await require('node:fs/promises').readFile(await item.path())).toEqual(zip)
+    expect(uploads).toEqual(['练习.png', '练习.png', '资料.zip'])
+    await expect(page.locator('.message-row')).toHaveCount(32)
+    await expect(page.locator('.composer')).toBeInViewport({ ratio: 1 })
+    await page.screenshot({ path: info.outputPath(`media-${width}.png`) })
+    expect(unexpected).toEqual([])
+  })
+})
+
+test('admin keeps the session without private unread requests or access to threads', async ({ page }) => {
+  await page.addInitScript(() => {
+    if (!sessionStorage.getItem('initialized')) {
+      localStorage.setItem('skate_role', 'ADMIN')
+      localStorage.setItem('skate_token', 'admin-fixture')
+      sessionStorage.setItem('initialized', 'yes')
+    }
+  })
+  const paths = []
+  await page.route('**/*', route => {
+    const url = new URL(route.request().url())
+    if (url.hostname !== '127.0.0.1') return route.abort()
+    if (!url.pathname.startsWith('/api/')) return route.continue()
+    paths.push(url.pathname)
+    if (url.pathname.startsWith('/api/messages')) return route.fulfill({ status: 403 })
+    return route.fulfill({ json: { code: 200, data: { list: [], total: 0 } } })
+  })
+  await page.goto('/admin')
+  await expect.poll(() => paths).toContain('/api/admin/stats')
+  await expect(page.locator('h1').first()).toBeVisible()
+  await expect(page.locator('a[href="/messages"]')).toHaveCount(0)
+  await page.goto('/messages/1')
+  await expect(page).toHaveURL(/\/$/)
+  expect(paths.filter(path => path.startsWith('/api/messages'))).toEqual([])
+  expect(await page.evaluate(() => localStorage.getItem('skate_token'))).toBe('admin-fixture')
+})

@@ -15,10 +15,21 @@ import com.skatehub.util.SecurityUtils;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Positive;
 import lombok.RequiredArgsConstructor;
+import org.springframework.core.io.Resource;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartHttpServletRequest;
+
+import java.nio.charset.StandardCharsets;
 
 @RestController
+@PreAuthorize("hasRole('USER')")
 @RequestMapping("/api/messages")
 @RequiredArgsConstructor
 @Validated
@@ -65,6 +76,34 @@ public class PrivateMessageController {
                                                         @RequestBody @Valid MessageSendRequest request) {
         CurrentUser currentUser = SecurityUtils.currentUser();
         return ApiResponse.success(privateMessageService.sendMessage(currentUser, conversationId, request));
+    }
+
+    @PostMapping(value = "/conversations/{conversationId}/send", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ApiResponse<PrivateMessageSendResponse> upload(@PathVariable @Positive Long conversationId,
+                                                          MultipartHttpServletRequest request) {
+        var files = request.getMultiFileMap();
+        if (files.size() != 1 || request.getFiles("file").size() != 1) {
+            return new ApiResponse<>(400, "请选择一个文件", null);
+        }
+        return ApiResponse.success(privateMessageService.sendAttachment(
+                SecurityUtils.currentUser(), conversationId, request.getFile("file")));
+    }
+
+    @GetMapping("/conversations/{conversationId}/messages/{messageId}/attachment")
+    public ResponseEntity<Resource> attachment(@PathVariable @Positive Long conversationId,
+                                               @PathVariable @Positive Long messageId) {
+        var file = privateMessageService.attachment(SecurityUtils.currentUser(), conversationId, messageId);
+        if (file == null) {
+            return ResponseEntity.notFound().cacheControl(CacheControl.noStore()).build();
+        }
+        boolean image = file.type().startsWith("image/");
+        var disposition = image ? ContentDisposition.inline() : ContentDisposition.attachment();
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore().cachePrivate())
+                .header("X-Content-Type-Options", "nosniff")
+                .header(HttpHeaders.CONTENT_DISPOSITION, disposition.filename(file.name(), StandardCharsets.UTF_8).build().toString())
+                .contentType(image ? MediaType.parseMediaType(file.type()) : MediaType.APPLICATION_OCTET_STREAM)
+                .body(file.resource());
     }
 
     @PostMapping("/conversations/{conversationId}/read")
