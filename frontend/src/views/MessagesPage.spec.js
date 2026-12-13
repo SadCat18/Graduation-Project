@@ -658,3 +658,29 @@ describe('private attachments and Shanghai dates', () => {
     expect(wrapper.find('.document').exists()).toBe(false)
   })
 })
+
+it('uses server ownership for equal IDs and keeps the admin retry on the outgoing side', async () => {
+  localStorage.setItem('skate_role', 'ADMIN')
+  try {
+    const incoming = { ...initialMessage, senderId: 7, receiverId: 7, mine: false, senderRole: 'USER' }
+    const outgoing = { ...incoming, messageId: 11, mine: true, senderRole: 'ADMIN', readStatus: '0' }
+    api.privateMessages.mockResolvedValue(messagePage({ list: [incoming] }))
+    api.sendPrivateMessage.mockRejectedValueOnce(new Error('发送失败')).mockResolvedValueOnce({ message: outgoing })
+    const wrapper = await mountPage()
+    expect(api.profile).not.toHaveBeenCalled()
+    expect(wrapper.find('.mine').exists()).toBe(false)
+    expect(api.readPrivateConversation).toHaveBeenCalledWith(1, { lastReadMessageId: 10 })
+    await submitMessage(wrapper, '回复')
+    await flushPromises()
+    expect(wrapper.get('.mine.failed').text()).toContain('回复')
+    await wrapper.get('.retry-link').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.mine em').text()).toBe('已发送')
+    api.privateMessages.mockResolvedValue(messagePage({ list: [incoming, { ...outgoing, readStatus: '1' }] }))
+    await wrapper.vm.pollForUpdates()
+    expect(wrapper.get('.mine em').text()).toBe('已读')
+    expect(api.readPrivateConversation).toHaveBeenCalledTimes(1)
+  } finally {
+    localStorage.removeItem('skate_role')
+  }
+})

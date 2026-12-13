@@ -38,8 +38,8 @@
             <button class="follow-button" type="button" @click="copyProfileLink">复制主页链接</button>
           </template>
           <template v-else>
-            <button v-if="!isLoggedIn || getRole() === 'USER'" class="message-button" type="button" :disabled="actionLoading" @click="startConversation">私信</button>
-            <button class="follow-button" type="button" :disabled="actionLoading" @click="toggleFollow">
+            <button class="message-button" type="button" :disabled="actionLoading" @click="startConversation">私信</button>
+            <button v-if="!isAdmin" class="follow-button" type="button" :disabled="actionLoading" @click="toggleFollow">
               {{ followStatus?.following ? (followStatus?.mutual ? '互相关注' : '已关注') : '关注' }}
             </button>
           </template>
@@ -166,8 +166,8 @@
 
       <Transition name="mobile-actions">
         <div v-if="showMobileActions && !isSelf" class="mobile-profile-actions" aria-label="用户快捷操作">
-          <button v-if="!isLoggedIn || getRole() === 'USER'" class="message-button" type="button" :disabled="actionLoading" @click="startConversation">私信</button>
-          <button class="follow-button" type="button" :disabled="actionLoading" @click="toggleFollow">
+          <button class="message-button" type="button" :disabled="actionLoading" @click="startConversation">私信</button>
+          <button v-if="!isAdmin" class="follow-button" type="button" :disabled="actionLoading" @click="toggleFollow">
             {{ followStatus?.following ? '已关注' : '关注' }}
           </button>
           <button class="more-button" type="button" aria-label="更多操作" @click="isMoreMenuOpen = !isMoreMenuOpen">
@@ -211,7 +211,8 @@ let heroObserver = null
 
 const targetUserId = computed(() => Number(route.params.id))
 const isLoggedIn = computed(() => Boolean(getToken()))
-const isSelf = computed(() => Number(currentUser.value?.userId || 0) === targetUserId.value && targetUserId.value > 0)
+const isAdmin = computed(() => getRole() === 'ADMIN')
+const isSelf = computed(() => !isAdmin.value && Number(currentUser.value?.userId || 0) === targetUserId.value && targetUserId.value > 0)
 const sortedPosts = computed(() => {
   const list = [...posts.value]
   if (postOrder.value === 'popular') {
@@ -253,7 +254,7 @@ async function copyProfileLink() {
 
 async function loadCurrentUser() {
   currentUser.value = null
-  if (!isLoggedIn.value) return
+  if (!isLoggedIn.value || isAdmin.value) return
   try {
     currentUser.value = await api.profile()
   } catch (_) {
@@ -267,7 +268,7 @@ async function loadProfile() {
   try {
     await loadCurrentUser()
     profile.value = await api.publicUserProfile(targetUserId.value)
-    followStatus.value = isLoggedIn.value && !isSelf.value ? await api.followStatus(targetUserId.value) : null
+    followStatus.value = isLoggedIn.value && !isAdmin.value && !isSelf.value ? await api.followStatus(targetUserId.value) : null
   } catch (e) {
     error.value = e?.message || '用户加载失败'
   } finally {
@@ -292,7 +293,7 @@ async function loadPosts() {
 }
 
 async function toggleFollow() {
-  if (!requireLogin() || isSelf.value) return
+  if (isAdmin.value || !requireLogin() || isSelf.value) return
   actionLoading.value = true
   try {
     followStatus.value = followStatus.value?.following
@@ -418,7 +419,7 @@ watch(() => route.params.id, loadAll)
   .identity-avatar-wrap { width: 98px; height: 98px; }
   .identity-name-row, .profile-meta { justify-content: center; }
   .bio { margin-right: auto; margin-left: auto; }
-  .profile-actions { display: none; }
+  .profile-actions { flex-wrap: wrap; justify-content: center; }
   .stats-row { gap: 8px; margin: 14px 0; }
   .stat-card { min-height: 70px; padding: 10px; column-gap: 6px; }
   .stat-card > svg { display: none; }
@@ -429,6 +430,7 @@ watch(() => route.params.id, loadAll)
   .creator-card { grid-column: 1 / -1; }
   .feed-heading, .post-item { padding-right: 15px; padding-left: 15px; }
   .mobile-profile-actions { position: fixed; z-index: 35; right: 14px; bottom: calc(82px + env(safe-area-inset-bottom)); left: 14px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .8fr) 44px; gap: 8px; padding: 8px; border: 1px solid rgba(255,255,255,.7); border-radius: 18px; background: rgba(251,251,248,.94); box-shadow: 0 14px 34px rgba(18,21,19,.17); backdrop-filter: blur(12px); }
+  .mobile-profile-actions .message-button:nth-last-child(2) { grid-column: span 2; }
   .mobile-profile-actions .message-button, .mobile-profile-actions .follow-button { min-width: 0; }
 }
 @media (max-width: 420px) { .profile-rail { grid-template-columns: 1fr; } .creator-card { grid-column: auto; } .post-topline time { max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }

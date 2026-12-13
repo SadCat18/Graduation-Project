@@ -211,6 +211,7 @@ import { useRoute, useRouter } from 'vue-router'
 import MessageAttachment from '../components/MessageAttachment.vue'
 import AppIcon from '../components/AppIcon.vue'
 import { api } from '../api'
+import { getRole } from '../utils/auth'
 import { normalizeMediaUrl } from '../utils/url'
 
 const route = useRoute()
@@ -425,6 +426,11 @@ function animateSendPress() {
 }
 
 function isMine(message) {
+  if (typeof message.mine === 'boolean') return message.mine
+  // Legacy rows without mine belong to user-to-user conversations only.
+  if (getRole() === 'ADMIN' || activeConversation.value?.otherRole === 'ADMIN') {
+    return message.senderRole === getRole()
+  }
   if (currentUserId.value != null) {
     return Number(message.senderId) === Number(currentUserId.value)
   }
@@ -509,6 +515,7 @@ function handleMessageScroll() {
 }
 
 async function loadCurrentUser() {
+  if (getRole() === 'ADMIN') return
   try {
     const user = await api.profile()
     if (!disposed) currentUserId.value = user?.userId ?? null
@@ -687,6 +694,7 @@ function buildOptimisticMessage(content, existingMessage = null) {
     clientId: existingMessage?.clientId || `local-${Date.now()}-${Math.random().toString(16).slice(2)}`,
     messageId: existingMessage?.messageId || null,
     conversationId: selectedConversationId.value,
+    mine: true,
     senderId: currentUserId.value,
     receiverId: activeConversation.value?.otherUserId,
     content,

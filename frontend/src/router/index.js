@@ -46,8 +46,8 @@ const routes = [
   { path: '/news/:id', component: NewsDetailPage },
   { path: '/videos/:id', component: VideoWatchPage },
   { path: '/users/:id', component: UserProfilePage },
-  { path: '/messages', component: MessagesPage, meta: { requiresAuth: true, userOnly: true, wideLayout: true } },
-  { path: '/messages/:conversationId', component: MessagesPage, meta: { requiresAuth: true, userOnly: true, wideLayout: true } },
+  { path: '/messages', component: MessagesPage, meta: { requiresAuth: true, wideLayout: true } },
+  { path: '/messages/:conversationId', component: MessagesPage, meta: { requiresAuth: true, wideLayout: true } },
   { path: '/ai-coach', component: AiCoachPage, meta: { requiresAuth: true } },
   { path: '/profile', component: ProfilePage, meta: { requiresAuth: true } },
   { path: '/admin', component: AdminPage, meta: { requiresAuth: true, adminOnly: true, wideLayout: true } }
@@ -70,7 +70,6 @@ router.beforeEach((to) => {
     if (returnTo) return { path: '/login', query: { returnTo } }
     return '/login'
   }
-  if (to.meta.userOnly && getRole() !== 'USER') return '/'
   if (to.meta.adminOnly && getRole() !== 'ADMIN') {
     return '/login'
   }

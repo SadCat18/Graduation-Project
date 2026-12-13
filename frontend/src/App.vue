@@ -39,7 +39,7 @@ const username = computed(() => authState.value.name)
 const navItems = computed(() => {
   const base = []
   if (hasToken.value) {
-    if (role.value === 'USER') base.push({ to: '/messages', label: '私信', icon: 'message', badge: privateUnreadCount.value })
+    base.push({ to: '/messages', label: '私信', icon: 'message', badge: privateUnreadCount.value })
     base.push({ to: '/profile', label: '个人中心', icon: 'user' })
   }
   if (role.value === 'ADMIN') base.push({ to: '/admin', label: '后台管理', icon: 'admin' })
@@ -63,7 +63,7 @@ function prefetchRoute(path) {
 }
 
 async function loadPrivateUnreadCount() {
-  if (!getToken() || getRole() !== 'USER') {
+  if (!getToken()) {
     privateUnreadCount.value = 0
     return
   }

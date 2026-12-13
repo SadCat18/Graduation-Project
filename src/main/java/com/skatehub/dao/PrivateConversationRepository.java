@@ -34,6 +34,7 @@ public interface PrivateConversationRepository extends JpaRepository<PrivateConv
                     AND m.readStatus = '0'
               ))
               AND (:keyword = '' OR LOWER(COALESCE(c.lastMessageContent, '')) LIKE LOWER(CONCAT('%', :keyword, '%'))
+                   OR (c.userBId = :userId AND c.userAId < 0 AND '管理员' LIKE CONCAT('%', :keyword, '%'))
                    OR EXISTS (
                        SELECT 1
                        FROM User u

@@ -281,29 +281,109 @@ test.describe('private media', () => {
   })
 })
 
-test('admin keeps the session without private unread requests or access to threads', async ({ page }) => {
+for (const width of [1440, 390]) test(`admin and user sharing ID 7 exchange private messages at ${width}px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 844 })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.addInitScript(() => {
     if (!sessionStorage.getItem('initialized')) {
       localStorage.setItem('skate_role', 'ADMIN')
-      localStorage.setItem('skate_token', 'admin-fixture')
+      localStorage.setItem('skate_token', 'ADMIN-fixture')
       sessionStorage.setItem('initialized', 'yes')
     }
   })
   const paths = []
-  await page.route('**/*', route => {
-    const url = new URL(route.request().url())
+  const reads = []
+  const messages = []
+  const thread = '/api/messages/conversations/12'
+  await page.route('**/*', async route => {
+    const request = route.request()
+    const url = new URL(request.url())
     if (url.hostname !== '127.0.0.1') return route.abort()
-    if (!url.pathname.startsWith('/api/')) return route.continue()
-    paths.push(url.pathname)
-    if (url.pathname.startsWith('/api/messages')) return route.fulfill({ status: 403 })
-    return route.fulfill({ json: { code: 200, data: { list: [], total: 0 } } })
+    const path = url.pathname
+    if (!path.startsWith('/api/')) return route.continue()
+    const admin = request.headers().authorization === 'Bearer ADMIN-fixture'
+    const role = admin ? 'ADMIN' : 'USER'
+    const otherRole = admin ? 'USER' : 'ADMIN'
+    paths.push(role + path)
+    const view = message => ({ ...message, mine: message.senderRole === role })
+    let data = []
+    if (path === '/api/admin/stats' || path === '/api/admin/analytics') data = {}
+    if (path === '/api/admin/activities') data = { list: [], total: 0 }
+    if (path === '/api/messages/unread-count') data = { unreadCount: 2 }
+    if (path === '/api/user/profile' || path === '/api/users/7/follow-status') {
+      if (admin) return route.fulfill({ status: 403 })
+      data = { userId: 7 }
+    }
+    if (path === '/api/public/users/7') data = { userId: 7, username: '滑手七' }
+    if (path === '/api/public/users/7/posts') {
+      data = { list: Array.from({ length: 15 }, (_, i) => ({ postId: i + 1, title: '动态 ' + i })) }
+    }
+    if (path === '/api/messages/conversations') {
+      if (request.method() === 'POST') {
+        expect(admin).toBe(true)
+        expect(request.postDataJSON()).toEqual({ targetUserId: 7 })
+        data = { conversationId: 12 }
+      } else {
+        data = { list: [{ conversationId: 12, otherUserId: 7, otherRole, otherUsername: admin ? '滑手七' : '管理员' }], total: 1 }
+      }
+    }
+    if (path === thread + '/messages') data = { list: messages.map(view), hasMore: false }
+    if (path === thread + '/send') {
+      const message = { conversationId: 12, messageId: messages.length + 1, senderId: 7, receiverId: 7,
+        senderRole: role, receiverRole: otherRole, content: request.postDataJSON().content,
+        createTime: '2026-12-13T12:00:00+08:00', readStatus: '0' }
+      messages.push(message)
+      data = { message: view(message) }
+    }
+    if (path === thread + '/read') {
+      const id = request.postDataJSON().lastReadMessageId
+      reads.push([role, id])
+      for (const row of messages) if (row.receiverRole === role && row.messageId <= id) row.readStatus = '1'
+    }
+    await route.fulfill({ json: { code: 200, data } })
   })
+  const send = async content => {
+    await page.locator('.composer textarea').fill(content)
+    await page.locator('.composer .btn-primary').click()
+    await expect(page.locator('.mine .message-meta em').last()).toHaveText('已发送')
+    await expect(page.locator('.mine .message-bubble').last()).toHaveText(content)
+  }
+  const switchRole = role => page.evaluate(value => {
+    localStorage.setItem('skate_role', value)
+    localStorage.setItem('skate_token', value + '-fixture')
+  }, role)
   await page.goto('/admin')
-  await expect.poll(() => paths).toContain('/api/admin/stats')
+  await expect.poll(() => paths).toContain('ADMIN/api/admin/stats')
   await expect(page.locator('h1').first()).toBeVisible()
-  await expect(page.locator('a[href="/messages"]')).toHaveCount(0)
-  await page.goto('/messages/1')
-  await expect(page).toHaveURL(/\/$/)
-  expect(paths.filter(path => path.startsWith('/api/messages'))).toEqual([])
-  expect(await page.evaluate(() => localStorage.getItem('skate_token'))).toBe('admin-fixture')
+  const nav = page.locator('a[href="/messages"]:visible')
+  await expect(nav.locator('small')).toHaveText('2')
+  await nav.click()
+  await expect(page.locator('.conversation-item')).toContainText('滑手七')
+  await page.goto('/users/7')
+  await expect(page.locator('.profile-actions .message-button')).toHaveText('私信')
+  await expect(page.locator('.profile-actions .message-button')).toBeInViewport({ ratio: 1 })
+  if (width === 390) {
+    await expect(page.locator('.post-item')).toHaveCount(15)
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight))
+    await page.locator('.mobile-profile-actions .message-button').click()
+  } else {
+    await page.locator('.profile-actions .message-button').click()
+  }
+  await expect(page).toHaveURL(/messages\/12$/)
+  await send('管理员来信')
+  await switchRole('USER')
+  await page.goto('/messages')
+  await page.locator('.conversation-item').click()
+  await expect(page.locator('.thread-identity h2')).toHaveText('管理员')
+  await expect(page.locator('.message-row:not(.mine)')).toContainText('管理员来信')
+  await expect.poll(() => reads).toEqual([['USER', 1]])
+  await send('用户回复')
+  await switchRole('ADMIN')
+  await page.goto('/messages/12')
+  await expect(page.locator('.mine .message-meta em')).toHaveText('已读')
+  await expect(page.locator('.message-row:not(.mine)')).toContainText('用户回复')
+  await expect.poll(() => reads).toEqual([['USER', 1], ['ADMIN', 2]])
+  expect(paths).not.toContain('ADMIN/api/user/profile')
+  expect(paths).not.toContain('ADMIN/api/users/7/follow-status')
+  expect(await page.evaluate(() => localStorage.getItem('skate_token'))).toBe('ADMIN-fixture')
 })
