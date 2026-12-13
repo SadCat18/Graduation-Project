@@ -1381,6 +1381,7 @@ onBeforeUnmount(() => {
 }
 
 .message-bubble p {
+  white-space: pre-wrap;
   margin: 0;
   font-size: 14px;
   line-height: 1.65;
