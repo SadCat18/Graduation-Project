@@ -3,6 +3,7 @@ package com.skatehub.util;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.skatehub.config.RateLimitProperties;
 import com.skatehub.service.RateLimitService;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.*;
@@ -49,7 +50,10 @@ class BoardRateLimitTest {
     }
     @Test void redisFailureIsExplicitlyDeniedOrExplicitlyConfiguredFailOpen()throws Exception{
         when(values.increment(anyString())).thenThrow(new RedisConnectionFailureException("synthetic unavailable"));AtomicInteger accepted=new AtomicInteger();
-        var denied=call("/api/skate/board-assistant/recommend","198.51.100.4",null,accepted);assertThat(denied.getStatus()).isEqualTo(503);assertThat(mapper.readTree(denied.getContentAsString()).path("code").asInt()).isEqualTo(503);assertThat(accepted.get()).isZero();
+        var denied=call("/api/skate/board-assistant/recommend","198.51.100.4",null,accepted);assertThat(denied.getStatus()).isEqualTo(503);String deniedBody = denied.getContentAsString(StandardCharsets.UTF_8);
+        assertThat(mapper.readTree(deniedBody).path("code").asInt()).isEqualTo(503);
+        assertThat(deniedBody).doesNotContain("synthetic unavailable", "RedisConnectionFailureException");
+        assertThat(accepted.get()).isZero();
         properties.setRedisFailureDeniesProtected(false);assertThat(call("/api/skate/board-assistant/recommend","198.51.100.4",null,accepted).getStatus()).isEqualTo(200);assertThat(accepted.get()).isEqualTo(1);
     }
     @Test void disabledFilterIsNotRegisteredAndDisabledServiceDoesNotAccessRedis(){
@@ -90,7 +94,12 @@ class BoardRateLimitTest {
         var mvc=org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(new OutsideBoardController())
             .setControllerAdvice(new com.skatehub.board.BoardErrorAdvice(),new GlobalExceptionHandler()).build();
         var response=mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/synthetic-outside-board")).andReturn().getResponse();
-        assertThat(response.getStatus()).isEqualTo(200);var envelope=mapper.readTree(response.getContentAsString());assertThat(envelope.path("code").asInt()).isEqualTo(500);assertThat(envelope.path("message").asText()).isEqualTo("synthetic outside board");
+        assertThat(response.getStatus()).isEqualTo(200);
+        String body = response.getContentAsString(StandardCharsets.UTF_8);
+        var envelope = mapper.readTree(body);
+        assertThat(envelope.path("code").asInt()).isEqualTo(500);
+        assertThat(envelope.path("message").asText()).isEqualTo("系统异常，请稍后重试");
+        assertThat(body).doesNotContain("synthetic outside board", "IllegalStateException");
     }
     @Test void malformedTrustConfigurationIsRejectedAndNginxDropsClientPrefix()throws Exception{
         for(String bad:List.of("private.example","1.2.3.4/33","2001:db8::/129","1.2.3.4/24/1"))assertThatThrownBy(()->properties.setTrustedProxies(List.of(bad))).isInstanceOf(IllegalArgumentException.class);

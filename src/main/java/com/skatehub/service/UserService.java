@@ -18,6 +18,7 @@ import com.skatehub.util.CurrentUser;
 import com.skatehub.util.InputValidator;
 import com.skatehub.util.PasswordPolicy;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
@@ -28,6 +29,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 @Service
+@PreAuthorize("hasRole('USER')")
 @RequiredArgsConstructor
 public class UserService {
 

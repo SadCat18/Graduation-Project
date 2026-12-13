@@ -1,5 +1,6 @@
 package com.skatehub.service;
 
+import com.skatehub.SkateHubApplication;
 import com.skatehub.dao.SkateEventRepository;
 import com.skatehub.pojo.skate.SkateEvent;
 import org.junit.jupiter.api.Test;
@@ -7,11 +8,13 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
+import org.springframework.test.context.ContextConfiguration;
 
 import java.time.LocalDateTime;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+@ContextConfiguration(classes = SkateHubApplication.class)
 @DataJpaTest(properties = {"spring.flyway.enabled=false", "spring.jpa.hibernate.ddl-auto=create-drop"})
 class SkateEventEffectiveStatusTest {
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 12, 13, 12, 0);
