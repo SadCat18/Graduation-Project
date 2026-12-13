@@ -151,6 +151,71 @@ class PrivateMessageMediaTest {
     }
 
     @Test
+    void sameNumberAdminAndUserHaveSeparateInboxesAndCanReplyWithAttachments() throws Exception {
+        var user = new com.skatehub.pojo.User();
+        user.setUsername("member");
+        user.setPassword("synthetic");
+        long number = users.save(user).getUserId();
+        var admin = actor(number, "ADMIN");
+        var member = actor(number, "USER");
+        var outsider = actor(number + 1000, "ADMIN");
+        String prefix = "/api/messages/conversations";
+        String payload = "{\"targetUserId\":" + number + "}";
+        var chat = data(mvc.perform(post(prefix).with(admin).contentType("application/json").content(payload)));
+        long chatId = chat.get("conversationId").asLong();
+        String path = prefix + "/" + chatId;
+        assertThat(chat.path("userAId").asLong()).isEqualTo(number);
+        assertThat(chat.path("userARole").asText()).isEqualTo("ADMIN");
+        assertThat(chat.path("userBId").asLong()).isEqualTo(number);
+        assertThat(chat.path("userBRole").asText()).isEqualTo("USER");
+        assertThat(data(mvc.perform(post(prefix).with(admin).contentType("application/json").content(payload)))
+                .path("conversationId").asLong()).isEqualTo(chatId);
+        mvc.perform(post(prefix).with(member).contentType("application/json").content(payload))
+                .andExpect(jsonPath("$.code").value(500));
+        mvc.perform(post(prefix).with(member).contentType("application/json").content("{\"targetUserId\":-1}"))
+                .andExpect(status().isBadRequest());
+
+        var sent = data(mvc.perform(post(path+"/send").with(admin).contentType("application/json")
+                .content("{\"content\":\"hello\"}"))).get("message");
+        assertThat(sent.path("mine").booleanValue()).isTrue();
+        assertThat(sent.path("senderRole").asText()).isEqualTo("ADMIN");
+        assertThat(sent.path("receiverRole").asText()).isEqualTo("USER");
+        assertThat(sent.path("senderId").asLong()).isEqualTo(number);
+        assertThat(sent.path("receiverId").asLong()).isEqualTo(number);
+        assertThat(data(mvc.perform(get(path+"/messages").with(member))).at("/list/0/mine").isBoolean()).isTrue();
+        assertThat(data(mvc.perform(get(path+"/messages").with(member))).at("/list/0/mine").booleanValue()).isFalse();
+        var incoming = data(mvc.perform(get(prefix).with(member).param("unreadOnly","true")
+                .param("keyword","管理员"))).at("/list/0");
+        assertThat(incoming.path("otherRole").asText()).isEqualTo("ADMIN");
+        assertThat(incoming.path("otherUsername").asText()).isEqualTo("管理员");
+        assertThat(incoming.path("unreadCount").asLong()).isOne();
+        assertThat(data(mvc.perform(get(prefix).with(admin).param("keyword","member")))
+                .at("/list/0/otherRole").asText()).isEqualTo("USER");
+        String count = "/api/messages/unread-count";
+        data(mvc.perform(post(path+"/read").with(admin)));
+        assertThat(data(mvc.perform(get(count).with(member))).path("unreadCount").asInt()).isOne();
+        assertThat(data(mvc.perform(get(count).with(admin))).path("unreadCount").asInt()).isZero();
+        data(mvc.perform(post(path+"/read").with(member)));
+        assertThat(data(mvc.perform(get(path+"/messages").with(admin))).at("/list/0/readStatus").asText()).isEqualTo("1");
+
+        var doc = new MockMultipartFile("file","reply.txt","text/plain","reply".getBytes());
+        for (var sender : List.of(member,admin)) {
+            var receiver = sender == member ? admin : member;
+            var reply = data(mvc.perform(multipart(path+"/send").file(doc).with(sender))).get("message");
+            assertThat(reply.path("mine").booleanValue()).isTrue();
+            String resource = path+"/messages/"+reply.get("messageId")+"/attachment";
+            mvc.perform(get(resource).with(receiver)).andExpect(status().isOk()).andExpect(content().bytes(doc.getBytes()));
+            mvc.perform(get(resource).with(outsider)).andExpect(status().isForbidden());
+            assertThat(data(mvc.perform(get(count).with(receiver))).path("unreadCount").asInt()).isOne();
+            data(mvc.perform(post(path+"/read").with(receiver)));
+            assertThat(data(mvc.perform(get(count).with(receiver))).path("unreadCount").asInt()).isZero();
+        }
+        assertThat(data(mvc.perform(get(prefix).with(outsider))).path("list").size()).isZero();
+        mvc.perform(get(path+"/messages").with(outsider)).andExpect(status().isForbidden());
+        mvc.perform(post(path+"/read").with(outsider)).andExpect(status().isForbidden());
+    }
+
+    @Test
     void documentDownloadAndRollback() throws Exception {
         var file = new MockMultipartFile("file","训练.txt","text/plain","notes".getBytes());
         var sent = data(mvc.perform(multipart(base+"/send").file(file).with(actor(222,"USER")))).get("message");

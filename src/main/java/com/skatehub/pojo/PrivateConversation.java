@@ -1,5 +1,6 @@
 package com.skatehub.pojo;
 
+import com.fasterxml.jackson.annotation.JsonGetter;
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import com.skatehub.pojo.message.PrivateMessageTime;
 import org.hibernate.annotations.JdbcTypeCode;
@@ -47,6 +48,24 @@ public class PrivateConversation {
     @JdbcTypeCode(SqlTypes.LOCAL_DATE_TIME)
     @JsonSerialize(using = PrivateMessageTime.class)
     private LocalDateTime updateTime;
+
+    // The API exposes account IDs and roles separately. Persistence uses signed participant keys.
+    @JsonGetter("userAId")
+    public long accountAId() {
+        return Math.abs(userAId);
+    }
+
+    public String getUserARole() {
+        return roleOf(userAId);
+    }
+
+    public String getUserBRole() {
+        return roleOf(userBId);
+    }
+
+    public static String roleOf(long key) {
+        return key < 0 ? "ADMIN" : "USER";
+    }
 
     @PrePersist
     public void prePersist() {

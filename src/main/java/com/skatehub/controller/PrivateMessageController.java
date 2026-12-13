@@ -29,7 +29,7 @@ import org.springframework.web.multipart.MultipartHttpServletRequest;
 import java.nio.charset.StandardCharsets;
 
 @RestController
-@PreAuthorize("hasRole('USER')")
+@PreAuthorize("hasAnyRole('USER','ADMIN')")
 @RequestMapping("/api/messages")
 @RequiredArgsConstructor
 @Validated

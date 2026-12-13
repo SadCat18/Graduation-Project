@@ -20,6 +20,7 @@ import org.springframework.core.io.FileSystemResource;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Slice;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -42,16 +43,16 @@ public class PrivateMessageService {
 
     @Transactional
     public PrivateConversation createOrGetConversation(CurrentUser currentUser, Long targetUserId) {
-        Long currentUserId = requireUserId(currentUser);
+        Long currentKey = participantKey(currentUser);
         if (targetUserId == null || targetUserId <= 0) {
             throw new BizException("目标用户不存在");
         }
-        if (currentUserId.equals(targetUserId)) {
+        if (currentKey.equals(targetUserId)) {
             throw new BizException("不能给自己发送私信");
         }
         userRepository.findById(targetUserId).orElseThrow(() -> new BizException("目标用户不存在"));
-        Long userAId = Math.min(currentUserId, targetUserId);
-        Long userBId = Math.max(currentUserId, targetUserId);
+        Long userAId = Math.min(currentKey, targetUserId);
+        Long userBId = Math.max(currentKey, targetUserId);
         return conversationRepository.findByUserAIdAndUserBId(userAId, userBId)
                 .orElseGet(() -> {
                     PrivateConversation conversation = new PrivateConversation();
@@ -63,17 +64,17 @@ public class PrivateMessageService {
 
     public PrivateConversationPageResponse listConversations(CurrentUser currentUser, int page, int size,
                                                              String keyword, boolean unreadOnly) {
-        Long currentUserId = requireUserId(currentUser);
+        Long currentKey = participantKey(currentUser);
         int currentPage = Math.max(1, page);
         int currentSize = Math.min(Math.max(1, size), 50);
         String normalizedKeyword = keyword == null ? "" : keyword.trim();
         Page<PrivateConversation> conversationPage = conversationRepository.searchByUserId(
-                currentUserId,
+                currentKey,
                 normalizedKeyword,
                 unreadOnly,
                 PageRequest.of(currentPage - 1, currentSize));
         List<PrivateConversation> conversations = conversationPage.getContent();
-        List<PrivateConversationView> list = buildConversationViews(currentUserId, conversations);
+        List<PrivateConversationView> list = buildConversationViews(currentKey, conversations);
         return PrivateConversationPageResponse.builder()
                 .page(currentPage)
                 .size(currentSize)
@@ -84,14 +85,15 @@ public class PrivateMessageService {
     }
 
     public List<PrivateConversationView> listConversations(CurrentUser currentUser) {
-        Long currentUserId = requireUserId(currentUser);
-        List<PrivateConversation> conversations = conversationRepository.findByUserIdOrderByLastMessageTimeDesc(currentUserId);
-        return buildConversationViews(currentUserId, conversations);
+        Long currentKey = participantKey(currentUser);
+        List<PrivateConversation> conversations = conversationRepository.findByUserIdOrderByLastMessageTimeDesc(currentKey);
+        return buildConversationViews(currentKey, conversations);
     }
 
-    private List<PrivateConversationView> buildConversationViews(Long currentUserId, List<PrivateConversation> conversations) {
+    private List<PrivateConversationView> buildConversationViews(Long currentKey, List<PrivateConversation> conversations) {
         List<Long> otherIds = conversations.stream()
-                .map(item -> otherUserId(item, currentUserId))
+                .map(item -> otherUserId(item, currentKey))
+                .filter(key -> key > 0)
                 .distinct()
                 .toList();
         Map<Long, User> users = userRepository.findAllById(otherIds).stream()
@@ -101,7 +103,7 @@ public class PrivateMessageService {
                 .toList();
         Map<Long, Long> unreadCounts = conversationIds.isEmpty()
                 ? Collections.emptyMap()
-                : messageRepository.countUnreadByConversationIds(conversationIds, currentUserId).stream()
+                : messageRepository.countUnreadByConversationIds(conversationIds, currentKey).stream()
                         .collect(Collectors.toMap(
                                 PrivateMessageRepository.ConversationUnreadCount::getConversationId,
                                 PrivateMessageRepository.ConversationUnreadCount::getUnreadCount
@@ -109,15 +111,15 @@ public class PrivateMessageService {
         return conversations.stream()
                 .map(item -> toConversationView(
                         item,
-                        currentUserId,
-                        users.get(otherUserId(item, currentUserId)),
+                        currentKey,
+                        users.get(otherUserId(item, currentKey)),
                         unreadCounts.getOrDefault(item.getConversationId(), 0L)))
                 .toList();
     }
 
     public PrivateMessagePageResponse listMessages(CurrentUser currentUser, Long conversationId, Long beforeMessageId, int size) {
-        Long currentUserId = requireUserId(currentUser);
-        PrivateConversation conversation = requireParticipant(conversationId, currentUserId);
+        Long currentKey = participantKey(currentUser);
+        PrivateConversation conversation = requireParticipant(conversationId, currentKey);
         int currentSize = Math.min(Math.max(1, size), 100);
         PageRequest pageRequest = PageRequest.of(0, currentSize);
         Slice<PrivateMessage> messageSlice = beforeMessageId == null
@@ -125,7 +127,7 @@ public class PrivateMessageService {
                 : messageRepository.findByConversationIdAndMessageIdLessThanOrderByMessageIdDesc(
                         conversation.getConversationId(), beforeMessageId, pageRequest);
         List<PrivateMessageView> list = messageSlice.getContent().stream()
-                .map(this::toMessageView)
+                .map(message -> toMessageView(message, currentKey))
                 .toList();
         List<PrivateMessageView> ordered = new ArrayList<>(list);
         Collections.reverse(ordered);
@@ -139,8 +141,8 @@ public class PrivateMessageService {
 
     @Transactional
     public PrivateMessageSendResponse sendMessage(CurrentUser currentUser, Long conversationId, MessageSendRequest request) {
-        Long currentUserId = requireUserId(currentUser);
-        PrivateConversation conversation = requireParticipant(conversationId, currentUserId);
+        Long currentKey = participantKey(currentUser);
+        PrivateConversation conversation = requireParticipant(conversationId, currentKey);
         String content = request == null ? "" : String.valueOf(request.getContent()).trim();
         if (content.isEmpty()) {
             throw new BizException("私信内容不能为空");
@@ -150,23 +152,26 @@ public class PrivateMessageService {
         }
         PrivateMessage message = new PrivateMessage();
         message.setContent(content);
-        return persistMessage(conversation, currentUserId, message);
+        return persistMessage(conversation, currentKey, message);
     }
 
     @Transactional
     public PrivateMessageSendResponse sendAttachment(CurrentUser currentUser, Long conversationId, MultipartFile file) {
-        Long currentUserId = requireUserId(currentUser);
-        PrivateConversation conversation = requireParticipant(conversationId, currentUserId);
+        Long currentKey = participantKey(currentUser);
+        PrivateConversation conversation = requireParticipant(conversationId, currentKey);
         PrivateMessage message = new PrivateMessage();
         storage.store(file, message);
-        return persistMessage(conversation, currentUserId, message);
+        return persistMessage(conversation, currentKey, message);
     }
 
     public record Attachment(FileSystemResource resource, String name, String type) {}
 
     public Attachment attachment(CurrentUser currentUser, Long conversationId, Long messageId) {
-        Long userId = requireUserId(currentUser);
+        Long userId = participantKey(currentUser);
         PrivateConversation conversation = conversationRepository.findById(conversationId).orElse(null);
+        if (userId < 0 && (conversation == null || !participates(conversation, userId))) {
+            throw new AccessDeniedException("无权访问该会话");
+        }
         if (conversation == null || !participates(conversation, userId)) {
             return null;
         }
@@ -178,11 +183,11 @@ public class PrivateMessageService {
                 }).orElse(null);
     }
 
-    private PrivateMessageSendResponse persistMessage(PrivateConversation conversation, Long currentUserId,
+    private PrivateMessageSendResponse persistMessage(PrivateConversation conversation, Long currentKey,
                                                       PrivateMessage message) {
         message.setConversationId(conversation.getConversationId());
-        message.setSenderId(currentUserId);
-        message.setReceiverId(otherUserId(conversation, currentUserId));
+        message.setSenderId(currentKey);
+        message.setReceiverId(otherUserId(conversation, currentKey));
         String content = message.getContent();
         PrivateMessage saved = messageRepository.save(message);
         conversation.setLastMessageId(saved.getMessageId());
@@ -190,28 +195,29 @@ public class PrivateMessageService {
         conversation.setLastMessageTime(saved.getCreateTime());
         conversationRepository.save(conversation);
         return PrivateMessageSendResponse.builder()
-                .message(toMessageView(saved))
+                .message(toMessageView(saved, currentKey))
                 .build();
     }
 
     public long unreadCount(CurrentUser currentUser) {
-        return messageRepository.countByReceiverIdAndReadStatus(requireUserId(currentUser), "0");
+        return messageRepository.countByReceiverIdAndReadStatus(participantKey(currentUser), "0");
     }
 
     @Transactional
     public void markRead(CurrentUser currentUser, Long conversationId, Long lastReadMessageId) {
-        Long currentUserId = requireUserId(currentUser);
-        PrivateConversation conversation = requireParticipant(conversationId, currentUserId);
-        messageRepository.markConversationMessagesRead(conversation.getConversationId(), currentUserId, lastReadMessageId);
+        Long currentKey = participantKey(currentUser);
+        PrivateConversation conversation = requireParticipant(conversationId, currentKey);
+        messageRepository.markConversationMessagesRead(conversation.getConversationId(), currentKey, lastReadMessageId);
     }
 
-    private PrivateConversationView toConversationView(PrivateConversation conversation, Long currentUserId,
+    private PrivateConversationView toConversationView(PrivateConversation conversation, Long currentKey,
                                                        User other, long unreadCount) {
-        Long otherUserId = otherUserId(conversation, currentUserId);
+        Long otherUserId = otherUserId(conversation, currentKey);
         return PrivateConversationView.builder()
                 .conversationId(conversation.getConversationId())
-                .otherUserId(otherUserId)
-                .otherUsername(other == null ? "已注销用户" : other.getUsername())
+                .otherUserId(Math.abs(otherUserId))
+                .otherRole(PrivateConversation.roleOf(otherUserId))
+                .otherUsername(otherUserId < 0 ? "管理员" : other == null ? "已注销用户" : other.getUsername())
                 .otherAvatar(other == null ? null : other.getAvatar())
                 .lastMessageContent(conversation.getLastMessageContent())
                 .lastMessageTime(conversation.getLastMessageTime())
@@ -219,12 +225,15 @@ public class PrivateMessageService {
                 .build();
     }
 
-    private PrivateMessageView toMessageView(PrivateMessage message) {
+    private PrivateMessageView toMessageView(PrivateMessage message, Long currentKey) {
         return PrivateMessageView.builder()
                 .messageId(message.getMessageId())
                 .conversationId(message.getConversationId())
-                .senderId(message.getSenderId())
-                .receiverId(message.getReceiverId())
+                .senderId(Math.abs(message.getSenderId()))
+                .senderRole(PrivateConversation.roleOf(message.getSenderId()))
+                .receiverId(Math.abs(message.getReceiverId()))
+                .receiverRole(PrivateConversation.roleOf(message.getReceiverId()))
+                .mine(currentKey.equals(message.getSenderId()))
                 .messageType(message.getMessageType())
                 .content(message.getContent())
                 .attachment(message.getAttachmentKey() == null ? null : new PrivateAttachmentView(
@@ -235,10 +244,13 @@ public class PrivateMessageService {
                 .build();
     }
 
-    private PrivateConversation requireParticipant(Long conversationId, Long currentUserId) {
+    private PrivateConversation requireParticipant(Long conversationId, Long currentKey) {
         PrivateConversation conversation = conversationRepository.findById(conversationId)
                 .orElseThrow(() -> new BizException("会话不存在"));
-        if (!participates(conversation, currentUserId)) {
+        if (!participates(conversation, currentKey)) {
+            if (currentKey < 0) {
+                throw new AccessDeniedException("无权访问该会话");
+            }
             throw new BizException("无权访问该会话");
         }
         return conversation;
@@ -248,14 +260,21 @@ public class PrivateMessageService {
         return userId.equals(conversation.getUserAId()) || userId.equals(conversation.getUserBId());
     }
 
-    private Long otherUserId(PrivateConversation conversation, Long currentUserId) {
-        return currentUserId.equals(conversation.getUserAId()) ? conversation.getUserBId() : conversation.getUserAId();
+    private Long otherUserId(PrivateConversation conversation, Long currentKey) {
+        return currentKey.equals(conversation.getUserAId()) ? conversation.getUserBId() : conversation.getUserAId();
     }
 
-    private Long requireUserId(CurrentUser currentUser) {
-        if (currentUser == null || currentUser.id() == null) {
+    // Only private-message columns use this namespace. Legacy positive keys always belong to users.
+    private Long participantKey(CurrentUser currentUser) {
+        if (currentUser == null || currentUser.id() == null || currentUser.id() <= 0) {
             throw new BizException("用户未登录，请先认证");
         }
-        return currentUser.id();
+        if ("ADMIN".equals(currentUser.role())) {
+            return -currentUser.id();
+        }
+        if ("USER".equals(currentUser.role())) {
+            return currentUser.id();
+        }
+        throw new AccessDeniedException("无权访问私信");
     }
 }

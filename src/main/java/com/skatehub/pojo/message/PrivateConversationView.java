@@ -12,6 +12,7 @@ public class PrivateConversationView {
 
     private Long conversationId;
     private Long otherUserId;
+    private String otherRole;
     private String otherUsername;
     private String otherAvatar;
     private String lastMessageContent;
