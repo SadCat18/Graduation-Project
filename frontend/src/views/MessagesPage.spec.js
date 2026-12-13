@@ -587,6 +587,56 @@ async function choose(wrapper, file) {
 }
 
 describe('private attachments and Shanghai dates', () => {
+  beforeEach(() => {
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL = vi.fn(() => 'blob:local')
+      static revokeObjectURL = vi.fn()
+    })
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('keeps a single pending paste, rejects replacement, isolates drafts and releases previews', async () => {
+    const wrapper = await mountPage()
+    const input = wrapper.get('textarea')
+    const shot = new File(['png'], 'image.png', { type: 'image/png' })
+    const doc = new File(['abc'], 'a.txt')
+    await input.setValue('未发文字')
+    await wrapper.get('.thread-header').trigger('drop', { dataTransfer: { files: [doc, shot] } })
+    expect(wrapper.get('.composer-error').text()).toContain('一个附件')
+    await input.trigger('paste', { clipboardData: { files: [shot] } })
+    expect(wrapper.get('.chosen-file img').attributes('src')).toBe('blob:local')
+    await choose(wrapper, doc)
+    await wrapper.get('.message-scroll').trigger('drop', { dataTransfer: { files: [doc] } })
+    expect(wrapper.get('.composer-error').text()).toContain('移除')
+    expect(wrapper.get('.chosen-file').text()).toContain('image.png')
+    expect(api.sendPrivateAttachment).not.toHaveBeenCalled()
+    await wrapper.vm.selectConversation(2)
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:local')
+    expect(wrapper.get('textarea').element.value).toBe('')
+    expect(wrapper.find('.chosen-file').exists()).toBe(false)
+    await wrapper.vm.selectConversation(1)
+    expect(wrapper.get('textarea').element.value).toBe('未发文字')
+    await wrapper.get('textarea').trigger('paste', { clipboardData: { files: [shot] } })
+    wrapper.unmount()
+    expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not submit during composition, repeat, legacy IME or Shift+Enter', async () => {
+    const wrapper = await mountPage()
+    const input = wrapper.get('textarea')
+    await input.setValue('选词')
+    for (const options of [{ isComposing: true }, { keyCode: 229 }, { repeat: true }, { shiftKey: true }]) {
+      input.element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ...options }))
+    }
+    await input.trigger('compositionstart')
+    await input.trigger('keydown', { key: 'Enter' })
+    await input.trigger('compositionend')
+    expect(api.sendPrivateMessage).not.toHaveBeenCalled()
+    expect(input.element.value).toBe('选词')
+    await input.trigger('keydown', { key: 'Enter', metaKey: true })
+    expect(api.sendPrivateMessage).toHaveBeenCalledWith(1, { content: '选词' })
+  })
+
   it.each(['jpg', 'jpeg', 'png', 'pdf', 'docx', 'xlsx', 'pptx', 'zip', 'txt', 'md'])('accepts .%s up to its limit and rejects one extra byte', async ext => {
     const wrapper = await mountPage()
     const file = new File(['a'], '文档.' + ext.toUpperCase())
@@ -594,6 +644,7 @@ describe('private attachments and Shanghai dates', () => {
     Object.defineProperty(file, 'size', { configurable: true, value: size })
     await choose(wrapper, file)
     expect(wrapper.get('.chosen-file').text()).toContain(file.name)
+    await wrapper.get('.chosen-file button').trigger('click')
     Object.defineProperty(file, 'size', { value: size + 1 })
     await choose(wrapper, file)
     expect(wrapper.get('.composer-error').text()).toMatch(/DOCX.*ZIP/)
