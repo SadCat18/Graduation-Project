@@ -2,11 +2,13 @@
 import { computed, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../api'
+import { useCommunityDraft } from '../utils/communityDraft'
 import { normalizeMediaUrl } from '../utils/url'
 import { BULLETIN_TYPES } from '../constants/bulletin'
 
 const router = useRouter()
 const form = reactive({ title: '', bulletinType: BULLETIN_TYPES[0], content: '', imageUrls: '' })
+const finishDraft = useCommunityDraft('bulletin', form, ['title', 'bulletinType', 'content'])
 const fileInputRef = ref(null)
 const uploading = ref(false)
 const submitting = ref(false)
@@ -66,6 +68,7 @@ async function submit() {
   submitting.value = true
   try {
     await api.createBulletin(form)
+    finishDraft()
     alert('提交审核成功，待管理员审核通过后展示。')
     router.push('/bulletins')
   } finally {
@@ -134,9 +137,8 @@ async function submit() {
   display: grid;
   gap: 14px;
   border-radius: 20px;
-  background:
-    radial-gradient(circle at top right, rgba(15, 118, 110, 0.08), transparent 32%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.99), rgba(248, 250, 252, 0.96));
+  background: radial-gradient(circle at top right, rgba(15, 118, 110, 0.08), transparent 32%),
+    linear-gradient(180deg, rgba(var(--night-paper-rgb, 255, 255, 255), 0.99), rgba(var(--night-muted-rgb, 248, 250, 252), 0.96));
 }
 
 .publish-wrap h3,
@@ -179,7 +181,7 @@ async function submit() {
   border: 1px solid var(--line);
   border-radius: 12px;
   padding: 6px;
-  background: #fff;
+  background: var(--night-surface, #fff);
 }
 
 .preview-item img {

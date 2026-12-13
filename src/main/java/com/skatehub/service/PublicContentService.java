@@ -207,7 +207,7 @@ public class PublicContentService {
                 .filter(trick -> containsAny(searchableTrickText(trick), normalizedQuery))
                 .limit(8)
                 .map(trick -> searchResult("TRICK", trick.getTrickId(), trick.getTrickName(), trick.getDescription(),
-                        "/skate", trick.getUpdateTime() == null ? trick.getCreateTime() : trick.getUpdateTime()))
+                        "/skate?tab=tricks&trickId=" + trick.getTrickId(), trick.getUpdateTime() == null ? trick.getCreateTime() : trick.getUpdateTime()))
                 .forEach(results::add);
 
         news().stream()

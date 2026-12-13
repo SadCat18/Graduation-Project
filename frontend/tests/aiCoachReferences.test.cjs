@@ -11,3 +11,8 @@ assert.match(source, /class="coach-references"/, 'AI coach should render a refer
 assert.match(source, /v-for="reference in item\.references"/, 'reference cards should render from item.references')
 assert.match(source, /function openReference\(reference\)/, 'AI coach should expose a reference opener')
 assert.match(source, /router\.push\(reference\.routePath\)/, 'reference opener should route internal routePath references')
+
+const historyLoader = source.slice(source.indexOf('async function openSession('), source.indexOf('async function sendMessage('))
+assert.match(historyLoader, /api\.aiCoachSessionMessages\(sessionId\)/, 'history references must come from the saved session response')
+assert.match(historyLoader, /references:\s*Array\.isArray\(item\.references\)\s*\?\s*item\.references\s*:\s*\[\]/, 'history should restore saved references and tolerate legacy responses')
+assert.match(historyLoader, /suggestions:\s*Array\.isArray\(item\.suggestions\)\s*\?\s*item\.suggestions\s*:\s*\[\]/, 'history should restore follow-up suggestions and tolerate legacy responses')

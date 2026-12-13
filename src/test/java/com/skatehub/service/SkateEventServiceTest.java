@@ -19,6 +19,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -59,6 +60,34 @@ class SkateEventServiceTest {
         assertThat(result.get("signupStatus")).isEqualTo("SIGNED");
         assertThat(result.get("expAwarded")).isEqualTo(5);
         assertThat(result.get("totalExp")).isEqualTo(105);
+    }
+
+    @Test
+    void staleOpenFlagCannotAcceptSignupAfterEventEnds() {
+        SkateEvent event = openEvent();
+        event.setEndTime(LocalDateTime.now().minusHours(1));
+        when(eventRepository.findByEventIdAndStatus(8L, "SIGNUP_OPEN")).thenReturn(Optional.of(event));
+
+        assertThatThrownBy(() -> skateEventService.signup(currentUser(), 8L))
+                .isInstanceOf(BizException.class).hasMessageContaining("无法报名");
+        verifyNoInteractions(signupRepository, userGrowthService);
+    }
+
+    @Test
+    void endedEventRejectsNewCheckinButExistingCheckinStaysIdempotent() {
+        SkateEvent event = openEvent();
+        event.setEndTime(LocalDateTime.now().minusHours(1));
+        EventSignup signup = new EventSignup();
+        signup.setSignupStatus("SIGNED");
+        when(eventRepository.findById(8L)).thenReturn(Optional.of(event));
+        when(signupRepository.findByEventIdAndUserId(8L, USER_ID)).thenReturn(Optional.of(signup));
+
+        assertThatThrownBy(() -> skateEventService.checkin(currentUser(), 8L))
+                .isInstanceOf(BizException.class).hasMessageContaining("赛事已结束");
+        signup.setSignupStatus("ATTENDED");
+        assertThat(skateEventService.checkin(currentUser(), 8L))
+                .containsEntry("signupStatus", "ATTENDED").containsEntry("expAwarded", 0);
+        verifyNoInteractions(userGrowthService);
     }
 
     private SkateEvent openEvent() {

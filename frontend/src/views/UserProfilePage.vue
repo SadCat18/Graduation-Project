@@ -1,40 +1,34 @@
 <template>
   <section class="user-profile-page">
-    <div v-if="loading" class="profile-state card">正在加载用户主页…</div>
+    <div v-if="loading" class="profile-state card" role="status">正在加载用户主页…</div>
 
     <div v-else-if="error" class="profile-state card">
-      <p class="eyebrow">USER SPACE</p>
-      <h1>用户不存在</h1>
+      <p class="eyebrow">板友主页</p>
+      <h1>暂时无法打开主页</h1>
       <p>{{ error }}</p>
       <button class="btn-soft" type="button" @click="router.push('/community')">返回社区</button>
     </div>
 
     <template v-else>
-      <section ref="heroEl" class="profile-identity" aria-labelledby="profile-name">
+      <section ref="heroEl" class="profile-identity card" aria-labelledby="profile-name">
         <div class="identity-avatar-wrap">
           <img class="profile-avatar" :src="normalizeMediaUrl(profile.avatar) || defaultAvatar" alt="" @error="localImageFallback($event, defaultAvatar)" />
-          <span class="online-mark" aria-label="在线"></span>
         </div>
 
         <div class="identity-copy">
-          <div class="identity-name-row">
-            <p class="eyebrow">USER SPACE</p>
-            <span class="identity-id">ID {{ targetUserId }}</span>
-          </div>
+          <p class="eyebrow">板友主页</p>
           <h1 id="profile-name">{{ profile.username || '匿名滑手' }}</h1>
           <p class="bio">{{ profile.bio || '这个滑手还没有填写简介。' }}</p>
           <div class="profile-meta" aria-label="用户标签">
             <span class="meta-chip level-chip">Lv{{ profile.level || 1 }}</span>
-            <span class="meta-chip">{{ profile.skateStyle || '未设置风格' }}</span>
-            <span class="meta-chip">{{ profile.gender || '未设置性别' }}</span>
+            <span v-if="profile.skateStyle" class="meta-chip">{{ profile.skateStyle }}</span>
+            <span v-if="profile.gender" class="meta-chip">{{ profile.gender }}</span>
           </div>
         </div>
 
         <div class="profile-actions" aria-label="用户操作">
           <template v-if="isSelf">
-            <button class="message-button" type="button" @click="router.push('/profile')">
-              进入个人中心
-            </button>
+            <RouterLink class="message-button" to="/profile?tab=settings">编辑资料</RouterLink>
             <button class="follow-button" type="button" @click="copyProfileLink">复制主页链接</button>
           </template>
           <template v-else>
@@ -43,7 +37,7 @@
               {{ followStatus?.following ? (followStatus?.mutual ? '互相关注' : '已关注') : '关注' }}
             </button>
           </template>
-          <div class="more-actions">
+          <div class="more-actions" @keydown.esc.stop="closeMoreMenu">
             <button
               class="more-button"
               type="button"
@@ -62,7 +56,7 @@
                 <AppIcon name="posts" :size="17" />
                 查看 TA 的帖子
               </button>
-              <button v-if="isSelf" type="button" role="menuitem" @click="router.push('/profile')">
+              <button v-if="isSelf" type="button" role="menuitem" @click="router.push('/profile?tab=settings')">
                 <AppIcon name="user" :size="17" />
                 编辑个人资料
               </button>
@@ -77,7 +71,7 @@
           <span>帖子</span>
           <strong>{{ profile.postCount || 0 }}</strong>
         </button>
-        <div class="stat-card">
+        <div class="stat-card follower-stat">
           <AppIcon name="users" :size="22" />
           <span>粉丝</span>
           <strong>{{ formatCount(profile.followerCount) }}</strong>
@@ -89,16 +83,15 @@
         </div>
       </section>
 
-      <div class="profile-content-grid">
-        <main ref="postsEl" class="feed-panel card">
+      <div class="profile-content-grid" :class="{ 'no-rail': !profile.skateStyle && !profile.creatorSummary?.hasCreatorContent }">
+        <section ref="postsEl" class="feed-panel card" aria-labelledby="public-posts-title">
           <div class="feed-heading">
             <div>
-              <p class="eyebrow">RECENT POSTS</p>
-              <h2>TA 的动态</h2>
+              <h2 id="public-posts-title">{{ isSelf ? '我的公开帖子' : 'TA 的帖子' }}</h2>
             </div>
             <div class="feed-tabs" aria-label="帖子排序">
-              <button :class="{ active: postOrder === 'latest' }" type="button" @click="postOrder = 'latest'">最新</button>
-              <button :class="{ active: postOrder === 'popular' }" type="button" @click="postOrder = 'popular'">热门</button>
+              <button :class="{ active: postOrder === 'latest' }" :aria-pressed="postOrder === 'latest'" type="button" @click="postOrder = 'latest'">最新</button>
+              <button :class="{ active: postOrder === 'popular' }" :aria-pressed="postOrder === 'popular'" type="button" @click="postOrder = 'popular'">热门</button>
             </div>
           </div>
 
@@ -110,13 +103,12 @@
             v-for="post in sortedPosts"
             :key="post.postId"
             class="post-item"
-            @click="router.push(`/community/post/${post.postId}`)"
           >
             <div class="post-topline">
               <span class="post-category">{{ post.category || '社区分享' }}</span>
               <time>{{ formatTime(post.createTime) }}</time>
             </div>
-            <h3>{{ post.title }}</h3>
+            <h3><RouterLink :to="`/community/post/${post.postId}`">{{ post.title }}</RouterLink></h3>
             <div class="post-metrics" aria-label="帖子互动数据">
               <span><AppIcon name="like" :size="16" />{{ post.likeCount || 0 }}</span>
               <span><AppIcon name="comment" :size="16" />{{ post.commentCount || 0 }}</span>
@@ -124,29 +116,15 @@
               <AppIcon class="post-arrow" name="arrow-right" :size="18" />
             </div>
           </article>
-        </main>
+        </section>
 
-        <aside class="profile-rail">
-          <section class="rail-card card">
+        <aside v-if="profile.skateStyle || profile.creatorSummary?.hasCreatorContent" class="profile-rail">
+          <section v-if="profile.skateStyle" class="rail-card card">
             <div class="rail-heading">
-              <h2>关系速览</h2>
-              <span class="rail-dot">{{ profile.followerCount || 0 }}</span>
-            </div>
-            <p v-if="Number(profile.followerCount || 0) === 0">暂无粉丝</p>
-            <p v-else>已有 <strong>{{ formatCount(profile.followerCount) }}</strong> 位滑手关注 TA</p>
-          </section>
-
-          <section class="rail-card card">
-            <div class="rail-heading">
-              <h2>兴趣标签</h2>
+              <h2>滑板风格</h2>
               <AppIcon name="target" :size="19" />
             </div>
-            <div class="interest-tags">
-              <span>{{ profile.skateStyle || '街式滑板' }}</span>
-              <span>Lv{{ profile.level || 1 }} 成长中</span>
-              <span v-if="profile.gender">{{ profile.gender }}</span>
-              <span>社区创作</span>
-            </div>
+            <div class="interest-tags"><span>{{ profile.skateStyle }}</span></div>
           </section>
 
           <section v-if="profile.creatorSummary?.hasCreatorContent" class="rail-card creator-card card">
@@ -236,6 +214,12 @@ function formatCount(value) {
   return count >= 10000 ? `${(count / 10000).toFixed(count >= 100000 ? 0 : 1)}万` : count
 }
 
+function closeMoreMenu(event) {
+  if (!isMoreMenuOpen.value) return
+  isMoreMenuOpen.value = false
+  event.currentTarget.querySelector('.more-button')?.focus()
+}
+
 function scrollToPosts() {
   isMoreMenuOpen.value = false
   postsEl.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -265,14 +249,23 @@ async function loadCurrentUser() {
 async function loadProfile() {
   loading.value = true
   error.value = ''
+  const id = targetUserId.value
+  const stillCurrent = () => Object.is(id, targetUserId.value)
   try {
+    if (!Number.isSafeInteger(id) || id <= 0) throw new Error('这个主页链接不正确。')
     await loadCurrentUser()
-    profile.value = await api.publicUserProfile(targetUserId.value)
-    followStatus.value = isLoggedIn.value && !isAdmin.value && !isSelf.value ? await api.followStatus(targetUserId.value) : null
+    const data = await api.publicUserProfile(id)
+    if (!stillCurrent()) return
+    profile.value = data || {}
+    followStatus.value = null
+    if (isLoggedIn.value && !isAdmin.value && !isSelf.value) {
+      const status = await api.followStatus(id).catch(() => null)
+      if (stillCurrent()) followStatus.value = status
+    }
   } catch (e) {
-    error.value = e?.message || '用户加载失败'
+    if (stillCurrent()) error.value = e?.message || '用户加载失败'
   } finally {
-    loading.value = false
+    if (stillCurrent()) loading.value = false
   }
 }
 
@@ -344,34 +337,31 @@ watch(() => route.params.id, loadAll)
 </script>
 
 <style scoped>
-.user-profile-page { max-width: 1060px; margin: 0 auto; padding: 38px 18px 74px; }
+.user-profile-page { max-width: 1120px; margin: 0 auto; padding: 8px 0 52px; }
 .profile-state { padding: 32px; color: var(--text-muted); text-align: center; }
 .profile-state h1 { margin: 0; color: var(--text); }
-.profile-identity { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 26px; align-items: center; padding: 10px 0 28px; border-bottom: 1px solid var(--line); }
-.identity-avatar-wrap { position: relative; width: 116px; height: 116px; }
-.profile-avatar { width: 100%; height: 100%; border: 4px solid #fff; border-radius: 50%; object-fit: cover; background: var(--surface); box-shadow: 0 10px 28px rgba(18, 21, 19, .13); }
-.online-mark { position: absolute; right: 5px; bottom: 8px; width: 17px; height: 17px; border: 3px solid var(--bg-soft); border-radius: 50%; background: var(--accent-warm); }
-.identity-name-row { display: flex; align-items: center; gap: 10px; }
+.profile-identity { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 26px; align-items: center; padding: clamp(18px, 3vw, 30px); background: var(--surface); }
+.identity-avatar-wrap { position: relative; width: 98px; height: 98px; }
+.profile-avatar { width: 100%; height: 100%; border: 4px solid var(--surface); border-radius: 50%; object-fit: cover; background: var(--surface); box-shadow: 0 10px 28px rgba(18, 21, 19, .13); }
 .eyebrow { margin: 0; color: var(--text-muted); font-size: 11px; font-weight: 800; letter-spacing: .12em; }
-.identity-id { color: var(--text-muted); font-size: 12px; }
 .identity-copy h1, .feed-heading h2, .rail-heading h2 { margin: 0; color: var(--text); }
 .identity-copy h1 { font-size: clamp(30px, 4vw, 40px); letter-spacing: -.045em; }
 .bio { max-width: 590px; margin: 7px 0 12px; color: var(--text-soft); line-height: 1.65; }
 .profile-meta { display: flex; flex-wrap: wrap; gap: 7px; }
-.meta-chip { padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; background: rgba(255,255,255,.6); color: var(--text-soft); font-size: 12px; font-weight: 700; }
-.level-chip { border-color: rgba(249,115,22,.25); color: #bc5b13; background: rgba(249,115,22,.08); }
+.meta-chip { padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; background: rgba(var(--night-paper-rgb, 255,255,255), .6); color: var(--text-soft); font-size: 12px; font-weight: 700; }
+.level-chip { border-color: rgba(249,115,22,.25); color: var(--night-theme-warn-text, #bc5b13); background: rgba(249,115,22,.08); }
 .profile-actions { display: flex; align-items: center; gap: 9px; }
-.message-button, .follow-button { min-width: 92px; min-height: 44px; padding: 10px 16px; border-radius: 999px; font-weight: 800; }
+.message-button, .follow-button { display: inline-flex; align-items: center; justify-content: center; min-width: 92px; min-height: 44px; padding: 10px 16px; border-radius: 999px; font-weight: 800; }
 .message-button { border-color: #087a6d; background: #087a6d; color: #fff; box-shadow: 0 8px 18px rgba(8,122,109,.22); }
 .message-button:hover:not(:disabled) { background: #066b60; border-color: #066b60; }
-.follow-button { border-color: rgba(8,122,109,.76); background: rgba(255,255,255,.66); color: #087a6d; }
+.follow-button { border-color: rgba(8,122,109,.76); background: rgba(var(--night-paper-rgb, 255,255,255), .66); color: var(--night-accent, #087a6d); }
 .more-actions { position: relative; }
-.more-button { display: inline-grid; place-items: center; width: 44px; height: 44px; padding: 0; border-color: rgba(8,122,109,.64); border-radius: 50%; background: rgba(255,255,255,.7); color: #087a6d; }
-.more-menu { position: absolute; z-index: 8; top: calc(100% + 10px); right: 0; display: grid; min-width: 184px; padding: 6px; border: 1px solid var(--line); border-radius: 14px; background: rgba(255,255,255,.98); box-shadow: var(--shadow-md); }
+.more-button { display: inline-grid; place-items: center; width: 44px; height: 44px; padding: 0; border-color: rgba(8,122,109,.64); border-radius: 50%; background: rgba(var(--night-paper-rgb, 255,255,255), .7); color: var(--night-accent, #087a6d); }
+.more-menu { position: absolute; z-index: 8; top: calc(100% + 10px); right: 0; display: grid; min-width: 184px; padding: 6px; border: 1px solid var(--line); border-radius: 14px; background: rgba(var(--night-paper-rgb, 255,255,255), .98); box-shadow: var(--shadow-md); }
 .more-menu button { display: flex; align-items: center; gap: 9px; padding: 9px 10px; border: 0; border-radius: 9px; background: transparent; box-shadow: none; color: var(--text-soft); text-align: left; font-size: 13px; }
 .more-menu button:hover { background: var(--surface-muted); color: var(--text); transform: none; }
 .stats-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 20px 0; }
-.stat-card { display: grid; grid-template-columns: auto 1fr; column-gap: 10px; align-items: center; min-height: 84px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: rgba(255,255,255,.74); color: var(--text-muted); box-shadow: var(--shadow-sm); text-align: left; }
+.stat-card { display: grid; grid-template-columns: auto 1fr; column-gap: 10px; align-items: center; min-height: 84px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: rgba(var(--night-paper-rgb, 255,255,255), .74); color: var(--text-muted); box-shadow: var(--shadow-sm); text-align: left; }
 .stat-card > svg { grid-row: span 2; color: var(--accent); }
 .stat-card strong { color: var(--text); font-size: 22px; line-height: 1; }
 .profile-content-grid { display: grid; grid-template-columns: minmax(0, 1fr) 278px; gap: 16px; align-items: start; }
@@ -380,13 +370,16 @@ watch(() => route.params.id, loadAll)
 .feed-heading h2 { font-size: 21px; }
 .feed-tabs { display: flex; gap: 4px; padding: 3px; border-radius: 999px; background: var(--surface-muted); }
 .feed-tabs button { min-width: 48px; padding: 5px 9px; border: 0; border-radius: 999px; background: transparent; box-shadow: none; color: var(--text-muted); font-size: 12px; font-weight: 800; }
-.feed-tabs button.active { background: #fff; color: var(--accent); box-shadow: 0 2px 7px rgba(18,21,19,.08); }
-.post-item { padding: 19px 22px; border-bottom: 1px solid var(--line); cursor: pointer; transition: background .2s ease; }
+.feed-tabs button.active { background: var(--night-surface, #fff); color: var(--accent); box-shadow: 0 2px 7px rgba(18,21,19,.08); }
+.post-item { padding: 19px 22px; border-bottom: 1px solid var(--line); transition: background .2s ease; }
 .post-item:last-child { border-bottom: 0; }
-.post-item:hover { background: rgba(246,247,244,.72); }
+.post-item:hover { background: rgba(var(--night-muted-rgb, 246, 247, 244), .72); }
 .post-topline { display: flex; justify-content: space-between; gap: 12px; color: var(--text-muted); font-size: 12px; }
 .post-category { color: var(--accent); font-weight: 800; }
-.post-item h3 { margin: 8px 0 13px; color: var(--text); font-size: 17px; }
+.post-item h3 { margin: 8px 0 13px; color: var(--text); font-size: 17px; overflow-wrap: anywhere; }
+.post-item h3 a:hover { color: var(--accent); text-decoration: underline; }
+.profile-content-grid.no-rail { grid-template-columns: minmax(0, 1fr); }
+.feed-panel { scroll-margin-top: 78px; }
 .post-metrics { display: flex; align-items: center; gap: 17px; color: var(--text-muted); font-size: 13px; }
 .post-metrics span { display: inline-flex; align-items: center; gap: 5px; }
 .post-arrow { margin-left: auto; color: var(--accent); }
@@ -414,10 +407,10 @@ watch(() => route.params.id, loadAll)
 .mobile-actions-enter-active, .mobile-actions-leave-active { transition: opacity .2s ease, transform .2s var(--motion-ease); }
 .mobile-actions-enter-from, .mobile-actions-leave-to { opacity: 0; transform: translateY(12px); }
 @media (max-width: 760px) {
-  .user-profile-page { padding: 22px 12px 154px; }
-  .profile-identity { grid-template-columns: 1fr; justify-items: center; gap: 12px; padding: 4px 0 22px; text-align: center; }
+  .user-profile-page { padding: 3px 0 95px; }
+  .profile-identity { grid-template-columns: 1fr; justify-items: center; gap: 12px; padding: 16px 12px 18px; text-align: center; }
   .identity-avatar-wrap { width: 98px; height: 98px; }
-  .identity-name-row, .profile-meta { justify-content: center; }
+  .profile-meta { justify-content: center; }
   .bio { margin-right: auto; margin-left: auto; }
   .profile-actions { flex-wrap: wrap; justify-content: center; }
   .stats-row { gap: 8px; margin: 14px 0; }
@@ -429,7 +422,7 @@ watch(() => route.params.id, loadAll)
   .profile-rail { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .creator-card { grid-column: 1 / -1; }
   .feed-heading, .post-item { padding-right: 15px; padding-left: 15px; }
-  .mobile-profile-actions { position: fixed; z-index: 35; right: 14px; bottom: calc(82px + env(safe-area-inset-bottom)); left: 14px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .8fr) 44px; gap: 8px; padding: 8px; border: 1px solid rgba(255,255,255,.7); border-radius: 18px; background: rgba(251,251,248,.94); box-shadow: 0 14px 34px rgba(18,21,19,.17); backdrop-filter: blur(12px); }
+  .mobile-profile-actions { position: fixed; z-index: 35; right: 14px; bottom: calc(82px + env(safe-area-inset-bottom)); left: 14px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .8fr) 44px; gap: 8px; padding: 8px; border: 1px solid rgba(255,255,255,.7); border-radius: 18px; background: rgba(var(--night-muted-rgb, 251, 251, 248), .94); box-shadow: 0 14px 34px rgba(18,21,19,.17); backdrop-filter: blur(12px); }
   .mobile-profile-actions .message-button:nth-last-child(2) { grid-column: span 2; }
   .mobile-profile-actions .message-button, .mobile-profile-actions .follow-button { min-width: 0; }
 }

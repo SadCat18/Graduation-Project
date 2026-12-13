@@ -1,4 +1,4 @@
-<script setup>
+﻿<script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
@@ -348,7 +348,8 @@ async function openSession(sessionId) {
       role: String(item.role || '').toUpperCase() === 'ASSISTANT' ? 'assistant' : 'user',
       content: item.content || '',
       createTime: item.createTime || '',
-      suggestions: []
+      suggestions: Array.isArray(item.suggestions) ? item.suggestions : [],
+      references: Array.isArray(item.references) ? item.references : []
     }))
     if (!messages.value.length) {
       messages.value = [welcomeMessage()]
@@ -500,7 +501,7 @@ onBeforeUnmount(() => {
         <p class="hero-kicker">AI COACH</p>
         <h1>AI 滑板老师</h1>
         <p class="hero-text">
-          连续追问动作、装备、训练计划和安全问题。回答后会补充站内帖子、教学视频和同城活动，让建议可以马上继续看、继续练。
+          问一个动作、装备或训练问题，结合站内资料看下一步怎么练。
         </p>
       </div>
       <div class="hero-panel">
@@ -701,6 +702,7 @@ onBeforeUnmount(() => {
             </TransitionGroup>
 
             <textarea
+              aria-label="向 AI 滑板老师提问"
               v-model="inputValue"
               :disabled="sending || messagesLoading"
               placeholder="例如：我刚开始练 Ollie，总是前脚带不起来，应该先改哪个动作？"
@@ -800,9 +802,8 @@ onBeforeUnmount(() => {
   grid-template-columns: minmax(0, 1.2fr) minmax(240px, 0.62fr);
   gap: 16px;
   padding: 22px;
-  background:
-    radial-gradient(circle at top left, rgba(183, 210, 90, 0.22), transparent 34%),
-    linear-gradient(135deg, rgba(255, 255, 255, 0.98), rgba(241, 244, 239, 0.94));
+  background: radial-gradient(circle at top left, rgba(183, 210, 90, 0.22), transparent 34%),
+    linear-gradient(135deg, rgba(var(--night-paper-rgb, 255, 255, 255), 0.98), rgba(var(--night-muted-rgb, 241, 244, 239), 0.94));
   box-shadow: var(--shadow-md);
 }
 
@@ -815,7 +816,7 @@ onBeforeUnmount(() => {
   border-radius: 36px;
   transform: rotate(18deg);
   border: 1px solid rgba(18, 21, 19, 0.08);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.5), rgba(18, 21, 19, 0.05));
+  background: linear-gradient(180deg, rgba(var(--night-paper-rgb, 255, 255, 255), 0.5), rgba(18, 21, 19, 0.05));
 }
 
 .hero-copy,
@@ -855,7 +856,7 @@ onBeforeUnmount(() => {
 .hero-stat {
   border-radius: 16px;
   border: 1px solid rgba(148, 163, 184, 0.2);
-  background: rgba(255, 255, 255, 0.84);
+  background: rgba(var(--night-paper-rgb, 255, 255, 255), 0.84);
   padding: 13px 14px;
   box-shadow: 0 10px 22px rgba(18, 21, 19, 0.06);
 }
@@ -975,7 +976,7 @@ onBeforeUnmount(() => {
 
 .session-delete-btn:hover {
   background: rgba(239, 68, 68, 0.12);
-  color: #dc2626;
+  color: var(--night-danger, #dc2626);
 }
 
 .session-item.active {
@@ -1049,7 +1050,7 @@ onBeforeUnmount(() => {
   border-radius: 14px;
   display: grid;
   place-items: center;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.92), rgba(241, 245, 249, 0.82));
+  background: linear-gradient(180deg, rgba(var(--night-paper-rgb, 255, 255, 255), 0.92), rgba(var(--night-muted-rgb, 241, 245, 249), 0.82));
   border: 1px solid rgba(203, 213, 225, 0.75);
   color: var(--primary);
 }
@@ -1059,7 +1060,7 @@ onBeforeUnmount(() => {
   min-width: 0;
   border: 1px solid rgba(226, 232, 240, 0.95);
   border-radius: 18px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(249, 250, 251, 0.96));
+  background: linear-gradient(180deg, rgba(var(--night-paper-rgb, 255, 255, 255), 0.96), rgba(var(--night-muted-rgb, 249, 250, 251), 0.96));
   padding: 14px 15px;
   box-shadow: 0 10px 22px rgba(18, 21, 19, 0.05);
   animation: messageRise 0.34s var(--motion-ease) both;
@@ -1118,7 +1119,7 @@ onBeforeUnmount(() => {
   padding: 8px 10px;
   border: 1px solid rgba(148, 163, 184, 0.22);
   border-radius: 12px;
-  background: rgba(248, 250, 252, 0.7);
+  background: rgba(var(--night-muted-rgb, 248, 250, 252), 0.7);
 }
 
 .coach-answer-line.is-tip {
@@ -1182,7 +1183,7 @@ onBeforeUnmount(() => {
   font-size: 10px;
   font-weight: 800;
   letter-spacing: 0.08em;
-  color: #087a6d;
+  color: var(--night-accent, #087a6d);
 }
 
 .coach-reference-title {
@@ -1218,9 +1219,8 @@ onBeforeUnmount(() => {
   width: fit-content;
   min-width: 220px;
   max-width: min(100%, 360px);
-  background:
-    radial-gradient(circle at top right, rgba(14, 165, 233, 0.1), transparent 42%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(244, 248, 255, 0.96));
+  background: radial-gradient(circle at top right, rgba(14, 165, 233, 0.1), transparent 42%),
+    linear-gradient(180deg, rgba(var(--night-paper-rgb, 255, 255, 255), 0.98), rgba(var(--night-muted-rgb, 244, 248, 255), 0.96));
 }
 
 .coach-skate-loader {
@@ -1229,8 +1229,7 @@ onBeforeUnmount(() => {
   margin-bottom: 6px;
   overflow: hidden;
   border-radius: 14px;
-  background:
-    radial-gradient(circle at 20% 18%, rgba(183, 210, 90, 0.22), transparent 34%),
+  background: radial-gradient(circle at 20% 18%, rgba(183, 210, 90, 0.22), transparent 34%),
     linear-gradient(90deg, rgba(8, 122, 109, 0.08), rgba(14, 165, 233, 0.08));
 }
 
@@ -1284,7 +1283,7 @@ onBeforeUnmount(() => {
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.08em;
-  color: #0369a1;
+  color: var(--night-theme-info-text, #0369a1);
   background: rgba(14, 165, 233, 0.12);
 }
 
@@ -1344,9 +1343,8 @@ onBeforeUnmount(() => {
   padding: 12px;
   border-top: 1px solid var(--line);
   border-radius: 18px;
-  background:
-    radial-gradient(circle at 14% 0%, rgba(8, 122, 109, 0.08), transparent 32%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(248, 250, 252, 0.94));
+  background: radial-gradient(circle at 14% 0%, rgba(8, 122, 109, 0.08), transparent 32%),
+    linear-gradient(180deg, rgba(var(--night-paper-rgb, 255, 255, 255), 0.96), rgba(var(--night-muted-rgb, 248, 250, 252), 0.94));
 }
 
 .quick-strip {
@@ -1422,7 +1420,7 @@ onBeforeUnmount(() => {
 
 .composer textarea {
   min-height: 132px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(248, 250, 252, 0.96));
+  background: linear-gradient(180deg, rgba(var(--night-paper-rgb, 255, 255, 255), 0.98), rgba(var(--night-muted-rgb, 248, 250, 252), 0.96));
   border-radius: 14px;
 }
 
@@ -1449,9 +1447,8 @@ onBeforeUnmount(() => {
 }
 
 .related-card {
-  background:
-    radial-gradient(circle at top right, rgba(8, 122, 109, 0.09), transparent 35%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(246, 249, 248, 0.96));
+  background: radial-gradient(circle at top right, rgba(8, 122, 109, 0.09), transparent 35%),
+    linear-gradient(180deg, rgba(var(--night-paper-rgb, 255, 255, 255), 0.98), rgba(var(--night-muted-rgb, 246, 249, 248), 0.96));
 }
 
 .related-block {

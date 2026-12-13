@@ -193,9 +193,9 @@ onMounted(loadData)
   margin: 0;
   padding: 12px 14px;
   border-radius: 14px;
-  background: linear-gradient(135deg, #f8fafc, #eef2ff);
+  background: linear-gradient(135deg, var(--night-surface-muted, #f8fafc), var(--night-theme-info-surface, #eef2ff));
   border: 1px solid var(--line);
-  color: #334155;
+  color: var(--night-text-soft, #334155);
   line-height: 1.7;
 }
 
@@ -227,7 +227,7 @@ onMounted(loadData)
 .news-cover-wrap.empty {
   border-radius: 18px;
   border: 1px solid var(--line);
-  background: linear-gradient(135deg, #f8fafc, #e2e8f0);
+  background: linear-gradient(135deg, var(--night-surface-muted, #f8fafc), var(--night-theme-nav-current, #e2e8f0));
   overflow: hidden;
 }
 
@@ -249,7 +249,7 @@ onMounted(loadData)
   place-items: center;
   text-align: center;
   gap: 8px;
-  color: #334155;
+  color: var(--night-text-soft, #334155);
   padding: 24px;
 }
 
@@ -271,7 +271,7 @@ onMounted(loadData)
 .info-card {
   border: 1px solid var(--line);
   border-radius: 16px;
-  background: #fff;
+  background: var(--night-surface, #fff);
 }
 
 .content-panel {
@@ -287,7 +287,7 @@ onMounted(loadData)
   margin: 0;
   white-space: pre-wrap;
   line-height: 1.9;
-  color: #0f172a;
+  color: var(--night-text, #0f172a);
 }
 
 .info-panel {
@@ -306,7 +306,7 @@ onMounted(loadData)
   margin: 0;
   display: grid;
   gap: 4px;
-  color: #334155;
+  color: var(--night-text-soft, #334155);
 }
 
 .info-card span {

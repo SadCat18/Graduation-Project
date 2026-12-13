@@ -25,12 +25,21 @@ const passwordForm = reactive({ oldPassword: '', newPassword: '' })
 const videoForm = reactive({ title: '', cover: '', url: '', intro: '', creatorSeries: '', trickTags: '' })
 
 const dashboard = ref({})
+const overviewLoading = ref(true)
+const overviewErrors = ref([])
+const avatarPlaceholder = '/fallback/avatar.svg'
+const profileTabs = [
+  ['overview', '概览'], ['content', '我的内容'], ['activities', '活动中心'],
+  ['community', '社区关系'], ['growth', '成长中心'], ['notifications', '通知中心'],
+  ['creation', '创作中心'], ['settings', '账号设置']
+]
 const videos = ref([])
 const signedActivities = ref([])
 const role = getRole()
 const route = useRoute()
 const router = useRouter()
-const PROFILE_TAB_KEYS = new Set(['overview', 'content', 'activities', 'community', 'growth', 'notifications', 'creation', 'settings'])
+const PROFILE_TAB_KEYS = new Set(profileTabs.map(([key]) => key))
+const CONTENT_TAB_KEYS = new Set(['posts', 'collections', 'watchLater', 'activities'])
 const SUPPORTED_AVATAR_IMAGE_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp']
 const SUPPORTED_AVATAR_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/bmp', 'image/x-ms-bmp']
 
@@ -51,7 +60,7 @@ const profileTab = ref(PROFILE_TAB_KEYS.has(String(route.query.tab || '')) ? Str
 const profileTabHost = ref(null)
 const profileTabSwitching = ref(false)
 const profileTabEntering = ref(false)
-const contentTab = ref('posts')
+const contentTab = ref(CONTENT_TAB_KEYS.has(route.query.view) ? route.query.view : 'posts')
 const myPosts = ref([])
 const myCollections = ref([])
 const myWatchLater = ref([])
@@ -174,14 +183,15 @@ async function loadProfile() {
 }
 
 async function loadOthers() {
-  const [board, videoList, signedList] = await Promise.all([
+  const [board, videoList, signedList] = await Promise.allSettled([
     api.dashboard(),
     api.videos(),
     api.mySignedActivities()
   ])
-  dashboard.value = board || {}
-  videos.value = videoList || []
-  signedActivities.value = signedList || []
+  if (board.status === 'fulfilled') dashboard.value = board.value || {}
+  if (videoList.status === 'fulfilled') videos.value = videoList.value || []
+  if (signedList.status === 'fulfilled') signedActivities.value = signedList.value || []
+  if (board.status === 'rejected' || signedList.status === 'rejected') throw new Error('活动或统计暂未加载成功')
 }
 
 async function loadNotifications() {
@@ -536,6 +546,8 @@ async function switchProfileTab(tab) {
   const query = { ...route.query }
   if (tab === 'overview') delete query.tab
   else query.tab = tab
+  if (tab === 'content') query.view = contentTab.value
+  else delete query.view
   router.replace({ query, hash: '' })
 
   const sequence = ++profileTabTransitionSequence
@@ -578,9 +590,27 @@ function switchToTab(tab) {
 }
 
 function switchToContentTab(tab) {
+  if (!CONTENT_TAB_KEYS.has(tab)) return
   contentTab.value = tab
-  switchProfileTab('content')
+  if (profileTab.value === 'content') {
+    router.replace({ query: { ...route.query, tab: 'content', view: tab }, hash: '' })
+  } else {
+    switchProfileTab('content')
+  }
 }
+
+async function loadProfileOverview() {
+  overviewLoading.value = true
+  const identity = loadProfile()
+  const results = await Promise.allSettled([
+    identity, loadOthers(), loadMyContent(), loadNotifications(),
+    identity.then(loadCommunityUtilities, () => {})
+  ])
+  overviewErrors.value = ['个人资料', '活动或统计', '我的内容', '通知', '社区关系']
+    .filter((_, i) => results[i].status === 'rejected')
+  overviewLoading.value = false
+}
+
 
 async function applyNotificationFilter() {
   await loadNotifications()
@@ -596,8 +626,7 @@ async function openNotification(item) {
 
 onMounted(async () => {
   if (role !== 'ADMIN') {
-    await loadProfile()
-    await Promise.all([loadOthers(), loadMyContent(), loadNotifications(), loadCommunityUtilities()])
+    await loadProfileOverview()
     if (route.hash === '#profile-video-library') {
       await nextTick()
       document.getElementById('profile-video-library')?.scrollIntoView({ block: 'start' })
@@ -614,41 +643,40 @@ onBeforeUnmount(() => {
 
 <template>
   <div v-if="role !== 'ADMIN'" class="page-grid profile-page">
-    <RouterLink class="card" to="/profile/board-plans">我的选板方案 · 查看保存时快照与最新状态</RouterLink>
-    <section class="profile-workbench">
-      <div class="card identity-card">
+    <section class="profile-workbench" aria-label="个人中心">
+      <header class="card identity-card">
         <div class="identity-avatar">
-          <img
-            v-if="avatarPreviewUrl || profile.avatar"
-            :src="avatarPreviewUrl || profile.avatar"
-            alt="头像预览"
-            @error="handleAvatarError"
-          />
-          <span v-else>暂无头像</span>
+          <img v-if="avatarPreviewUrl || profile.avatar" :src="avatarPreviewUrl || profile.avatar" alt="" @error="handleAvatarError" />
+          <img v-else :src="avatarPlaceholder" alt="" />
         </div>
         <div class="identity-main">
-          <h2>{{ profile.username || '未命名用户' }}</h2>
-          <p class="muted">滑板风格：{{ profile.skateStyle || '暂未填写' }}</p>
-          <div class="identity-metrics">
-            <div><span>当前等级</span><strong>Lv{{ profile.level || 1 }}</strong></div>
-            <div><span>当前经验</span><strong>{{ profile.exp || 0 }}</strong></div>
-            <div><span>下一级经验</span><strong>{{ profile.nextLevelNeedExp || 0 }}</strong></div>
-            <div><span>距离升级</span><strong>{{ profile.remainToNextLevel || 0 }}</strong></div>
+          <p class="identity-kicker">个人中心</p>
+          <h1>{{ profile.username || (overviewLoading ? '正在载入资料…' : '我的滑板主页') }}</h1>
+          <p v-if="profile.skateStyle" class="profile-style">{{ profile.skateStyle }}</p>
+          <p class="identity-bio">{{ profile.bio || (overviewLoading ? '' : '还没有简介，可以在个人资料里补一段。') }}</p>
+          <div class="identity-actions">
+            <button class="btn-primary" type="button" @click="switchToTab('settings')">编辑资料</button>
+            <RouterLink v-if="currentUserId" class="profile-quiet-link" :to="`/users/${currentUserId}`">查看公开主页 <span aria-hidden="true">↗</span></RouterLink>
           </div>
         </div>
-      </div>
-
-      <div class="main-tabs-wrap">
-        <div class="main-tabs">
-          <button :class="{ active: profileTab === 'overview' }" @click="switchProfileTab('overview')">概览</button>
-          <button :class="{ active: profileTab === 'content' }" @click="switchProfileTab('content')">我的内容</button>
-          <button :class="{ active: profileTab === 'activities' }" @click="switchProfileTab('activities')">活动中心</button>
-          <button :class="{ active: profileTab === 'community' }" @click="switchProfileTab('community')">社区关系</button>
-          <button :class="{ active: profileTab === 'growth' }" @click="switchProfileTab('growth')">成长中心</button>
-          <button :class="{ active: profileTab === 'notifications' }" @click="switchProfileTab('notifications')">通知中心</button>
-          <button :class="{ active: profileTab === 'creation' }" @click="switchProfileTab('creation')">创作中心</button>
-          <button :class="{ active: profileTab === 'settings' }" @click="switchProfileTab('settings')">账号设置</button>
+        <div v-if="!overviewLoading && !overviewErrors.includes('个人资料')" class="identity-level">
+          <span>滑板等级</span>
+          <strong>Lv {{ profile.level }}</strong>
+          <p>当前 {{ profile.exp }} XP<span v-if="profile.remainToNextLevel > 0"> · 距下一级 {{ profile.remainToNextLevel }} XP</span></p>
+          <button class="profile-quiet-link" type="button" @click="switchToTab('growth')">查看成长记录 <span aria-hidden="true">↗</span></button>
         </div>
+      </header>
+
+      <nav class="main-tabs-wrap" aria-label="个人中心栏目">
+        <div class="main-tabs">
+          <button v-for="[key, label] in profileTabs" :key="key" type="button" :class="{ active: profileTab === key }"
+            :aria-pressed="profileTab === key" @click="switchProfileTab(key)">{{ label }}</button>
+        </div>
+      </nav>
+
+      <div v-if="overviewErrors.length" class="profile-load-notice" role="status">
+        <span>{{ overviewErrors.join('、') }}暂时没加载成功。</span>
+        <button class="btn-soft" type="button" :disabled="overviewLoading" @click="loadProfileOverview">重新加载</button>
       </div>
 
       <div
@@ -657,17 +685,27 @@ onBeforeUnmount(() => {
         :class="{ 'is-switching': profileTabSwitching, 'is-entering': profileTabEntering }"
       >
       <div v-if="profileTab === 'overview'" class="profile-tab-view tab-panel">
-        <div class="card">
-          <div class="section-head"><h3>我的概览</h3></div>
+        <section class="profile-overview-top" aria-label="概览与快捷入口">
           <div class="overview-stat-grid">
-            <div class="overview-stat-card"><span>我的帖子</span><strong>{{ dashboard.postCount || 0 }}</strong></div>
-            <div class="overview-stat-card"><span>我的活动</span><strong>{{ dashboard.activityCount || 0 }}</strong></div>
-            <div class="overview-stat-card"><span>未读通知</span><strong>{{ dashboard.unreadMsgCount || 0 }}</strong></div>
-            <div class="overview-stat-card"><span>当前等级</span><strong>Lv{{ profile.level || 1 }}</strong></div>
-            <div class="overview-stat-card"><span>当前经验</span><strong>{{ profile.exp || 0 }}</strong></div>
-            <div class="overview-stat-card"><span>距离下一级</span><strong>{{ profile.remainToNextLevel || 0 }}</strong></div>
+            <button class="overview-stat-card" type="button" @click="switchToContentTab('posts')">
+              <AppIcon name="posts" :size="19" /><span>我的帖子</span>
+              <strong>{{ dashboard.postCount ?? '—' }}</strong>
+            </button>
+            <button class="overview-stat-card" type="button" @click="switchToTab('activities')">
+              <AppIcon name="activity" :size="19" /><span>我的活动</span>
+              <strong>{{ dashboard.activityCount ?? '—' }}</strong>
+            </button>
+            <button class="overview-stat-card" type="button" @click="switchToTab('notifications')">
+              <AppIcon name="message" :size="19" /><span>未读通知</span>
+              <strong>{{ dashboard.unreadMsgCount ?? '—' }}</strong>
+            </button>
           </div>
-        </div>
+          <div class="profile-shortcuts">
+            <RouterLink to="/profile/board-plans"><AppIcon name="box" :size="17" />我的选板方案 <span aria-hidden="true">↗</span></RouterLink>
+            <RouterLink to="/training-guidance"><AppIcon name="target" :size="17" />我的训练 <span aria-hidden="true">↗</span></RouterLink>
+            <button type="button" @click="switchToContentTab('watchLater')"><AppIcon name="collect" :size="17" />稍后再看 <span aria-hidden="true">↗</span></button>
+          </div>
+        </section>
 
         <div class="overview-snapshot-grid">
           <div class="card">
@@ -675,7 +713,9 @@ onBeforeUnmount(() => {
               <h3>最近报名活动</h3>
               <button class="btn-soft" @click="switchToTab('activities')">查看全部</button>
             </div>
-            <div v-if="!overviewSignedActivities.length" class="empty-tip">你最近还没有报名活动，去活动中心看看新局吧。</div>
+            <p v-if="overviewLoading" class="muted">正在加载活动…</p>
+            <p v-else-if="overviewErrors.includes('活动或统计')" class="muted">活动暂未加载成功。</p>
+            <div v-else-if="!overviewSignedActivities.length" class="empty-tip">还没报名活动。<RouterLink to="/activities">去看看同城活动 ↗</RouterLink></div>
             <div v-for="item in overviewSignedActivities" :key="`overview-sign-${item.signId || item.activityId}`" class="list-item compact-item">
               <div class="item-title-row">
                 <strong>{{ item.title }}</strong>
@@ -690,14 +730,16 @@ onBeforeUnmount(() => {
               <h3>最近通知</h3>
               <button class="btn-soft" @click="switchToTab('notifications')">查看全部</button>
             </div>
-            <p v-if="notificationLoading" class="muted">加载中...</p>
-            <div v-else-if="!overviewNotifications.length" class="empty-tip">暂无通知消息，后续动态会在这里出现。</div>
+            <p v-if="overviewLoading || notificationLoading" class="muted">正在加载通知…</p>
+            <p v-else-if="overviewErrors.includes('通知')" class="muted">通知暂未加载成功。</p>
+            <div v-else-if="!overviewNotifications.length" class="empty-tip">暂无通知。</div>
             <div v-for="m in overviewNotifications" :key="`overview-msg-${m.msgId}`" class="list-item compact-item">
               <div class="item-title-row">
                 <strong>{{ m.msgTypeLabel }}</strong>
                 <span class="tag">{{ m.isRead === '0' ? '未读' : '已读' }}</span>
               </div>
-              <p>{{ m.content }}</p>
+              <p class="overview-message">{{ m.content }}</p>
+              <button v-if="m.jumpPath || m.isRead === '0'" class="profile-quiet-link" type="button" @click="openNotification(m)">{{ m.jumpPath ? '打开通知' : '标为已读' }}</button>
             </div>
           </div>
 
@@ -706,7 +748,9 @@ onBeforeUnmount(() => {
               <h3>最近收藏/稍后再看</h3>
               <button class="btn-soft" @click="switchToContentTab('collections')">查看全部</button>
             </div>
-            <div v-if="!overviewSavedItems.length" class="empty-tip">还没有收藏或稍后再看内容，逛到喜欢的帖子可以先存起来。</div>
+            <p v-if="overviewLoading || myContentLoading" class="muted">正在加载收藏…</p>
+            <p v-else-if="overviewErrors.includes('我的内容')" class="muted">收藏暂未加载成功。</p>
+            <div v-else-if="!overviewSavedItems.length" class="empty-tip">还没收藏帖子。<RouterLink to="/community">去逛社区 ↗</RouterLink></div>
             <div v-for="item in overviewSavedItems" :key="`overview-saved-${item.postId}-${item.sourceTime}`" class="list-item compact-item">
               <div class="item-title-row">
                 <strong>{{ item.title }}</strong>
@@ -723,10 +767,10 @@ onBeforeUnmount(() => {
         <div class="card">
           <div class="section-head"><h3>我的内容</h3></div>
         <div class="tabs">
-          <button :class="{ active: contentTab === 'posts' }" @click="contentTab = 'posts'">我的帖子</button>
-          <button :class="{ active: contentTab === 'collections' }" @click="contentTab = 'collections'">我的收藏</button>
-          <button :class="{ active: contentTab === 'watchLater' }" @click="contentTab = 'watchLater'">稍后再看</button>
-          <button :class="{ active: contentTab === 'activities' }" @click="contentTab = 'activities'">我发布的活动</button>
+          <button :class="{ active: contentTab === 'posts' }" @click="switchToContentTab('posts')">我的帖子</button>
+          <button :class="{ active: contentTab === 'collections' }" @click="switchToContentTab('collections')">我的收藏</button>
+          <button :class="{ active: contentTab === 'watchLater' }" @click="switchToContentTab('watchLater')">稍后再看</button>
+          <button :class="{ active: contentTab === 'activities' }" @click="switchToContentTab('activities')">我发布的活动</button>
         </div>
 
         <p v-if="myContentLoading" class="muted">加载中...</p>
@@ -1083,13 +1127,12 @@ onBeforeUnmount(() => {
 
 .identity-card {
   display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 16px;
+  grid-template-columns: auto minmax(0, 1fr) minmax(180px, 250px);
+  gap: clamp(14px, 2vw, 27px);
   align-items: center;
   margin-bottom: 12px;
-  background:
-    radial-gradient(circle at 10% 0%, rgba(20, 184, 166, 0.08), transparent 34%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(248, 250, 252, 0.96));
+  background: radial-gradient(circle at 10% 0%, rgba(20, 184, 166, 0.08), transparent 34%),
+    linear-gradient(180deg, rgba(var(--night-paper-rgb, 255, 255, 255), 0.98), rgba(var(--night-muted-rgb, 248, 250, 252), 0.96));
 }
 
 .identity-avatar {
@@ -1111,43 +1154,29 @@ onBeforeUnmount(() => {
   object-fit: cover;
 }
 
-.identity-main h2 {
-  margin: 0 0 6px;
-}
-
-.identity-metrics {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
-  gap: 8px;
-  margin-top: 10px;
-}
-
-.identity-metrics div {
-  padding: 9px 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: rgba(255, 255, 255, 0.76);
-}
-
-.identity-metrics span {
-  display: block;
-  color: var(--text-soft);
-  font-size: 12px;
-}
-
-.identity-metrics strong {
-  font-size: 18px;
-}
+.identity-kicker { margin: 0 0 4px; color: var(--accent); font-size: 12px; font-weight: 700; }
+.identity-main h1 { margin: 0; font-size: clamp(27px, 3.3vw, 40px); line-height: 1.16; overflow-wrap: anywhere; }
+.profile-style { display: inline-flex; margin: 9px 0 0; padding: 3px 9px; border-radius: 100px; background: var(--surface-muted); border: 1px solid var(--line); font-size: 13px; color: var(--text-soft); }
+.identity-bio { margin: 9px 0 13px; color: var(--text-soft); overflow-wrap: anywhere; max-width: 56ch; line-height: 1.6; }
+.identity-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 9px 16px; }
+.identity-level { align-self: stretch; display: grid; align-content: center; gap: 6px; padding: 15px 17px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+.identity-level > span { color: var(--text-soft); font-size: 13px; }
+.identity-level > strong { font-size: 27px; line-height: 1.2; }
+.identity-level p { font-size: 13px; margin: 0 0 4px; color: var(--text-muted); }
+.profile-quiet-link { display: inline-flex; align-items: center; gap: 4px; width: fit-content; border: 0; background: none; box-shadow: none; padding: 0; color: var(--accent); font-weight: 700; font-size: 13px; }
+.profile-quiet-link:hover { text-decoration: underline; box-shadow: none; }
+.profile-quiet-link::before { display: none; }
+.profile-load-notice { display: flex; align-items: center; gap: 10px; justify-content: space-between; margin-bottom: 12px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-muted); color: var(--text-soft); font-size: 13px; }
 
 .main-tabs-wrap {
   margin-bottom: 12px;
   position: sticky;
-  top: 8px;
+  top: 72px;
   z-index: 5;
   padding: 8px;
   border: 1px solid var(--line);
   border-radius: 14px;
-  background: rgba(255, 255, 255, 0.98);
+  background: rgba(var(--night-paper-rgb, 255, 255, 255), 0.98);
 }
 
 .main-tabs {
@@ -1158,18 +1187,20 @@ onBeforeUnmount(() => {
 
 .main-tabs button {
   border: 1px solid var(--line);
-  background: #fff;
+  background: var(--night-surface, #fff);
   min-height: 38px;
   transition: transform 0.18s ease, border-color 0.18s ease, background 0.18s ease;
 }
+
+.main-tabs button::before { display: none; }
 
 .main-tabs button:hover {
   transform: translateY(-1px);
 }
 
 .main-tabs button.active {
-  background: var(--text);
-  border-color: var(--text);
+  background: var(--primary);
+  border-color: var(--primary);
   color: #fff;
 }
 
@@ -1282,7 +1313,7 @@ onBeforeUnmount(() => {
 
 .tabs button {
   border: 1px solid var(--line);
-  background: #fff;
+  background: var(--night-surface, #fff);
   min-height: 38px;
 }
 
@@ -1314,7 +1345,7 @@ onBeforeUnmount(() => {
 
 .activity-center-filters button {
   border: 1px solid var(--line);
-  background: #fff;
+  background: var(--night-surface, #fff);
   min-height: 36px;
 }
 
@@ -1330,7 +1361,7 @@ onBeforeUnmount(() => {
   padding: 10px 12px;
   margin-bottom: 10px;
   min-width: 0;
-  background: rgba(255, 255, 255, 0.82);
+  background: rgba(var(--night-paper-rgb, 255, 255, 255), 0.82);
 }
 
 .manage-box {
@@ -1338,7 +1369,7 @@ onBeforeUnmount(() => {
   border-radius: var(--radius-sm);
   padding: 10px;
   margin-top: 10px;
-  background: #f8fafc;
+  background: var(--night-surface-muted, #f8fafc);
 }
 
 .sign-row {
@@ -1398,17 +1429,32 @@ onBeforeUnmount(() => {
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   padding: 12px;
-  background:
-    radial-gradient(circle at 100% 0%, rgba(15, 23, 42, 0.05), transparent 38%),
-    #fff;
+  background: var(--surface);
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 7px;
+  text-align: left;
+  min-height: 63px;
+  box-shadow: none;
 }
 
 .overview-stat-card span {
   display: block;
   color: var(--text-soft);
   font-size: 13px;
-  margin-bottom: 6px;
+  margin: 0;
 }
+
+.overview-stat-card svg { color: var(--accent); }
+.overview-stat-card::before, .profile-shortcuts button::before { display: none; }
+.overview-stat-card:hover { border-color: var(--accent); background: var(--surface-muted); }
+.profile-overview-top { display: grid; gap: 10px; }
+.profile-shortcuts { display: flex; flex-wrap: wrap; gap: 8px; }
+.profile-shortcuts :is(a,button) { display: inline-flex; align-items: center; gap: 7px; min-height: 38px; padding: 7px 12px; color: var(--text-soft); background: var(--surface); border: 1px solid var(--line); border-radius: 9px; font-size: 13px; box-shadow: none; }
+.profile-shortcuts :is(a,button):hover { color: var(--accent); border-color: var(--accent); }
+.overview-message { overflow-wrap: anywhere; }
+.empty-tip a { color: var(--accent); text-decoration: underline; }
 
 .overview-stat-card strong {
   font-size: 24px;
@@ -1425,7 +1471,7 @@ onBeforeUnmount(() => {
   border-radius: var(--radius-sm);
   padding: 10px;
   margin-top: 8px;
-  background: rgba(255, 255, 255, 0.78);
+  background: rgba(var(--night-paper-rgb, 255, 255, 255), 0.78);
 }
 
 .empty-tip {
@@ -1440,7 +1486,7 @@ onBeforeUnmount(() => {
   border-radius: var(--radius-sm);
   padding: 12px;
   margin-top: 10px;
-  background: rgba(255, 255, 255, 0.82);
+  background: rgba(var(--night-paper-rgb, 255, 255, 255), 0.82);
 }
 
 .signed-top {
@@ -1466,7 +1512,7 @@ onBeforeUnmount(() => {
   border-radius: var(--radius-sm);
   padding: 10px 12px;
   margin-top: 8px;
-  background: rgba(255, 255, 255, 0.82);
+  background: rgba(var(--night-paper-rgb, 255, 255, 255), 0.82);
 }
 
 .relation-row {
@@ -1531,6 +1577,18 @@ onBeforeUnmount(() => {
   width: fit-content;
 }
 
+@media (max-width: 760px) {
+  .identity-card { grid-template-columns: auto minmax(0, 1fr); padding: 14px; align-items: start; }
+  .identity-avatar { width: 55px; height: 55px; }
+  .identity-level { grid-column: 1 / -1; }
+  .main-tabs-wrap { top: 59px; }
+  .main-tabs { flex-wrap: nowrap; padding: 4px; overflow-x: auto; }
+  .main-tabs button { flex: 0 0 auto; }
+  .overview-stat-card { grid-template-columns: 1fr; padding: 8px; }
+  .overview-stat-card svg { display: none; }
+  .overview-stat-card strong { font-size: 19px; }
+  .overview-snapshot-grid { grid-template-columns: minmax(0, 1fr); }
+}
 @media (prefers-reduced-motion: reduce) {
   .profile-tab-host {
     transition: none;

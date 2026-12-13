@@ -9,6 +9,7 @@ import com.skatehub.pojo.skate.TrainingTask;
 import com.skatehub.pojo.skate.TrainingTaskCompleteRequest;
 import com.skatehub.pojo.skate.UserTrainingPlan;
 import com.skatehub.pojo.skate.UserTrainingRecord;
+import com.skatehub.util.BizException;
 import com.skatehub.util.CurrentUser;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -21,7 +22,9 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -43,6 +46,55 @@ class TrainingPlanServiceTest {
 
     @InjectMocks
     private TrainingPlanService trainingPlanService;
+
+    @Test
+    void missingSchedulePreventsNewEnrollment() {
+        mockJoinablePlan();
+        TrainingTask task = new TrainingTask();
+        task.setDayNo(1);
+        when(taskRepository.findByPlanIdOrderByDayNoAscSortOrderAscTaskIdAsc(2L)).thenReturn(List.of(task));
+
+        assertThatThrownBy(() -> trainingPlanService.join(currentUser(), 2L))
+                .isInstanceOf(BizException.class).hasMessageContaining("任务资料尚未齐全");
+        verify(userPlanRepository, never()).save(any());
+    }
+
+    @Test
+    void existingEnrollmentIsReturnedWithoutCheckingScheduleAgain() {
+        mockJoinablePlan();
+        UserTrainingPlan existing = new UserTrainingPlan();
+        existing.setUserPlanId(55L);
+        when(userPlanRepository.findFirstByUserIdAndPlanIdAndStatusOrderByCreateTimeDesc(USER_ID, 2L, "IN_PROGRESS"))
+                .thenReturn(Optional.of(existing));
+
+        assertThat(trainingPlanService.join(currentUser(), 2L))
+                .containsEntry("created", false).containsEntry("userPlan", existing);
+        verify(taskRepository, never()).findByPlanIdOrderByDayNoAscSortOrderAscTaskIdAsc(2L);
+        verify(userPlanRepository, never()).save(any());
+    }
+
+    @Test
+    void completeScheduleAllowsNewEnrollment() {
+        mockJoinablePlan();
+        TrainingTask first = new TrainingTask();
+        first.setDayNo(1);
+        TrainingTask second = new TrainingTask();
+        second.setDayNo(2);
+        when(taskRepository.findByPlanIdOrderByDayNoAscSortOrderAscTaskIdAsc(2L)).thenReturn(List.of(first, second));
+        when(userPlanRepository.save(any(UserTrainingPlan.class))).thenAnswer(i -> i.getArgument(0));
+
+        assertThat(trainingPlanService.join(currentUser(), 2L)).containsEntry("created", true);
+        verify(userPlanRepository).save(any());
+    }
+
+    private void mockJoinablePlan() {
+        TrainingPlan plan = new TrainingPlan();
+        plan.setPlanId(2L);
+        plan.setDurationDays(2);
+        plan.setStatus("1");
+        when(planRepository.findById(2L)).thenReturn(Optional.of(plan));
+        when(jdbc.queryForObject("select count(*) from tb_guidance_active where user_id=?", Long.class, USER_ID)).thenReturn(0L);
+    }
 
     @Test
     void completeTaskCreatesRecordUpdatesProgressAndCompletesWholePlan() {

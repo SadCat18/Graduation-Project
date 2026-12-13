@@ -27,7 +27,9 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
+import java.util.stream.IntStream;
 import java.util.UUID;
 
 @Service
@@ -44,6 +46,7 @@ public class AiCoachAssistantService {
     private final AiCoachSessionRepository aiCoachSessionRepository;
     private final AiCoachMessageRepository aiCoachMessageRepository;
     private final AiCoachRagService aiCoachRagService;
+    private final AiCoachHistoryReferenceResolver historyReferenceResolver;
 
     @Transactional
     public AiCoachChatResponse chat(CurrentUser currentUser, AiCoachChatRequest request) {
@@ -71,7 +74,7 @@ public class AiCoachAssistantService {
         result.setReferences(buildReferences(ragContext));
         // fillRelatedContent is now loaded async by frontend
         // fillRelatedContent(result, request);
-        saveMessages(session.getSessionId(), request.getMessage().trim(), result.getReply());
+        saveMessages(session.getSessionId(), request.getMessage().trim(), result);
         session.setUpdateTime(LocalDateTime.now());
         aiCoachSessionRepository.save(session);
         result.setSessionId(session.getSessionId());
@@ -93,15 +96,24 @@ public class AiCoachAssistantService {
     @Transactional(readOnly = true)
     public AiCoachSessionMessagesResponse getSessionMessages(CurrentUser currentUser, String sessionId) {
         AiCoachSession session = getOwnedSession(currentUser, sessionId);
-        List<AiCoachMessageItemResponse> messages = aiCoachMessageRepository
-                .findBySessionIdOrderByCreateTimeAscMsgIdAsc(session.getSessionId())
-                .stream()
-                .map(message -> AiCoachMessageItemResponse.builder()
-                        .role(message.getRole())
-                        .content(message.getContent())
-                        .createTime(message.getCreateTime())
-                        .build())
-                .toList();
+        var storedMessages = aiCoachMessageRepository
+                .findBySessionIdOrderByCreateTimeAscMsgIdAsc(session.getSessionId());
+        var metadata = storedMessages.stream().map(message -> AiCoachHistoryMetadata.decode(
+                "ASSISTANT".equals(message.getRole()) ? message.getHistoryMetadata() : null)).toList();
+        var references = historyReferenceResolver.resolve(metadata);
+        List<AiCoachMessageItemResponse> messages = IntStream.range(0, storedMessages.size())
+                .mapToObj(index -> {
+                    var message = storedMessages.get(index);
+                    var messageMetadata = metadata.get(index);
+                    return AiCoachMessageItemResponse.builder()
+                            .role(message.getRole())
+                            .content(message.getContent())
+                            .createTime(message.getCreateTime())
+                            .suggestions(messageMetadata.suggestions())
+                            .references(messageMetadata.references().stream()
+                                    .map(references::get).filter(Objects::nonNull).toList())
+                            .build();
+                }).toList();
 
         return AiCoachSessionMessagesResponse.builder()
                 .sessionId(session.getSessionId())
@@ -321,7 +333,7 @@ public class AiCoachAssistantService {
                 : normalized.substring(0, SESSION_TITLE_MAX_LENGTH);
     }
 
-    private void saveMessages(String sessionId, String userContent, String assistantContent) {
+    private void saveMessages(String sessionId, String userContent, AiCoachChatResponse response) {
         AiCoachMessage userMessage = new AiCoachMessage();
         userMessage.setSessionId(sessionId);
         userMessage.setRole("USER");
@@ -331,7 +343,8 @@ public class AiCoachAssistantService {
         AiCoachMessage assistantMessage = new AiCoachMessage();
         assistantMessage.setSessionId(sessionId);
         assistantMessage.setRole("ASSISTANT");
-        assistantMessage.setContent(assistantContent);
+        assistantMessage.setContent(response.getReply());
+        assistantMessage.setHistoryMetadata(AiCoachHistoryMetadata.encode(response));
         aiCoachMessageRepository.save(assistantMessage);
     }
 

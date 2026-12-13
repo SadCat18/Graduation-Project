@@ -22,6 +22,7 @@ import com.skatehub.service.UserGrowthService;
 import com.skatehub.service.UserService;
 import com.skatehub.service.VideoService;
 import com.skatehub.service.ai.AiCoachAssistantService;
+import com.skatehub.service.ai.AiCoachHistoryReferenceResolver;
 import com.skatehub.service.ai.AiCoachContentRecommendService;
 import com.skatehub.service.ai.AiCoachRagService;
 import com.skatehub.service.ai.AiGatewayService;
@@ -109,7 +110,8 @@ class DataOwnershipServiceTest {
                 aiCoachContentRecommendService,
                 aiCoachSessionRepository,
                 aiCoachMessageRepository,
-                aiCoachRagService
+                aiCoachRagService,
+                mock(AiCoachHistoryReferenceResolver.class)
         );
     }
 

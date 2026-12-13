@@ -5,7 +5,7 @@ import { boardApi } from '../api/board'
 import { getRole, getToken } from '../utils/auth'
 import BoardDemandForm from '../components/board/BoardDemandForm.vue'
 import BoardEvaluation from '../components/board/BoardEvaluation.vue'
-import { itemName, itemSpecs, planSection } from '../board/presentation'
+import { itemName, itemSpecs, planBudgetOutcome, planBudgetCounts, planSection } from '../board/presentation'
 import BoardChecks from '../components/board/BoardChecks.vue'
 import BoardPricing from '../components/board/BoardPricing.vue'
 import { categoryLabels, clearContinuation, clone, errorText, labelState, money, isReference, optionLabel, reasonLabel, planIdentity, readContinuation, requestGate, selectionDiff, storeContinuation } from '../board/state'
@@ -16,7 +16,7 @@ const gate = requestGate()
 const compareGate = requestGate(), comparing = ref(false), saving = ref(false), saveUnknown = ref(sessionStorage.getItem('board-plan-save-unresolved-v1') === 'true')
 const demand = ref(null), results = ref(null), selected = ref(null), tab = ref('complete'), busy = ref(false), error = ref(''), notice = ref('')
 const comparison = ref([]), compared = ref(null), replacements = ref(null), replacementCategory = ref(''), replacementPage = ref(1), pending = ref(null)
-const name = ref('我的选板方案'), note = ref(''), saveReady = ref(false)
+const name = ref('我的选板方案'), note = ref(''), saveReady = ref(false), saved = ref(false)
 const resume = readContinuation()
 const resultHeading = ref(null), detailPanel = ref(null)
 let sourceIdentity = null
@@ -30,6 +30,19 @@ const bucket = computed(() => results.value?.[tab.value])
 const bucketLabels = { complete: '成品整板', assembly: '配件组装' }
 const sectionLabels = { reference: '完整参考组装（参考估价）', referenceComplete: '成品参考结果（按原资料分类）', exact: '精确价 / 厂家成品结果', pending: '资料待补 / 待确认', incompatible: '明确不兼容（阻断）' }
 const planSections = computed(() => Object.entries(sectionLabels).filter(([key]) => key !== (tab.value === 'assembly' ? 'referenceComplete' : 'reference')).map(([key, title]) => ({ key, title, plans: (bucket.value?.plans || []).map((plan, index) => ({ plan, index })).filter(({ plan }) => planSection(plan) === key) })).filter(section => section.plans.length))
+const allPlans = computed(() => [...(results.value?.complete?.plans || []), ...(results.value?.assembly?.plans || [])])
+const budgetCounts = computed(() => planBudgetCounts(allPlans.value, demand.value?.budgetCents))
+const budgetLabels = { exactWithin: '预算内 · 已知总价', referenceWithin: '参考估价在预算内', above: '完整总价超预算', subtotalAbove: '仅已知部分已超预算', unconfirmed: '预算待确认', incompatible: '不兼容' }
+function resultTitle(plan, index) {
+  const items = plan.items || []
+  const item = plan.kind === 'COMPLETE' ? items[0] : items.find(item => item.category === 'DECK')
+  return item ? itemName(item) : `${plan.kind === 'COMPLETE' ? '成品整板' : '组装方案'} ${index + 1}`
+}
+function coverageText(plan) {
+  const items = plan.items || []
+  const coverage = [...new Set(items.map(item => categoryLabels[item.category]).filter(Boolean))]
+  return plan.kind === 'COMPLETE' ? '整板' : (coverage.join('、') || '配件信息待补')
+}
 const minimumComplete = computed(() => bucket.value?.minimumFeasiblePlan && !['pending', 'incompatible'].includes(planSection(bucket.value.minimumFeasiblePlan)))
 const comparisonKeys = computed(() => new Set(comparison.value.map(planIdentity)))
 const emptyBucketMessage = computed(() => {
@@ -47,7 +60,7 @@ function replacementLabel(plan) {
   return itemName(plan.items?.find(item => item.category === replacementCategory.value))
 }
 function clearComparison() { compareGate.invalidate(); comparing.value = false; compared.value = null }
-function invalidate() { if (saving.value) return; gate.invalidate(); clearComparison(); busy.value = false; pending.value = null; saveReady.value = false }
+function invalidate() { if (saving.value) return; gate.invalidate(); clearComparison(); busy.value = false; pending.value = null; saveReady.value = false; saved.value = false }
 function warnBeforeUnload(event) { if (saving.value) { event.preventDefault(); event.returnValue = '' } }
 function acknowledgeUnknown() {
   if (saving.value) return
@@ -69,7 +82,7 @@ function fail(e) {
 async function recommend(nextDemand) {
   if (saving.value) return
   clearComparison()
-  const id = gate.next(); busy.value = true; error.value = ''; notice.value = ''; demand.value = clone(nextDemand)
+  const id = gate.next(); busy.value = true; error.value = ''; notice.value = ''; saved.value = false; demand.value = clone(nextDemand)
   selected.value = null; pending.value = null; saveReady.value = false; replacements.value = null; comparison.value = []; compared.value = null; results.value = null
   try { const data = await boardApi.recommend(nextDemand); if (gate.current(id)) { results.value = data; tab.value = nextDemand.recommendationType === 'ASSEMBLY' ? 'assembly' : 'complete'; focusAfterRender(id, () => resultHeading.value) } }
   catch (e) { if (gate.current(id)) fail(e) }
@@ -107,7 +120,7 @@ function propose(plan) {
 }
 async function apply(selection = pending.value?.selection, version = pending.value?.version, forSave = false) {
   if (!selection || saving.value) return
-  const id = gate.next(); busy.value = true; error.value = ''; notice.value = ''; saveReady.value = false
+  const id = gate.next(); busy.value = true; error.value = ''; notice.value = ''; saveReady.value = false; saved.value = false
   try {
     const data = await boardApi.evaluate({ demand: demand.value, selection, ...(version ? { expectedCalculationVersion: version } : {}) })
     if (!gate.current(id)) return
@@ -130,11 +143,11 @@ async function save() {
   try { storeContinuation(context()); sessionStorage.setItem('board-plan-save-unresolved-v1', 'true') }
   catch { error.value = '无法保留保存状态，本次未发送保存请求，请允许浏览器会话存储后重试'; return }
   // Preserve this write's result; navigation and local mutations are locked until it settles.
-  saving.value = true; busy.value = true; error.value = ''; notice.value = ''; saveReady.value = false
+  saving.value = true; busy.value = true; error.value = ''; notice.value = ''; saveReady.value = false; saved.value = false
   try {
     const data = await boardApi.save({ name: name.value.trim(), note: note.value, demand: demand.value, selection: selected.value.selection, expectedCalculationVersion: selected.value.calculationVersion })
     if (!data?.key) throw new Error('服务端未返回保存凭据，无法确认保存成功')
-    sessionStorage.removeItem('board-plan-save-unresolved-v1'); clearContinuation(); notice.value = `已保存${data.snapshotState === 'DRAFT' ? '资料不足草稿' : data.snapshotState === 'REFERENCE_ESTIMATE' ? '参考估价方案' : '方案'}，可在我的方案查看。`
+    sessionStorage.removeItem('board-plan-save-unresolved-v1'); clearContinuation(); saved.value = true; notice.value = `已保存${data.snapshotState === 'DRAFT' ? '资料不足草稿' : data.snapshotState === 'REFERENCE_ESTIMATE' ? '参考估价方案' : '方案'}，可在我的方案查看。`
   } catch (e) {
     if (e.errorCode || [400,401,403,404].includes(e.status)) { sessionStorage.removeItem('board-plan-save-unresolved-v1'); fail(e) }
     else { saveUnknown.value = true; error.value = ''; notice.value = '' }
@@ -196,7 +209,7 @@ onMounted(async () => {
     <p v-if="error" class="board-error" role="alert">
       {{ error }}
     </p>
-    <p v-if="notice" class="board-notice" role="status">
+    <p v-if="notice && !saved" class="board-notice" role="status">
       {{ notice }}
     </p>
     <section v-if="results && !selected" class="card">
@@ -204,7 +217,14 @@ onMounted(async () => {
         推荐结果
       </h2>
       <p>
-        找到 {{ (results.complete?.plans?.length || 0) + (results.assembly?.plans?.length || 0) }} 套候选 · 预算 {{ money(demand.budgetCents) }} · 用途 {{ optionLabel(demand.purpose) }} · 偏好 {{ optionLabel(demand.preference) }}
+        找到 {{ allPlans.length }} 套候选 · 预算 {{ money(demand.budgetCents) }} · 用途 {{ optionLabel(demand.purpose) }} · 偏好 {{ optionLabel(demand.preference) }}
+      </p>
+      <p class="board-budget-summary" data-testid="board-budget-summary">
+        预算内已知总价 {{ budgetCounts.exactWithin }} 套 · 参考估价在预算内 {{ budgetCounts.referenceWithin }} 套
+        <template v-if="budgetCounts.above"> · 完整总价超预算 {{ budgetCounts.above }} 套</template>
+        <template v-if="budgetCounts.subtotalAbove"> · 仅已知部分已超预算 {{ budgetCounts.subtotalAbove }} 套</template>
+        <template v-if="budgetCounts.unconfirmed"> · 预算待确认 {{ budgetCounts.unconfirmed }} 套</template>
+        <template v-if="budgetCounts.incompatible"> · 不兼容 {{ budgetCounts.incompatible }} 套</template>
       </p>
       <p v-if="results.searchTruncated" class="board-notice">
         搜索已截断。结果与最低价仅代表本次搜索范围，不能视为全库最低。
@@ -250,19 +270,17 @@ onMounted(async () => {
           <h3>{{ section.title }}（{{ section.plans.length }}）</h3>
 
           <div class="board-grid">
-          <article v-for="{ plan, index: i } in section.plans" :key="planIdentity(plan)" :data-plan-id="planIdentity(plan)" class="board-item">
-            <h3>
-              {{ tab === 'complete' ? '成品整板' : '组装方案' }} {{ i + 1 }}
-            </h3>
-            <BoardPricing :evaluation="plan" />
-            <p>{{ labelState(plan.validationState) }}</p>
-            <p v-if="plan.budgetDeltaCents < 0" class="board-error">超出预算 {{ money(Math.abs(plan.budgetDeltaCents)) }}，不属于预算内可用方案。</p>
-            <p v-for="reason in plan.reasons || []" :key="reason">
-              {{ reasonLabel(reason) }}
+          <article v-for="{ plan, index: i } in section.plans" :key="planIdentity(plan)" :data-plan-id="planIdentity(plan)" class="board-item board-result-card">
+            <h4>{{ resultTitle(plan, i) }}</h4>
+            <p class="board-budget-label" :data-budget-outcome="planBudgetOutcome(plan, demand.budgetCents)">
+              {{ budgetLabels[planBudgetOutcome(plan, demand.budgetCents)] }}
             </p>
-            <p>
-              {{ (plan.items || []).map(itemName).join(' · ') }}
+            <BoardPricing :evaluation="plan" :budget-cents="demand.budgetCents" />
+            <p class="muted">包含：{{ coverageText(plan) }}</p>
+            <p v-if="planBudgetOutcome(plan, demand.budgetCents) === 'above'" class="board-error">
+              超出预算 {{ money(plan.totalCents - demand.budgetCents) }}，不属于预算内可用方案。
             </p>
+            <p v-for="reason in plan.reasons || []" :key="reason">{{ reasonLabel(reason) }}</p>
             <div class="board-actions">
               <button :disabled="saving" @click="open(plan)">
                 查看方案 {{ i + 1 }}
@@ -449,9 +467,11 @@ onMounted(async () => {
           确认保存当前结果
         </button>
       </form>
-      <RouterLink to="/profile/board-plans">
-        查看我的方案
-      </RouterLink>
+      <div v-if="saved">
+        <p class="board-notice" role="status">{{ notice }}</p>
+        <RouterLink to="/profile/board-plans">前往我的方案</RouterLink>
+      </div>
+      <RouterLink v-else to="/profile/board-plans">查看我的方案</RouterLink>
     </section>
   </div>
 </template>

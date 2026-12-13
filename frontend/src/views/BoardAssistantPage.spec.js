@@ -1,4 +1,4 @@
-import { flushPromises, mount } from '@vue/test-utils'
+import { flushPromises, mount, RouterLinkStub } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import BoardAssistantPage from './BoardAssistantPage.vue'
 import BoardDemandForm from '../components/board/BoardDemandForm.vue'
@@ -13,7 +13,7 @@ let wrapper
 const button=text=>wrapper.findAll('button').find(b=>b.text()===text)
 async function openPlan(){wrapper.findComponent(BoardDemandForm).vm.$emit('submit',demand);await flushPromises();await button('配件组装（1）').trigger('click');await button('查看方案 1').trigger('click')}
 describe('SYNTHETIC frontend assistant state (not real catalog acceptance)',()=>{
-  beforeEach(()=>{vi.resetAllMocks();localStorage.clear();sessionStorage.clear();api.recommend.mockResolvedValue(response);api.evaluate.mockResolvedValue(evaluation);wrapper=mount(BoardAssistantPage,{global:{stubs:{RouterLink:true}}})})
+  beforeEach(()=>{vi.resetAllMocks();localStorage.clear();sessionStorage.clear();api.recommend.mockResolvedValue(response);api.evaluate.mockResolvedValue(evaluation);wrapper=mount(BoardAssistantPage,{global:{stubs:{RouterLink:RouterLinkStub}}})})
   afterEach(()=>wrapper.unmount())
   it('retains each category no-result explanation and requires login for save',async()=>{
     wrapper.findComponent(BoardDemandForm).vm.$emit('submit',demand);await flushPromises()
@@ -23,7 +23,7 @@ describe('SYNTHETIC frontend assistant state (not real catalog acceptance)',()=>
   })
   it('restores login context, recalculates without old token and never automatically saves',async()=>{
     wrapper.unmount();storeContinuation({demand,selection:evaluation.selection,name:'历史上下文',note:'备注',expectedCalculationVersion:'stale'})
-    localStorage.setItem('skate_token','user');localStorage.setItem('skate_role','USER');wrapper=mount(BoardAssistantPage,{global:{stubs:{RouterLink:true}}});await flushPromises()
+    localStorage.setItem('skate_token','user');localStorage.setItem('skate_role','USER');wrapper=mount(BoardAssistantPage,{global:{stubs:{RouterLink:RouterLinkStub}}});await flushPromises()
     expect(api.evaluate).toHaveBeenCalledWith({demand,selection:evaluation.selection});expect(api.save).not.toHaveBeenCalled();expect(wrapper.text()).toContain('尚未保存')
     await wrapper.find('form.board-item').trigger('submit');await flushPromises();api.save.mockResolvedValue({key:'saved',snapshotState:'VERIFIED'});await button('确认保存当前结果').trigger('click');await flushPromises();expect(api.save.mock.calls[0][0].expectedCalculationVersion).toBe('new')
   })
@@ -61,7 +61,7 @@ describe('SYNTHETIC frontend assistant state (not real catalog acceptance)',()=>
   it('incomplete continuation remains a visibly priced-null draft',async()=>{
     wrapper.unmount();storeContinuation({demand,selection:evaluation.selection,name:'合成资料不足草稿'})
     api.evaluate.mockResolvedValue({...evaluation,totalCents:null,knownSubtotalCents:500,validationState:'INSUFFICIENT_DATA',missing:['WHEEL:VALID_QUOTE_REQUIRED']})
-    localStorage.setItem('skate_token','user');localStorage.setItem('skate_role','USER');wrapper=mount(BoardAssistantPage,{global:{stubs:{RouterLink:true}}});await flushPromises()
+    localStorage.setItem('skate_token','user');localStorage.setItem('skate_role','USER');wrapper=mount(BoardAssistantPage,{global:{stubs:{RouterLink:RouterLinkStub}}});await flushPromises()
     expect(wrapper.text()).toContain('已知小计 ¥5.00');expect(wrapper.text()).toContain('仅保存为草稿');expect(wrapper.text()).toContain('缺少有效')
   })
   it('clears a successful comparison before retry and keeps it cleared on failure',async()=>{
@@ -77,10 +77,10 @@ describe('SYNTHETIC frontend assistant state (not real catalog acceptance)',()=>
     localStorage.setItem('skate_token','user');localStorage.setItem('skate_role','USER');await openPlan();await wrapper.find('form.board-item').trigger('submit');await flushPromises();let finish
     api.save.mockImplementation(()=>new Promise(resolve=>{finish=resolve}));await button('确认保存当前结果').trigger('click');expect(button('返回推荐结果').attributes('disabled')).toBeDefined();await button('返回推荐结果').trigger('click');await wrapper.find('form.board-item').trigger('submit');expect(api.save).toHaveBeenCalledTimes(1);expect(router.leaveGuard()).toBe(false)
     const leaving=new Event('beforeunload',{cancelable:true});window.dispatchEvent(leaving);expect(leaving.defaultPrevented).toBe(true)
-    finish({key:'SAVED',snapshotState:'VERIFIED'});await flushPromises();expect(wrapper.text()).toContain('已保存方案');expect(wrapper.find('[data-testid="selected-plan"]').exists()).toBe(true);expect(router.leaveGuard()).toBe(true)
+    finish({key:'SAVED',snapshotState:'VERIFIED'});await flushPromises();expect(wrapper.text()).toContain('已保存方案');expect(wrapper.findAllComponents(RouterLinkStub).find(link=>link.text()==='前往我的方案')?.props('to')).toBe('/profile/board-plans');expect(wrapper.find('[data-testid="selected-plan"]').exists()).toBe(true);expect(router.leaveGuard()).toBe(true)
   })
   it('uncertain write outcome blocks retry and persists across remount',async()=>{
     localStorage.setItem('skate_token','user');localStorage.setItem('skate_role','USER');await openPlan();await wrapper.find('form.board-item').trigger('submit');await flushPromises();api.save.mockRejectedValue(new Error('timeout'));await button('确认保存当前结果').trigger('click');await flushPromises();expect(wrapper.text()).toContain('本次保存结果未知');expect(wrapper.text()).not.toContain('timeout');await wrapper.find('form.board-item').trigger('submit');expect(api.save).toHaveBeenCalledTimes(1)
-    wrapper.unmount();wrapper=mount(BoardAssistantPage,{global:{stubs:{RouterLink:true}}});await flushPromises();expect(wrapper.text()).toContain('本次保存结果未知');expect(button('重新计算并准备保存').attributes('disabled')).toBeDefined();await button('我已核对记录，结束本次未知操作').trigger('click');expect(wrapper.find('[data-testid="selected-plan"]').exists()).toBe(false);expect(api.save).toHaveBeenCalledTimes(1)
+    wrapper.unmount();wrapper=mount(BoardAssistantPage,{global:{stubs:{RouterLink:RouterLinkStub}}});await flushPromises();expect(wrapper.text()).toContain('本次保存结果未知');expect(button('重新计算并准备保存').attributes('disabled')).toBeDefined();await button('我已核对记录，结束本次未知操作').trigger('click');expect(wrapper.find('[data-testid="selected-plan"]').exists()).toBe(false);expect(api.save).toHaveBeenCalledTimes(1)
   })
 })

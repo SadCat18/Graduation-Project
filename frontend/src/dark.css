@@ -1,0 +1,116 @@
+/* Dark mode is opt-in for the public application; the original palette is
+   inherited by default. Neutral literals in page styles use --night-* only
+   when this shell sets it, preserving their exact light-mode values. */
+.street-shell[data-color-mode="dark"] {
+  color-scheme: dark;
+  --bg: #10151d;
+  --bg-soft: #151c27;
+  --surface: #19222e;
+  --surface-muted: #202b39;
+  --line: #354356;
+  --line-strong: #56677c;
+  --text: #eef3fa;
+  --text-soft: #d2dceb;
+  --text-muted: #afbed1;
+  --primary: #29615c;
+  --primary-soft: #32736b;
+  --accent: #80d8cd;
+  --accent-lime: #b7d25a;
+  --danger: #ffb1a7;
+  --success: #95e3be;
+  --glass-border: #495b71;
+  --glass-bg: #223043;
+  --glass-bg-strong: #29384b;
+  --glass-shadow: none;
+  --shadow-sm: 0 3px 12px #0003;
+  --shadow-md: 0 14px 28px #0006;
+  --street-ink: #111825;
+  --street-tint: #26364a;
+  --theme-topbar: #151c27;
+  --theme-nav-current: #2b394c;
+  --theme-nav-current-text: #e4f1ff;
+  --theme-registration: #29615c;
+  --theme-inset: #1b2634;
+  --theme-input: #131c27;
+  --theme-tint-line: #354356;
+  --theme-info-surface: #1b354c;
+  --theme-info-border: #445e7a;
+  --theme-info-text: #a7d9ff;
+  --theme-warn-surface: #3b301f;
+  --theme-warn-border: #776044;
+  --theme-warn-text: #ffdc9b;
+  --theme-error-surface: #3d2830;
+  --theme-error-border: #82565b;
+  --theme-success-surface: #1e3731;
+  --theme-success-border: #41776a;
+  --night-surface: var(--surface);
+  --night-surface-muted: var(--surface-muted);
+  --night-theme-nav-current: var(--theme-nav-current);
+  --night-text: var(--text);
+  --night-text-soft: var(--text-soft);
+  --night-text-muted: var(--text-muted);
+  --night-line: var(--line);
+  --night-line-strong: var(--line-strong);
+  --night-accent: var(--accent);
+  --night-success: var(--success);
+  --night-danger: var(--danger);
+  --night-theme-info-surface: var(--theme-info-surface);
+  --night-theme-info-border: var(--theme-info-border);
+  --night-theme-info-text: var(--theme-info-text);
+  --night-theme-warn-surface: var(--theme-warn-surface);
+  --night-theme-warn-border: var(--theme-warn-border);
+  --night-theme-warn-text: var(--theme-warn-text);
+  --night-theme-error-surface: var(--theme-error-surface);
+  --night-theme-error-border: var(--theme-error-border);
+  --night-theme-success-surface: var(--theme-success-surface);
+  --night-theme-success-border: var(--theme-success-border);
+  --night-paper-rgb: 25, 34, 46;
+  --night-muted-rgb: 32, 43, 57;
+  --night-error-rgb: 61, 40, 48;
+  background: var(--bg);
+}
+.street-shell[data-color-mode="dark"] .site-footer { background: var(--bg-soft); border-color: var(--line); }
+.street-shell[data-color-mode="dark"] .brand-icon { border: 1px solid var(--line-strong); }
+.street-shell[data-color-mode="dark"] button:not(.btn-primary,.dot)::before { opacity: .12; }
+.street-shell[data-color-mode="dark"] :where(input:not([type="checkbox"]):not([type="radio"]), textarea, select) {
+  background: var(--theme-input); color: var(--text); border-color: var(--line-strong);
+}
+.street-shell[data-color-mode="dark"] :where(input,textarea)::placeholder { color: #9bacc2; }
+.street-shell[data-color-mode="dark"] :where(input,textarea,select):disabled { background: #202a37; color: #aab8c7; }
+.street-shell[data-color-mode="dark"] :where(input,textarea,select):focus { border-color: var(--accent); box-shadow: none; }
+.street-shell[data-color-mode="dark"] .main-container .btn-primary { border-color: #639486; }
+.street-shell[data-color-mode="dark"] :is(.tag,.status-chip,.post-tag,.post-stat) {
+  color: var(--text-soft); background: var(--theme-nav-current); border-color: var(--line);
+}
+.street-shell[data-color-mode="dark"] .success,
+.street-shell[data-color-mode="dark"] .success-action {
+  background: var(--theme-success-surface) !important;
+  color: var(--success) !important;
+  border-color: var(--theme-success-border) !important;
+}
+.street-shell[data-color-mode="dark"] :is(.empty-state,.skate-loading-state,.map-lazy-panel,.map-placeholder) {
+  background: var(--surface-muted); color: var(--text-soft); border-color: var(--line-strong);
+}
+.street-shell[data-color-mode="dark"] .skate-loading-state :is(svg,path) { color: var(--text-muted); }
+.street-shell[data-color-mode="dark"] :is(.post-content,.post-meta,.post-stats-row,.board-source) { color: var(--text-soft); }
+.street-shell[data-color-mode="dark"] :is(.post-card-item,.search-result-card,.entry-card,.featured-card,.bulletin-panel) { border-color: var(--line); }
+.street-shell[data-color-mode="dark"] :is(.chip-row,.sort-row) button:not(.active) { color: var(--text-soft); }
+.street-shell[data-color-mode="dark"] :is(.filter-chip,.sort-chip,.tab-button).active { background: var(--theme-nav-current); color: var(--text); border-color: var(--line-strong); }
+.street-shell[data-color-mode="dark"] :is(.message-row.mine .message-bubble,.message-user .message-bubble,.board-tabs button[aria-selected="true"]) {
+  background: #1e5754; color: #fff;
+}
+.street-shell[data-color-mode="dark"] :is(.message-card,.composer,.session-item.active,.quick-pill,.coach-reference-card,.hero-stat) { border-color: var(--line); }
+.street-shell[data-color-mode="dark"] :is(.coach-answer-line.is-tip,.coach-answer-line.is-step,.coach-answer-line.is-warning) {
+  color: var(--text); background: var(--surface-muted); border-color: var(--line-strong);
+}
+.street-shell[data-color-mode="dark"] :is(.hero-stat strong,.hero-stat span,.coach-reference-title,.quick-pill,.message-role,.message-time) { color: var(--text-soft); }
+.street-shell[data-color-mode="dark"] :is(.board-error,.message-row.failed) { color: var(--danger); border-color: var(--theme-error-border); }
+@media (max-width: 980px) {
+  .street-shell[data-color-mode="dark"] .site-navigation-mobile { background: var(--bg-soft); border-color: var(--line); }
+}
+
+.street-shell[data-color-mode="dark"] .coach-shell .answer-index { color: #14202c; background: #b6cde0; }
+.street-shell[data-color-mode="dark"] .coach-shell .avatar-chip { color: var(--accent); border-color: var(--line-strong); }
+.street-shell[data-color-mode="dark"] .hero-stage .carousel-main {
+  background: #263448;
+}

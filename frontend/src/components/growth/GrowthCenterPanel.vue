@@ -566,7 +566,7 @@ onBeforeUnmount(() => {
   padding: 7px;
   border: 1px solid rgba(22, 26, 29, 0.2);
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.72);
+  background: rgba(var(--night-paper-rgb, 255, 255, 255), 0.72);
 }
 
 .growth-subnav button {
@@ -635,7 +635,7 @@ onBeforeUnmount(() => {
 .panel-heading, .leaderboard-head, .level-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .level-line strong { font: 900 38px/1 "Arial Black", sans-serif; }
 .level-line span { font: 800 14px Consolas, monospace; }
-.progress-track { height: 15px; margin: 18px 0 8px; padding: 2px; border: 2px solid var(--ink); background: rgba(255,255,255,.55); transform: skewX(-8deg); }
+.progress-track { height: 15px; margin: 18px 0 8px; padding: 2px; border: 2px solid var(--ink); background: rgba(var(--night-paper-rgb, 255, 255, 255), .55); transform: skewX(-8deg); }
 .progress-track span { display: block; height: 100%; background: var(--yellow); transition: width .45s ease; }
 .progress-copy { margin: 0; color: var(--muted); font-size: 13px; }
 .streak { padding: 5px 9px; border-radius: 999px; background: var(--cyan); font-size: 12px; font-weight: 800; }
@@ -650,18 +650,18 @@ onBeforeUnmount(() => {
 .inline-message button, .state-box button { border: 0; padding: 3px; color: inherit; background: transparent; text-decoration: underline; font-weight: 800; }
 .calendar-weekdays { margin-top: 18px; color: var(--muted); font: 700 11px Consolas, monospace; }
 .calendar-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; text-align: center; }
-.calendar-day { aspect-ratio: 1; display: grid; place-items: center; min-width: 0; border-radius: 5px; font: 700 12px Consolas, monospace; background: rgba(255,255,255,.55); }
+.calendar-day { aspect-ratio: 1; display: grid; place-items: center; min-width: 0; border-radius: 5px; font: 700 12px Consolas, monospace; background: rgba(var(--night-paper-rgb, 255, 255, 255), .55); }
 .calendar-day.checked { color: #fff; background: var(--ink); box-shadow: inset 0 -3px var(--cyan); }
 .calendar-day.today { outline: 2px solid var(--yellow); outline-offset: 1px; }
 .calendar-day.blank { background: transparent; }
 .badge-grid { list-style: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 14px 0 0; padding: 0; }
-.badge { display: grid; grid-template-columns: 58px minmax(0, 1fr); align-items: center; gap: 10px; padding: 10px; border: 1px solid rgba(22,26,29,.2); border-radius: 8px; background: rgba(255,255,255,.52); }
+.badge { display: grid; grid-template-columns: 58px minmax(0, 1fr); align-items: center; gap: 10px; padding: 10px; border: 1px solid rgba(22,26,29,.2); border-radius: 8px; background: rgba(var(--night-paper-rgb, 255, 255, 255), .52); }
 .badge.locked { opacity: .72; }
 .badge-title { display: flex; justify-content: space-between; gap: 5px; }
 .badge-title span { color: var(--muted); font-size: 10px; }
 .badge p { margin: 4px 0; color: var(--muted); font-size: 12px; }
 .badge small { font: 700 10px Consolas, monospace; }
-.board-switch { display: flex; padding: 3px; border: 1px solid var(--ink); border-radius: 7px; background: rgba(255,255,255,.5); }
+.board-switch { display: flex; padding: 3px; border: 1px solid var(--ink); border-radius: 7px; background: rgba(var(--night-paper-rgb, 255, 255, 255), .5); }
 .board-switch button { min-height: 32px; border: 0; border-radius: 4px; background: transparent; color: var(--ink); }
 .board-switch button.active { background: var(--ink); color: #fff; }
 .current-rank { display: flex; gap: 12px; align-items: baseline; margin: 14px 0 8px; padding: 10px 12px; border-left: 5px solid var(--cyan); background: rgba(53,201,207,.13); }

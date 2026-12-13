@@ -177,7 +177,7 @@ CREATE TABLE IF NOT EXISTS tb_interaction (
   user_id BIGINT NOT NULL,
   target_type VARCHAR(20) NOT NULL,
   target_id BIGINT NOT NULL,
-  type VARCHAR(10) NOT NULL,
+  type VARCHAR(20) NOT NULL,
   create_time DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 

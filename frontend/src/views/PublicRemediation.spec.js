@@ -11,13 +11,17 @@ vi.mock('../api',()=>({api:m.api}))
 vi.mock('../utils/regions',()=>({regionOptions:m.regions}))
 vi.mock('../utils/amap',()=>({loadAMap:m.amap,amapKeyTail:()=>''}))
 vi.mock('../utils/requestCache',()=>({getCachedResource:(_key,load)=>load(),loadCachedPublic:(_key,load)=>load()}))
-vi.mock('vue-router',()=>({useRouter:()=>({push:m.push}),useRoute:()=>({params:{id:3},query:{},path:'/skate'})}))
+vi.mock('vue-router',async()=>{
+ const {reactive}=await import('vue')
+ m.route=reactive({params:{id:3},query:{},path:'/skate'})
+ return {useRouter:()=>({push:(target)=>{m.push(target);if(target?.path==='/skate')m.route.query={...target.query};return Promise.resolve()}}),useRoute:()=>m.route}
+})
 let w
 const mountPage=C=>{w=mount(C,{global:{stubs:{RouterLink:true,AppIcon:true,SkateboardSketch:true,AiLoadingOverlay:true}}});return w}
 const button=text=>w.findAll('button').find(b=>b.text()===text)
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return {promise,resolve,reject}}
 beforeEach(()=>{
- vi.resetAllMocks();localStorage.clear();sessionStorage.clear();vi.stubGlobal('requestAnimationFrame',fn=>fn())
+ vi.resetAllMocks();m.route.query={};localStorage.clear();sessionStorage.clear();vi.stubGlobal('requestAnimationFrame',fn=>fn())
  for(const k of ['places','skateTricks','videos','notices','news'])m.api[k].mockResolvedValue([])
  m.api.publicActivities.mockResolvedValue({list:[]});m.api.posts.mockResolvedValue({list:[],total:0});m.api.skateEquipments.mockResolvedValue({list:[],total:60})
  m.api.postCategories.mockResolvedValue({filterOptions:[{key:'装备讨论',label:'装备讨论'},{key:'装备分享',label:'装备分享'},{key:'历史第25类',label:'历史第25类'}],createOptions:[{key:'技巧交流',label:'技巧交流'}],aliasMap:{}})
@@ -78,6 +82,6 @@ it('F04 detail shows local empty not legacy numbers; review failure never says z
  await button('重试评价').trigger('click');await flushPromises();expect(w.text()).toContain('还没有评价');expect(w.text()).toContain('栏杆');expect(w.text()).toContain('unknown-tag');expect(w.text()).toContain('夜滑前检查照明条件');expect(w.text()).not.toContain('先收藏场地')
 })
 it.each([0,1,12])('F07 true fan count %i never uses self-avatar as fans',async count=>{
- m.api.publicUserProfile.mockResolvedValue({userId:3,username:'合成用户',followerCount:count,avatar:'https://example.invalid/avatar'});mountPage(Profile);await flushPromises();const rail=w.find('.profile-rail');expect(rail.findAll('img')).toHaveLength(0);expect(rail.text()).toContain(count===0?'暂无粉丝':`${count} 位滑手关注 TA`)
+ m.api.publicUserProfile.mockResolvedValue({userId:3,username:'合成用户',followerCount:count,avatar:'https://example.invalid/avatar'});mountPage(Profile);await flushPromises();const fans=w.get('.follower-stat');expect(fans.findAll('img')).toHaveLength(0);expect(fans.get('strong').text()).toBe(String(count));expect(w.find('[aria-label="在线"]').exists()).toBe(false)
  const image=w.find('.profile-avatar');await image.trigger('error');expect(image.attributes('src')).toBe('/fallback/avatar.svg');await image.trigger('error');expect(image.element.hidden).toBe(true)
 })

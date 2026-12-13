@@ -445,10 +445,9 @@ watch(placeId, () => {
   padding: 22px;
   border: 1px solid var(--line);
   border-radius: 22px;
-  background:
-    radial-gradient(circle at 10% 0%, rgba(20, 184, 166, 0.16), transparent 36%),
+  background: radial-gradient(circle at 10% 0%, rgba(20, 184, 166, 0.16), transparent 36%),
     radial-gradient(circle at 90% 24%, rgba(56, 189, 248, 0.14), transparent 34%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(248, 250, 252, 0.95));
+    linear-gradient(180deg, rgba(var(--night-paper-rgb, 255, 255, 255), 0.98), rgba(var(--night-muted-rgb, 248, 250, 252), 0.95));
   box-shadow: 0 16px 38px rgba(15, 23, 42, 0.08);
 }
 
@@ -463,7 +462,7 @@ watch(placeId, () => {
   padding: 4px 10px;
   border-radius: 999px;
   background: rgba(15, 118, 110, 0.1);
-  color: #0f766e;
+  color: var(--night-accent, #0f766e);
   font-size: 12px;
   font-weight: 900;
   letter-spacing: 0.08em;
@@ -494,8 +493,8 @@ watch(placeId, () => {
   padding: 5px 10px;
   border: 1px solid rgba(148, 163, 184, 0.24);
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.72);
-  color: #334155;
+  background: rgba(var(--night-paper-rgb, 255, 255, 255), 0.72);
+  color: var(--night-text-soft, #334155);
   font-size: 13px;
 }
 
@@ -516,7 +515,7 @@ watch(placeId, () => {
   padding: 18px;
   border: 1px solid rgba(15, 23, 42, 0.08);
   border-radius: 18px;
-  background: rgba(255, 255, 255, 0.78);
+  background: rgba(var(--night-paper-rgb, 255, 255, 255), 0.78);
 }
 
 .place-score-panel span,
@@ -566,7 +565,7 @@ watch(placeId, () => {
 .review-list {
   border: 1px solid var(--line);
   border-radius: 16px;
-  background: rgba(255, 255, 255, 0.9);
+  background: rgba(var(--night-paper-rgb, 255, 255, 255), 0.9);
   box-shadow: 0 10px 24px rgba(15, 23, 42, 0.05);
 }
 
@@ -625,11 +624,11 @@ watch(placeId, () => {
   padding: 12px;
   border: 1px solid rgba(15, 118, 110, 0.18);
   border-radius: 12px;
-  background: linear-gradient(180deg, rgba(240, 253, 250, 0.8), rgba(255, 255, 255, 0.78));
+  background: linear-gradient(180deg, rgba(var(--night-muted-rgb, 240, 253, 250), 0.8), rgba(var(--night-paper-rgb, 255, 255, 255), 0.78));
 }
 
 .spot-guidance span {
-  color: #0f766e;
+  color: var(--night-accent, #0f766e);
   font-size: 12px;
   font-weight: 900;
 }
@@ -667,13 +666,13 @@ watch(placeId, () => {
   padding: 14px;
   border: 1px solid rgba(148, 163, 184, 0.24);
   border-radius: 14px;
-  background: rgba(248, 250, 252, 0.72);
+  background: rgba(var(--night-muted-rgb, 248, 250, 252), 0.72);
 }
 
 .intro-card span {
   display: block;
   margin-bottom: 8px;
-  color: #0f766e;
+  color: var(--night-accent, #0f766e);
   font-weight: 900;
 }
 
@@ -706,7 +705,7 @@ watch(placeId, () => {
   text-align: left;
   border: 1px solid rgba(148, 163, 184, 0.24);
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.88);
+  background: rgba(var(--night-paper-rgb, 255, 255, 255), 0.88);
   color: inherit;
   cursor: pointer;
 }
@@ -723,8 +722,8 @@ watch(placeId, () => {
   height: 56px;
   overflow: hidden;
   border-radius: 10px;
-  background: #e0f2fe;
-  color: #0369a1;
+  background: var(--night-theme-info-surface, #e0f2fe);
+  color: var(--night-theme-info-text, #0369a1);
 }
 
 .related-cover img {
@@ -764,11 +763,11 @@ watch(placeId, () => {
   padding: 14px;
   border: 1px solid rgba(148, 163, 184, 0.24);
   border-radius: 14px;
-  background: rgba(255, 255, 255, 0.84);
+  background: rgba(var(--night-paper-rgb, 255, 255, 255), 0.84);
 }
 
 .activity-time {
-  color: #0f766e;
+  color: var(--night-accent, #0f766e);
   font-size: 12px;
   font-weight: 800;
 }
@@ -834,9 +833,8 @@ watch(placeId, () => {
   border-radius: 14px;
   color: var(--text-muted);
   text-align: center;
-  background:
-    linear-gradient(135deg, rgba(15, 118, 110, 0.08), transparent 42%),
-    rgba(248, 250, 252, 0.7);
+  background: linear-gradient(135deg, rgba(15, 118, 110, 0.08), transparent 42%),
+    rgba(var(--night-muted-rgb, 248, 250, 252), 0.7);
 }
 
 .review-card {
@@ -862,7 +860,7 @@ watch(placeId, () => {
   padding: 3px 8px;
   border-radius: 999px;
   background: rgba(15, 118, 110, 0.1);
-  color: #0f766e;
+  color: var(--night-accent, #0f766e);
   font-size: 12px;
   font-weight: 800;
 }

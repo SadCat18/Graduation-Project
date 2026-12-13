@@ -15,7 +15,7 @@ const emit = defineEmits(['retry','refresh'])
     </div>
     <p v-if="work.failure.value?.status === 409">请刷新后检查最新版本与允许操作，不会自动接受或重发。</p>
     <div v-if="work.failure.value?.data?.legacyConflict">
-      <p>旧训练计划尚在进行中，请先到原训练入口明确退出，再重新建立计划。</p><RouterLink to="/skate">查看旧训练计划</RouterLink>
+      <p>旧训练计划尚在进行中，请先到原训练入口明确退出，再重新建立计划。</p><RouterLink to="/skate?tab=training">查看旧训练计划</RouterLink>
     </div>
     <button type="button" :disabled="work.writing.value || blocked" @click="emit('refresh')">刷新训练资料</button>
   </section>

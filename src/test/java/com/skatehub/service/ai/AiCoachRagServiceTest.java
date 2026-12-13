@@ -68,7 +68,7 @@ class AiCoachRagServiceTest {
         assertThat(context.chunks()).hasSize(1);
         assertThat(context.chunks().get(0).sourceType()).isEqualTo("TRICK");
         assertThat(context.chunks().get(0).sourceId()).isEqualTo(7L);
-        assertThat(context.chunks().get(0).routePath()).isEqualTo("/skate");
+        assertThat(context.chunks().get(0).routePath()).isEqualTo("/skate?tab=tricks&trickId=7");
         assertThat(context.promptText())
                 .contains("Station reference material")
                 .contains("Ollie 基础练习")
@@ -122,7 +122,7 @@ class AiCoachRagServiceTest {
         assertThat(context.chunks()).hasSize(1);
         assertThat(context.chunks().get(0).sourceType()).isEqualTo("EQUIPMENT");
         assertThat(context.chunks().get(0).sourceId()).isEqualTo(9L);
-        assertThat(context.chunks().get(0).routePath()).isEqualTo("/skate");
+        assertThat(context.chunks().get(0).routePath()).isEqualTo("/skate?tab=equipment&equipmentId=9");
         assertThat(context.chunks().get(0).matchSignals()).contains("semantic:protective-gear");
     }
 

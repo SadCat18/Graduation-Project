@@ -1,0 +1,1 @@
+ALTER TABLE tb_interaction MODIFY COLUMN type VARCHAR(20) NOT NULL;

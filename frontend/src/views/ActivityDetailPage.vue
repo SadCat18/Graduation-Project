@@ -290,7 +290,7 @@ onMounted(loadData)
   padding: 14px;
   border: 1px solid var(--line);
   border-radius: 14px;
-  background: #f8fafc;
+  background: var(--night-surface-muted, #f8fafc);
 }
 
 .action-panel strong {

@@ -983,7 +983,7 @@ onBeforeUnmount(() => {
   flex-direction: column;
   min-width: 0;
   border-right: 1px solid var(--line);
-  background: #fbfcfa;
+  background: var(--night-surface, #fbfcfa);
   padding: 28px 24px 20px;
   overflow-y: auto;
   scrollbar-width: thin;
@@ -1039,7 +1039,7 @@ onBeforeUnmount(() => {
   min-width: 0;
   border: 1px solid var(--line);
   border-radius: 11px;
-  background: #fff;
+  background: var(--night-surface, #fff);
   color: var(--text-muted);
   transition: border-color .18s ease, box-shadow .18s ease;
 }
@@ -1095,7 +1095,7 @@ onBeforeUnmount(() => {
   padding: 0;
   border: 1px solid var(--line);
   border-radius: 11px;
-  background: #fff;
+  background: var(--night-surface, #fff);
   color: var(--text-soft);
   box-shadow: none;
 }
@@ -1161,7 +1161,7 @@ onBeforeUnmount(() => {
   bottom: 1px;
   width: 10px;
   height: 10px;
-  border: 2px solid #fbfcfa;
+  border: 2px solid var(--night-surface, #fbfcfa);
   border-radius: 50%;
   background: var(--accent-warm);
 }
@@ -1173,7 +1173,7 @@ onBeforeUnmount(() => {
   border-radius: 50%;
   border: 1px solid var(--line);
   object-fit: cover;
-  background: #fff;
+  background: var(--night-surface, #fff);
 }
 
 .conversation-copy {
@@ -1227,7 +1227,7 @@ onBeforeUnmount(() => {
   grid-template-rows: auto minmax(0, 1fr) auto auto;
   min-width: 0;
   min-height: 0;
-  background: #fff;
+  background: var(--night-surface, #fff);
 }
 
 .thread-empty {
@@ -1269,7 +1269,7 @@ onBeforeUnmount(() => {
   min-height: 108px;
   padding: 20px 30px;
   border-bottom: 1px solid var(--line);
-  background: rgba(255, 255, 255, .96);
+  background: rgba(var(--night-paper-rgb, 255, 255, 255), .96);
 }
 
 .thread-identity {
@@ -1302,7 +1302,7 @@ onBeforeUnmount(() => {
   min-height: 0;
   overflow: auto;
   padding: 22px clamp(30px, 5vw, 76px) 30px;
-  background: #fdfdfb;
+  background: var(--night-surface, #fdfdfb);
   scrollbar-width: thin;
   scrollbar-color: var(--line-strong) transparent;
 }
@@ -1343,7 +1343,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--line);
   border-radius: 50%;
   object-fit: cover;
-  background: #fff;
+  background: var(--night-surface, #fff);
 }
 
 .message-stack {
@@ -1363,7 +1363,7 @@ onBeforeUnmount(() => {
   padding: 11px 14px;
   border: 0;
   border-radius: 5px 14px 14px 14px;
-  background: #f1f3f0;
+  background: var(--night-surface-muted, #f1f3f0);
   color: var(--text);
   box-shadow: none;
 }
@@ -1376,7 +1376,7 @@ onBeforeUnmount(() => {
 
 .message-row.failed .message-bubble {
   outline: 1px solid rgba(185, 28, 28, .28);
-  background: #fff7f5;
+  background: var(--night-theme-error-surface, #fff7f5);
   color: var(--text);
 }
 
@@ -1426,7 +1426,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 6px;
   padding: 4px 6px;
-  background: #f1f3f0;
+  background: var(--night-surface-muted, #f1f3f0);
   border-radius: 10px;
 }
 .chosen-file img { width: 44px; height: 44px; object-fit: contain; border-radius: 6px; }
@@ -1440,7 +1440,7 @@ onBeforeUnmount(() => {
   gap: 12px;
   padding: 16px 30px 18px;
   border-top: 1px solid var(--line);
-  background: #fff;
+  background: var(--night-surface, #fff);
 }
 
 .composer-input {
@@ -1485,7 +1485,7 @@ onBeforeUnmount(() => {
   margin: 0;
   padding: 9px 30px 0;
   color: var(--danger);
-  background: #fff;
+  background: var(--night-surface, #fff);
   font-size: 13px;
   font-weight: 700;
 }
@@ -1514,7 +1514,7 @@ onBeforeUnmount(() => {
 
 .load-more,
 .load-older {
-  background: #fff;
+  background: var(--night-surface, #fff);
   color: var(--text-soft);
 }
 
@@ -1558,14 +1558,14 @@ onBeforeUnmount(() => {
   border-radius: 11px;
   padding: 14px;
   color: var(--text-muted);
-  background: rgba(255, 255, 255, .7);
+  background: rgba(var(--night-paper-rgb, 255, 255, 255), .7);
   font-size: 13px;
 }
 
 .inline-error {
   border-color: rgba(220, 38, 38, .28);
   color: var(--danger);
-  background: rgba(254, 242, 242, .78);
+  background: rgba(var(--night-error-rgb, 254, 242, 242), .78);
 }
 
 @media (max-width: 980px) {
