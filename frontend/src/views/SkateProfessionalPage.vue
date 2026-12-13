@@ -1,5 +1,5 @@
-<script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+﻿<script setup>
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import EquipmentTypeArt from '../components/EquipmentTypeArt.vue'
 import AppIcon from '../components/AppIcon.vue'
@@ -9,6 +9,7 @@ import { sourceLinkLabel } from '../utils/publicDisplay'
 import { safeSource } from '../board/state'
 import { guideSpecText } from '../board/presentation'
 import { getToken } from '../utils/auth'
+import { focusContent } from '../utils/pageFocus'
 
 defineOptions({ name: 'SkateProfessionalPage' })
 
@@ -16,7 +17,19 @@ const router = useRouter()
 const route = useRoute()
 const validTab = value => ['tricks','training','events','equipment'].includes(value) ? value : 'tricks'
 const activeTab = ref(validTab(route.query.tab))
-function navigateTab(tab) { activateTab(tab); router.push({path:'/skate',query:{...route.query,tab}}) }
+function navigateTab(tab) {
+  const query = { ...route.query, tab }
+  if (tab !== 'tricks') delete query.trickId
+  if (tab !== 'training') { delete query.planId; delete query.taskId }
+  if (tab !== 'equipment') delete query.equipmentId
+  return router.push({ path: '/skate', query })
+}
+const positiveId = value => typeof value === 'string' && /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value)) ? Number(value) : null
+const moduleHeading = ref(null), trickHeading = ref(null)
+const routeNotice = ref('')
+const trickHistoryLoading = ref(false), trickHistoryError = ref('')
+let routeSequence = 0, trickHistorySequence = 0
+const checkinDrafts = new Map()
 const loading = ref(false)
 const actionLoading = ref(false)
 const error = ref('')
@@ -36,6 +49,8 @@ const { options: equipmentCategories, loading: categoriesLoading, error: categor
 const planLoading = ref(false), planError = ref(''), requestedPlan = ref(null)
 let planSequence = 0
 const coverage = computed(() => selectedPlanDetail.value?.scheduleCoverage)
+const selectedPlanInProgress = computed(() => !!selectedPlanDetail.value?.plan &&
+  currentTraining.value?.userPlan?.planId === selectedPlanDetail.value.plan.planId)
 const videos = ref([])
 
 const checkinForm = reactive({
@@ -105,10 +120,12 @@ const trickChineseNames = {
 }
 
 const selectedTrick = computed(() => tricks.value.find(item => item.trickId === selectedTrickId.value))
-const currentTasks = computed(() => currentTraining.value?.tasks || [])
-const currentRecords = computed(() => currentTraining.value?.records || [])
-const completedTaskIds = computed(() => new Set(currentRecords.value.map(item => item.taskId)))
-const todayTask = computed(() => currentTasks.value.find(item => !completedTaskIds.value.has(item.taskId)) || currentTasks.value[0])
+const todayTask = computed(() => currentTraining.value?.nextTask || null)
+watch(() => [currentTraining.value?.userPlan?.userPlanId, todayTask.value?.taskId], ([planId, taskId], [previousPlanId, previousTaskId]) => {
+  if (planId !== previousPlanId || taskId !== previousTaskId) {
+    Object.assign(trainingForm, { practiceMinutes: 30, content: '', mediaUrls: '' })
+  }
+})
 const isLoggedIn = computed(() => !!getToken())
 const learningStages = computed(() => buildLearningStages())
 
@@ -186,29 +203,72 @@ async function activateTab(tabKey) {
 
 async function loadTricks() {
   tricks.value = await api.skateTricks()
-  if (!selectedTrickId.value && tricks.value.length) {
-    selectedTrickId.value = tricks.value[0].trickId
-  }
-  if (selectedTrickId.value && isLoggedIn.value) {
-    await loadTrickHistory(selectedTrickId.value)
-  }
 }
 
 async function loadTrickHistory(trickId) {
-  if (!isLoggedIn.value) {
-    trickHistory.value = []
-    return
-  }
+  const sequence = ++trickHistorySequence
+  const token = getToken()
+  const current = () => sequence === trickHistorySequence && token === getToken() && selectedTrickId.value === trickId
+  trickHistory.value = []
+  trickHistoryError.value = ''
+  trickHistoryLoading.value = !!token && !!trickId
+  if (!token || !trickId) return
   try {
-    trickHistory.value = await api.skateTrickCheckins(trickId)
+    const result = await api.skateTrickCheckins(trickId)
+    if (current()) trickHistory.value = result
   } catch (_) {
-    trickHistory.value = []
+    if (current()) trickHistoryError.value = '打卡记录读取失败，请重试'
+  } finally {
+    if (current()) trickHistoryLoading.value = false
   }
 }
 
-async function chooseTrick(trickId) {
+function chooseTrick(trickId) {
+  return router.push({ path: '/skate', query: { ...route.query, tab: 'tricks', trickId: String(trickId) } })
+}
+
+function applySelectedTrick(trickId) {
+  if (selectedTrickId.value === trickId) return
+  if (selectedTrickId.value) checkinDrafts.set(selectedTrickId.value, { ...checkinForm })
   selectedTrickId.value = trickId
-  await loadTrickHistory(trickId)
+  // Visibility is deliberately reset for a different action unless that action has a draft.
+  Object.assign(checkinForm, checkinDrafts.get(trickId) || {
+    practiceMinutes: 30, masterStatus: 'PRACTICING', content: '', mediaUrls: '', isPublic: '0'
+  })
+  void loadTrickHistory(trickId)
+}
+
+async function syncSkateRoute() {
+  if (route.path !== '/skate') return
+  const sequence = ++routeSequence
+  const tab = validTab(route.query.tab)
+  routeNotice.value = ''
+  await activateTab(tab)
+  if (sequence !== routeSequence || route.path !== '/skate') return
+  if (tab === 'tricks' && loadedModules.tricks) {
+    const requested = route.query.trickId
+    const id = positiveId(requested)
+    const selected = requested == null ? (selectedTrickId.value || tricks.value[0]?.trickId || null)
+      : (tricks.value.find(t => t.trickId === id)?.trickId ?? null)
+    if (requested != null && !selected) routeNotice.value = '找不到这个动作，请在动作列表中重新选择。'
+    applySelectedTrick(selected)
+  }
+  if (tab === 'training' && route.query.planId != null) {
+    const id = positiveId(route.query.planId)
+    const plan = plans.value.find(p => p.planId === id)
+    if (plan && selectedPlanDetail.value?.plan?.planId !== id) await showPlan(plan)
+    if (sequence !== routeSequence || route.path !== '/skate') return
+    if (!plan) routeNotice.value = '该训练计划不可用。'
+  }
+  await nextTick()
+  if (sequence !== routeSequence || route.path !== '/skate') return
+  const taskId = positiveId(route.query.taskId)
+  const equipmentId = positiveId(route.query.equipmentId)
+  const detail = tab === 'tricks' && selectedTrickId.value ? trickHeading.value
+    : tab === 'training' && taskId ? document.getElementById('training-task-' + taskId)
+    : tab === 'equipment' && equipmentId ? document.getElementById('equipment-' + equipmentId)
+    : null
+  focusContent(detail || moduleHeading.value)
 }
 
 async function submitCheckin() {
@@ -216,10 +276,15 @@ async function submitCheckin() {
   actionLoading.value = true
   error.value = ''
   try {
-    const result = await api.submitTrickCheckin(selectedTrickId.value, { ...checkinForm })
-    checkinForm.content = ''
-    checkinForm.mediaUrls = ''
-    await loadTrickHistory(selectedTrickId.value)
+    const trickId = selectedTrickId.value
+    const result = await api.submitTrickCheckin(trickId, { ...checkinForm })
+    if (selectedTrickId.value === trickId) {
+      checkinForm.content = ''
+      checkinForm.mediaUrls = ''
+      await loadTrickHistory(trickId)
+    } else if (checkinDrafts.has(trickId)) {
+      Object.assign(checkinDrafts.get(trickId), { content: '', mediaUrls: '' })
+    }
     showSuccess(`打卡成功，经验 +${result?.expAwarded || 0}`)
   } catch (e) {
     error.value = e?.message || '动作打卡失败'
@@ -260,7 +325,7 @@ async function loadCurrentTraining() {
 }
 
 async function joinPlan(planId) {
-  if (!requireLogin()) return
+  if (actionLoading.value || coverage.value?.complete !== true || selectedPlanInProgress.value || !requireLogin()) return
   actionLoading.value = true
   error.value = ''
   try {
@@ -275,19 +340,36 @@ async function joinPlan(planId) {
   }
 }
 
+async function quitCurrentTraining() {
+  const userPlanId = currentTraining.value?.userPlan?.userPlanId
+  if (!userPlanId || actionLoading.value || !requireLogin()) return
+  if (!window.confirm('确定退出当前训练计划？退出后将不再显示该计划的今日任务。')) return
+  actionLoading.value = true
+  error.value = ''
+  try {
+    await api.quitTrainingPlan(userPlanId)
+    await loadCurrentTraining()
+    showSuccess('已退出当前训练计划')
+  } catch (e) {
+    error.value = e?.message || '退出训练计划失败'
+  } finally {
+    actionLoading.value = false
+  }
+}
+
 function trackProductEvent(eventType, targetType, targetId) {
   api.trackProductEvent({ eventType, targetType, targetId, sourcePage: 'skate-professional' }).catch(() => {})
 }
 
 async function completeTodayTask() {
-  if (!requireLogin() || !todayTask.value) return
+  const taskId = todayTask.value?.taskId
+  if (!taskId || actionLoading.value || !requireLogin()) return
   actionLoading.value = true
   error.value = ''
   try {
-    const result = await api.completeTrainingTask(todayTask.value.taskId, { ...trainingForm })
-    trackProductEvent('COMPLETE_TRAINING_TASK', 'TRAINING_TASK', todayTask.value.taskId)
-    trainingForm.content = ''
-    trainingForm.mediaUrls = ''
+    const result = await api.completeTrainingTask(taskId, { ...trainingForm })
+    trackProductEvent('COMPLETE_TRAINING_TASK', 'TRAINING_TASK', taskId)
+    Object.assign(trainingForm, { practiceMinutes: 30, content: '', mediaUrls: '' })
     await loadCurrentTraining()
     const planText = result?.completedPlan ? `，完整计划经验 +${result?.planExpAwarded || 0}` : ''
     showSuccess(`训练完成，任务经验 +${result?.taskExpAwarded || 0}${planText}`)
@@ -385,15 +467,11 @@ function buildLearningStages() {
   return configs.map((stage, index) => {
     const matchedTricks = tricks.value.filter(trick => matchesKeywords(`${trick.trickName || ''} ${trick.category || ''} ${trick.description || ''}`, stage.keywords)).slice(0, 3)
     const matchedVideos = videos.value.filter(video => matchesKeywords(`${video.title || ''} ${video.intro || ''}`, stage.keywords)).slice(0, 2)
-    const matchedTasks = currentTasks.value.filter(task => matchesKeywords(`${task.taskTitle || ''} ${task.taskContent || ''}`, stage.keywords)).slice(0, 2)
-    const completedCount = matchedTasks.filter(task => completedTaskIds.value.has(task.taskId)).length
     return {
       ...stage,
       order: index + 1,
       tricks: matchedTricks,
-      videos: matchedVideos,
-      tasks: matchedTasks,
-      progress: matchedTasks.length ? Math.round((completedCount / matchedTasks.length) * 100) : 0
+      videos: matchedVideos
     }
   })
 }
@@ -453,17 +531,17 @@ function statusLabel(status) {
   }[status] || status || '未知'
 }
 
-watch(() => route.query.tab, value => { if (route.path === '/skate' && activeTab.value !== validTab(value)) activateTab(validTab(value)) })
-onMounted(async () => { await loadAll(); await activateTab(validTab(route.query.tab)) })
+watch(() => [route.path, route.query.tab, route.query.trickId, route.query.planId, route.query.taskId, route.query.equipmentId], syncSkateRoute)
+onMounted(async () => { await loadAll(); await syncSkateRoute() })
 </script>
 
 <template>
   <section class="skate-page">
     <div class="skate-hero">
       <div>
-        <p class="eyebrow">SkateHub Training Lab</p>
+        <p class="eyebrow">SkateHub 练习场</p>
         <h1>滑板专业</h1>
-        <p class="hero-copy">把动作练习、计划推进、赛事参与和装备选择放进同一个成长闭环。</p>
+        <p class="hero-copy">从基础滑行到动作打卡，也能找到训练计划、装备和赛事资料。</p>
         <RouterLink to="/board-assistant">进入选板助手 · 预算、搭配检查与方案对比</RouterLink>
       </div>
       <div class="hero-stats">
@@ -477,9 +555,9 @@ onMounted(async () => { await loadAll(); await activateTab(validTab(route.query.
     <section class="learning-path-panel">
       <div class="section-head">
         <div>
-          <p class="eyebrow">Beginner Path</p>
+          <p class="eyebrow">新手入门</p>
           <h2>学习路径</h2>
-          <p class="muted">按阶段连接动作、训练任务、教学视频和 AI Coach。</p>
+          <p class="muted">按阶段连接动作、训练任务、教学视频与 AI 滑板老师。</p>
         </div>
       </div>
       <div class="learning-stage-grid">
@@ -487,12 +565,9 @@ onMounted(async () => { await loadAll(); await activateTab(validTab(route.query.
           <span class="stage-index">0{{ stage.order }}</span>
           <h3>{{ stage.label }}</h3>
           <p>{{ stage.task }}</p>
-          <div class="stage-progress">
-            <span><i :style="{ width: `${stage.progress}%` }"></i></span>
-            <small>{{ stage.progress }}% 任务进度</small>
-          </div>
+          <p class="muted">此阶段暂无独立进度</p>
           <div class="stage-links">
-            <button v-for="trick in stage.tricks" :key="trick.trickId" class="btn-soft trick-name-chip" @click="chooseTrick(trick.trickId); navigateTab('tricks')">
+            <button v-for="trick in stage.tricks" :key="trick.trickId" class="btn-soft trick-name-chip" @click="chooseTrick(trick.trickId)">
               <span>{{ trickEnglishName(trick.trickName) }}</span>
               <small v-if="trickChineseName(trick.trickName)">{{ trickChineseName(trick.trickName) }}</small>
             </button>
@@ -521,6 +596,9 @@ onMounted(async () => { await loadAll(); await activateTab(validTab(route.query.
     <p v-if="success" class="success">{{ success }}</p>
     <p v-if="loading" class="muted">正在加载滑板专业模块...</p>
 
+    <h2 ref="moduleHeading" class="module-heading">{{ tabs.find(tab => tab.key === activeTab)?.label }}</h2>
+    <p v-if="routeNotice" role="status" class="muted">{{ routeNotice }}</p>
+
     <div v-if="activeTab === 'tricks'" class="module-grid">
       <aside class="module-list">
         <button
@@ -540,7 +618,7 @@ onMounted(async () => { await loadAll(); await activateTab(validTab(route.query.
 
       <article class="module-panel">
         <img v-if="selectedTrick?.coverUrl" class="panel-image" :src="selectedTrick.coverUrl" alt="" loading="lazy" decoding="async">
-        <h2>
+        <h2 ref="trickHeading">
           {{ trickEnglishName(selectedTrick?.trickName) || '选择一个动作' }}
           <small v-if="selectedTrick && trickChineseName(selectedTrick.trickName)" class="trick-heading-cn">{{ trickChineseName(selectedTrick.trickName) }}</small>
         </h2>
@@ -548,7 +626,7 @@ onMounted(async () => { await loadAll(); await activateTab(validTab(route.query.
 
         <p v-if="!isLoggedIn" role="note">提交动作打卡需要登录，填写前请先登录；本页不会自动保存输入。</p>
         <div class="form-grid">
-          <label>练习时长
+          <label>练习时长（分钟）
             <input v-model.number="checkinForm.practiceMinutes" type="number" min="1" max="600">
           </label>
           <label>掌握状态
@@ -577,9 +655,11 @@ onMounted(async () => { await loadAll(); await activateTab(validTab(route.query.
         <div class="history-block">
           <h3>历史练习记录</h3>
           <p v-if="!isLoggedIn" class="muted">登录后可查看自己的动作历史。</p>
+          <p v-else-if="trickHistoryLoading" role="status" class="muted">打卡记录加载中…</p>
+          <p v-else-if="trickHistoryError" role="alert">{{ trickHistoryError }} <button type="button" @click="loadTrickHistory(selectedTrickId)">重试</button></p>
           <p v-else-if="!trickHistory.length" class="muted">还没有这个动作的打卡记录。</p>
           <div v-for="item in trickHistory.slice(0, 4)" :key="item.checkinId" class="timeline-item">
-            <strong>{{ item.masterStatus }}</strong>
+            <strong>{{ ({ NOT_STARTED: '未开始', PRACTICING: '练习中', BASIC: '基本掌握', SKILLED: '熟练掌握' })[item.masterStatus] || '待确认' }}</strong>
             <span>{{ item.practiceMinutes }} 分钟 · {{ formatTime(item.createTime) }}</span>
             <p>{{ item.content || '没有填写心得' }}</p>
           </div>
@@ -616,10 +696,14 @@ onMounted(async () => { await loadAll(); await activateTab(validTab(route.query.
           <p>以下为现有真实任务；缺日是资料待补充，登录不会补齐缺少的任务。</p>
         </section>
         <p class="muted">{{ selectedPlanDetail?.plan?.description || '选择一个计划查看每日任务。' }}</p>
-        <button v-if="selectedPlanDetail?.plan" class="btn-primary" type="button" :disabled="actionLoading" @click="joinPlan(selectedPlanDetail.plan.planId)">加入训练计划</button>
+        <p v-if="selectedPlanInProgress" class="muted">此计划正在进行中，可在下方继续训练。</p>
+        <template v-else-if="selectedPlanDetail?.plan">
+          <button class="btn-primary" type="button" :disabled="actionLoading || coverage?.complete !== true" @click="joinPlan(selectedPlanDetail.plan.planId)">加入训练计划</button>
+          <p v-if="coverage?.complete !== true" class="muted">任务资料尚未齐全，暂不能加入。</p>
+        </template>
 
         <div class="task-list">
-          <div v-for="task in selectedPlanDetail?.tasks || []" :key="task.taskId" class="task-row">
+          <div v-for="task in selectedPlanDetail?.tasks || []" :id="'training-task-' + task.taskId" :key="task.taskId" class="task-row">
             <b>Day {{ task.dayNo }}</b>
             <span>{{ task.taskTitle }}</span>
             <em>{{ task.targetMinutes }} 分钟</em>
@@ -630,8 +714,9 @@ onMounted(async () => { await loadAll(); await activateTab(validTab(route.query.
           <h3>今日训练</h3>
           <template v-if="currentTraining?.userPlan">
             <p class="muted">
-              已完成 {{ currentTraining.userPlan.completedDays }} 天，当前状态 {{ currentTraining.userPlan.status }}
+              {{ currentTraining.plan?.planName || '当前训练计划' }} · 已完成 {{ currentTraining.userPlan.completedDays }} 天
             </p>
+            <button class="btn-soft" type="button" :disabled="actionLoading" @click="quitCurrentTraining">退出当前训练计划</button>
             <div v-if="todayTask" class="today-card">
               <strong>{{ todayTask.taskTitle }}</strong>
               <p>{{ todayTask.taskContent }}</p>
@@ -648,6 +733,7 @@ onMounted(async () => { await loadAll(); await activateTab(validTab(route.query.
               </label>
               <button class="btn-primary" type="button" :disabled="actionLoading" @click="completeTodayTask">完成今日任务</button>
             </div>
+            <p v-else class="muted">当前没有可继续的任务，可查看计划资料或退出计划。</p>
           </template>
           <p v-else class="muted">加入一个计划后，这里会显示今天要练什么。</p>
         </div>
@@ -665,6 +751,7 @@ onMounted(async () => { await loadAll(); await activateTab(validTab(route.query.
         </select>
         <select v-model="eventFilter.status">
           <option value="">全部状态</option>
+          <option value="NOT_STARTED">未开始报名</option>
           <option value="SIGNUP_OPEN">报名中</option>
           <option value="SIGNUP_CLOSED">报名截止</option>
           <option value="ONGOING">进行中</option>
@@ -673,18 +760,19 @@ onMounted(async () => { await loadAll(); await activateTab(validTab(route.query.
         <button type="button" @click="loadEvents">筛选赛事</button>
       </div>
 
+      <p v-if="!loading && !error && !events.length" class="muted">暂无符合筛选条件的赛事。</p>
       <div class="card-grid">
         <article v-for="item in events" :key="item.event.eventId" class="feature-card">
           <img v-if="item.event.coverUrl" :src="item.event.coverUrl" alt="" loading="lazy" decoding="async">
           <div>
-            <span class="pill">{{ statusLabel(item.event.status) }}</span>
+            <span class="pill">{{ statusLabel(item.effectiveStatus || item.event.status) }}</span>
             <h3>{{ item.event.eventTitle }}</h3>
             <p>{{ item.event.city }} · {{ item.event.location }}</p>
             <p class="muted">{{ formatTime(item.event.startTime) }} · 已报名 {{ item.signedCount || 0 }}/{{ item.event.maxParticipants || '不限' }}</p>
             <div class="action-row">
-              <button v-if="item.signupStatus === 'SIGNED'" type="button" @click="cancelEvent(item)">取消报名</button>
-              <button v-else class="btn-primary" type="button" @click="signupEvent(item)">报名</button>
-              <button type="button" @click="checkinEvent(item)">签到</button>
+              <button v-if="item.canCancel ?? (item.signupStatus === 'SIGNED' && item.event.status !== 'ENDED')" type="button" @click="cancelEvent(item)">取消报名</button>
+              <button v-if="item.canSignup ?? (!item.signupStatus && item.event.status === 'SIGNUP_OPEN')" class="btn-primary" type="button" @click="signupEvent(item)">报名</button>
+              <button v-if="item.canCheckin ?? (item.signupStatus === 'SIGNED' && item.event.status !== 'ENDED')" type="button" @click="checkinEvent(item)">签到</button>
             </div>
           </div>
         </article>
@@ -711,7 +799,7 @@ onMounted(async () => { await loadAll(); await activateTab(validTab(route.query.
       <p v-if="categoriesLoading" role="status">装备分类加载中…</p>
       <p v-if="categoriesError" role="alert">装备分类加载失败：{{ categoriesError }} <button type="button" @click="loadCategories">重试装备分类</button></p>
       <div class="card-grid">
-        <article v-for="item in equipments" :key="item.equipment.equipmentId" class="feature-card equipment-card">
+        <article v-for="item in equipments" :id="'equipment-' + item.equipment.equipmentId" :key="item.equipment.equipmentId" class="feature-card equipment-card">
           <EquipmentTypeArt :category="item.equipment.category" :name="item.equipment.equipmentName" />
           <div>
             <span class="pill">{{ item.equipment.category }} · 选购指南</span>
@@ -743,8 +831,7 @@ onMounted(async () => { await loadAll(); await activateTab(validTab(route.query.
   padding: 30px;
   border: 1px solid rgba(18, 21, 19, 0.12);
   border-radius: 18px;
-  background:
-    linear-gradient(120deg, rgba(18, 21, 19, 0.88), rgba(38, 45, 40, 0.72)),
+  background: linear-gradient(120deg, rgba(18, 21, 19, 0.88), rgba(38, 45, 40, 0.72)),
     url('https://images.pexels.com/photos/1984121/pexels-photo-1984121.jpeg?auto=compress&cs=tinysrgb&w=1800') center/cover;
   color: #fff;
   display: grid;
@@ -784,7 +871,7 @@ onMounted(async () => { await loadAll(); await activateTab(validTab(route.query.
   padding: 12px;
   border: 1px solid rgba(255, 255, 255, 0.22);
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.16);
+  background: rgba(var(--night-paper-rgb, 255, 255, 255), 0.16);
 }
 
 .hero-stats strong {
@@ -798,7 +885,7 @@ onMounted(async () => { await loadAll(); await activateTab(validTab(route.query.
   padding: 18px;
   border: 1px solid var(--line);
   border-radius: 16px;
-  background: #fff;
+  background: var(--night-surface, #fff);
 }
 
 .learning-stage-grid {
@@ -815,7 +902,7 @@ onMounted(async () => { await loadAll(); await activateTab(validTab(route.query.
   padding: 16px;
   border: 1px solid rgba(148, 163, 184, 0.3);
   border-radius: 12px;
-  background: #f8fafc;
+  background: var(--night-surface-muted, #f8fafc);
 }
 
 .learning-stage-card h3,
@@ -852,25 +939,6 @@ onMounted(async () => { await loadAll(); await activateTab(validTab(route.query.
   color: #fff;
   font-size: 12px;
   font-weight: 800;
-}
-
-.stage-progress {
-  display: grid;
-  gap: 5px;
-}
-
-.stage-progress span {
-  height: 7px;
-  overflow: hidden;
-  border-radius: 999px;
-  background: #e2e8f0;
-}
-
-.stage-progress i {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: #b7d25a;
 }
 
 .stage-links {
@@ -934,7 +1002,7 @@ onMounted(async () => { await loadAll(); await activateTab(validTab(route.query.
 .stack-panel {
   border: 1px solid var(--line);
   border-radius: 16px;
-  background: rgba(255, 255, 255, 0.78);
+  background: rgba(var(--night-paper-rgb, 255, 255, 255), 0.78);
   box-shadow: var(--shadow-sm);
 }
 
@@ -952,7 +1020,7 @@ onMounted(async () => { await loadAll(); await activateTab(validTab(route.query.
   gap: 3px;
   text-align: left;
   border-radius: 12px;
-  background: #fff;
+  background: var(--night-surface, #fff);
 }
 
 .trick-name-stack {
@@ -1025,7 +1093,7 @@ label {
   border: 1px solid var(--line);
   border-radius: 12px;
   padding: 12px;
-  background: #fff;
+  background: var(--night-surface, #fff);
   margin-top: 10px;
 }
 
@@ -1059,7 +1127,7 @@ label {
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 16px;
-  background: #fff;
+  background: var(--night-surface, #fff);
   box-shadow: var(--shadow-sm);
 }
 
@@ -1070,7 +1138,7 @@ label {
 }
 
 .equipment-card > img {
-  background: #f5f2ea;
+  background: var(--night-theme-warn-surface, #f5f2ea);
   object-fit: contain;
 }
 
@@ -1083,7 +1151,7 @@ label {
   width: fit-content;
   padding: 4px 8px;
   border-radius: 999px;
-  color: #065f46;
+  color: var(--night-success, #065f46);
   background: rgba(209, 250, 229, 0.85);
   font-size: 12px;
 }
@@ -1100,7 +1168,7 @@ label {
   padding: 7px 12px;
   border-radius: 10px;
   border: 1px solid var(--line);
-  background: #fff;
+  background: var(--night-surface, #fff);
 }
 
 @media (max-width: 780px) {

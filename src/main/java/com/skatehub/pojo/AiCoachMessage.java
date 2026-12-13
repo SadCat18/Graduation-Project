@@ -32,6 +32,9 @@ public class AiCoachMessage {
     @Column(nullable = false, columnDefinition = "text")
     private String content;
 
+    @Column(name = "history_metadata", columnDefinition = "mediumtext")
+    private String historyMetadata;
+
     @Column(name = "create_time")
     private LocalDateTime createTime;
 

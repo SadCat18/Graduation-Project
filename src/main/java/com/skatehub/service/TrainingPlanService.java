@@ -77,12 +77,16 @@ public class TrainingPlanService {
         if (jdbc.queryForObject("select count(*) from tb_guidance_active where user_id=?", Long.class, userId) > 0) {
             throw new com.skatehub.service.training.GuidanceException(409, "PLAN_CONFLICT", "请先退出或完成训练指导计划");
         }
-        activePlan(planId);
+        TrainingPlan plan = activePlan(planId);
         UserTrainingPlan userPlan = userPlanRepository
                 .findFirstByUserIdAndPlanIdAndStatusOrderByCreateTimeDesc(userId, planId, "IN_PROGRESS")
                 .orElse(null);
         boolean created = false;
         if (userPlan == null) {
+            List<TrainingTask> tasks = taskRepository.findByPlanIdOrderByDayNoAscSortOrderAscTaskIdAsc(planId);
+            if (!Boolean.TRUE.equals(scheduleCoverage(plan.getDurationDays(), tasks).get("complete"))) {
+                throw new BizException("训练计划的任务资料尚未齐全，暂不能加入");
+            }
             userPlan = new UserTrainingPlan();
             userPlan.setUserId(userId);
             userPlan.setPlanId(planId);

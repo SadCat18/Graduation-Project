@@ -353,8 +353,7 @@ onBeforeUnmount(() => {
   overflow: hidden;
   border: 1px solid rgba(18, 21, 19, 0.12);
   border-radius: 18px;
-  background:
-    linear-gradient(135deg, rgba(18, 21, 19, 0.94), rgba(8, 122, 109, 0.88)),
+  background: linear-gradient(135deg, rgba(18, 21, 19, 0.94), rgba(8, 122, 109, 0.88)),
     #121513;
   box-shadow: 0 18px 42px rgba(18, 21, 19, 0.18);
 }
@@ -516,7 +515,7 @@ onBeforeUnmount(() => {
   padding: 7px 10px;
   border-radius: 999px;
   border: 1px solid rgba(8, 122, 109, 0.18);
-  background: rgba(240, 253, 250, 0.86);
+  background: rgba(var(--night-muted-rgb, 240, 253, 250), 0.86);
   color: var(--accent);
   font-size: 13px;
   font-weight: 700;
@@ -555,7 +554,7 @@ onBeforeUnmount(() => {
   padding: 18px;
   border: 1px solid var(--line);
   border-radius: 16px;
-  background: #fff;
+  background: var(--night-surface, #fff);
   box-shadow: var(--shadow-sm);
 }
 
@@ -589,7 +588,7 @@ onBeforeUnmount(() => {
   min-width: 0;
   padding: 12px;
   border-radius: 12px;
-  background: linear-gradient(180deg, #f8fafc, #f3f4f6);
+  background: linear-gradient(180deg, var(--night-surface-muted, #f8fafc), #f3f4f6);
 }
 
 .training-grid span {
@@ -658,7 +657,7 @@ onBeforeUnmount(() => {
   padding: 8px;
   border: 1px solid rgba(255, 255, 255, 0.7);
   border-radius: 18px;
-  background: rgba(255, 255, 255, 0.98);
+  background: rgba(var(--night-paper-rgb, 255, 255, 255), 0.98);
   box-shadow: 0 16px 32px rgba(18, 21, 19, 0.18);
   transform: translateX(-50%);
 }

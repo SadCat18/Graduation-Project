@@ -74,7 +74,7 @@ public class AiCoachRagService {
             String content = joinText(trick.getCategory(), trick.getDescription());
             int score = score(title, content, tokens, "trick", "动作", "ollie", "滑行", "刹车");
             chunks.add(new AiCoachRagChunk("TRICK", trick.getTrickId(), title, summarize(content),
-                    "/skate", boost(score, 8)));
+                    AiCoachReferenceRoutes.forSource("TRICK", trick.getTrickId()), boost(score, 8)));
         }
     }
 
@@ -85,7 +85,7 @@ public class AiCoachRagService {
                     daysText(plan.getDurationDays()));
             int score = score(title, content, tokens, "training", "plan", "训练", "计划", "新手", "入门");
             chunks.add(new AiCoachRagChunk("TRAINING_PLAN", plan.getPlanId(), title, summarize(content),
-                    "/skate", boost(score, 4)));
+                    AiCoachReferenceRoutes.forSource("TRAINING_PLAN", plan.getPlanId()), boost(score, 4)));
         }
     }
 
@@ -98,7 +98,7 @@ public class AiCoachRagService {
                     minutesText(task.getTargetMinutes()), task.getTrickIds());
             int score = score(title, content, tokens, "task", "训练", "练习", "动作", "ollie");
             chunks.add(new AiCoachRagChunk("TRAINING_TASK", task.getTaskId(), title, summarize(content),
-                    "/skate", boost(score, 3)));
+                    AiCoachReferenceRoutes.forTask(task.getPlanId(), task.getTaskId()), boost(score, 3)));
         }
     }
 
@@ -132,7 +132,7 @@ public class AiCoachRagService {
                     equipment.getSpecParams(), equipment.getDescription());
             int score = score(title, content, tokens, "equipment", "gear", "helmet", "protective", "装备", "护具", "头盔", "护腕", "轮子", "板面", "轴承");
             chunks.add(new AiCoachRagChunk("EQUIPMENT", equipment.getEquipmentId(), title, summarize(content),
-                    "/skate", boost(score, 3)));
+                    AiCoachReferenceRoutes.forSource("EQUIPMENT", equipment.getEquipmentId()), boost(score, 3)));
         }
     }
 

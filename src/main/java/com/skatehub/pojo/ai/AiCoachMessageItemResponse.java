@@ -7,6 +7,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Data
 @Builder
@@ -20,4 +21,8 @@ public class AiCoachMessageItemResponse {
     private String content;
 
     private LocalDateTime createTime;
+
+    private List<String> suggestions;
+
+    private List<AiCoachReferenceResponse> references;
 }

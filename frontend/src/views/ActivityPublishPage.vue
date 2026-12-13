@@ -5,12 +5,12 @@ import AppIcon from '../components/AppIcon.vue'
 import AiLoadingOverlay from '../components/AiLoadingOverlay.vue'
 import { api } from '../api'
 import { getToken } from '../utils/auth'
-import { amapKeyTail, loadAMap } from '../utils/amap'
+import { loadAMap } from '../utils/amap'
+import { regionOptions } from '../utils/regions'
 import { resolveCitySelection } from '../utils/regionSelection'
 import { buildActivityAiFields, resolveActivitySubmitText } from '../utils/activityAiContent'
 
 const router = useRouter()
-const amapWebKey = (process.env.VUE_APP_AMAP_KEY || '').trim()
 
 const searchingPoi = ref(false)
 const generatingCopy = ref(false)
@@ -22,6 +22,8 @@ const places = ref([])
 const provinceOptions = ref([])
 const cityOptions = ref([])
 const districtOptions = ref([])
+const loadingRegions = ref(false)
+const regionError = ref(false)
 const aiResult = ref(null)
 const aiLoadingSteps = ['整理活动信息', '分析时间与地点', '生成召集文案', '提炼活动亮点', '补全注意事项与风险提示']
 
@@ -45,7 +47,6 @@ const form = reactive({
 const selectedPlaceId = ref(null)
 
 const isLoggedIn = computed(() => !!getToken())
-const amapKeyMask = computed(() => amapKeyTail())
 const activityBaseContent = computed(() => (form.activityDesc || form.content || '').trim())
 
 let mapInstance = null
@@ -53,6 +54,9 @@ let geocoderInstance = null
 let placeSearchInstance = null
 let citySearchInstance = null
 let pickedMarker = null
+let regionRequest = 0
+let locationRequest = 0
+let disposed = false
 
 function backToList() {
   router.push('/activities')
@@ -65,127 +69,58 @@ function normalizeRegionName(value) {
   return value || ''
 }
 
-function searchDistrict(keyword, level = 'country', subdistrict = 1) {
-  return new Promise((resolve) => {
-    if (!window.AMap?.DistrictSearch) {
-      resolve([])
-      return
-    }
-    const districtSearch = new window.AMap.DistrictSearch({
-      level,
-      subdistrict,
-      showbiz: false,
-      extensions: 'base'
-    })
-    districtSearch.search(keyword, (status, result) => {
-      if (status !== 'complete') {
-        resolve([])
-        return
-      }
-      resolve(result?.districtList || [])
-    })
-  })
-}
-
-async function searchDistrictByRest(keyword, subdistrict = 1) {
-  if (!amapWebKey) return []
-  const query = new URLSearchParams({
-    key: amapWebKey,
-    keywords: keyword,
-    subdistrict: String(subdistrict),
-    extensions: 'base'
-  }).toString()
+async function loadRegions(province = form.province, city = form.city, district = form.district, location = null) {
+  const request = ++regionRequest
+  const current = () => !disposed && request === regionRequest
+  loadingRegions.value = true
+  regionError.value = false
   try {
-    const response = await fetch(`/_AMapService/v3/config/district?${query}`)
-    const data = await response.json()
-    if (data?.status !== '1') return []
-    return data?.districts || []
+    const provinces = provinceOptions.value.length ? provinceOptions.value : await regionOptions('province')
+    const selectedProvince = provinces.includes(province) ? province : ''
+    const cities = selectedProvince ? await regionOptions('city', selectedProvince) : []
+    const selectedCity = resolveCitySelection(cities, city, selectedProvince)
+    const districts = selectedCity ? await regionOptions('district', selectedProvince, selectedCity) : []
+    if (!current() || (location != null && location !== locationRequest)) return
+    provinceOptions.value = provinces
+    cityOptions.value = cities
+    districtOptions.value = districts
+    form.province = selectedProvince
+    form.city = selectedCity
+    form.district = districts.includes(district) ? district : ''
   } catch (_) {
-    return []
+    if (current() && (location == null || location === locationRequest)) regionError.value = true
+  } finally {
+    if (current()) loadingRegions.value = false
   }
 }
 
-async function queryDistrictList(keyword, level = 'country', subdistrict = 1) {
-  const pluginList = await searchDistrict(keyword, level, subdistrict)
-  if (pluginList?.length) return pluginList
-  return searchDistrictByRest(keyword, subdistrict)
+function clearSelectedLocation() {
+  locationRequest++
+  selectedPlaceId.value = null
+  form.longitude = null
+  form.latitude = null
+  if (pickedMarker) pickedMarker.setMap(null)
 }
 
-async function loadProvinceOptions() {
-  const districtList = await queryDistrictList('中国', 'country', 1)
-  const provinces = districtList?.[0]?.districtList || []
-  provinceOptions.value = Array.from(new Set(provinces.map(item => item.name).filter(Boolean)))
-}
-
-async function loadCityOptions(provinceName) {
-  if (!provinceName) {
-    cityOptions.value = []
-    districtOptions.value = []
-    return
-  }
-  const districtList = await queryDistrictList(provinceName, 'province', 1)
-  const children = districtList?.[0]?.districtList || []
-
-  let cities = children
-    .map(item => item.name)
-    .filter(Boolean)
-    .filter(name => name !== '市辖区')
-
-  if (!cities.length || children[0]?.level === 'district') {
-    cities = [provinceName]
-  }
-
-  cityOptions.value = Array.from(new Set(cities))
-  if (!cityOptions.value.includes(form.city)) {
-    form.city = ''
-  }
-}
-
-async function loadDistrictOptions(cityName) {
-  if (!cityName) {
-    districtOptions.value = []
-    return
-  }
-  const districtList = await queryDistrictList(cityName, 'city', 1)
-  const children = districtList?.[0]?.districtList || []
-  const districts = children
-    .map(item => item.name)
-    .filter(Boolean)
-    .filter(name => name !== '市辖区')
-
-  districtOptions.value = Array.from(new Set(districts))
-  if (!districtOptions.value.includes(form.district)) {
-    form.district = ''
-  }
-}
-
-async function onProvinceChange() {
+function onProvinceChange() {
+  clearSelectedLocation()
   form.city = ''
   form.district = ''
+  cityOptions.value = []
   districtOptions.value = []
-  await loadCityOptions(form.province)
+  void loadRegions(form.province, '', '')
 }
 
-async function onCityChange() {
+function onCityChange() {
+  clearSelectedLocation()
   form.district = ''
-  await loadDistrictOptions(form.city)
+  districtOptions.value = []
+  void loadRegions(form.province, form.city, '')
 }
 
-async function setProvinceCityDistrict(provinceName, cityName, districtName = '') {
-  if (!provinceName) return
-  const currentCity = form.city
-  form.province = provinceName
-  await loadCityOptions(provinceName)
-  form.city = resolveCitySelection(cityOptions.value, cityName, provinceName, currentCity)
-  if (form.city) {
-    await loadDistrictOptions(form.city)
-  } else {
-    districtOptions.value = []
-    form.district = ''
-  }
-  if (districtName && districtOptions.value.includes(districtName)) {
-    form.district = districtName
-  }
+async function setProvinceCityDistrict(province, city, district, location) {
+  if (!province || regionError.value) return
+  await loadRegions(province, city, district, location)
 }
 
 function reverseGeocode(lng, lat) {
@@ -210,6 +145,7 @@ async function initMap() {
 
   try {
     const AMap = await loadAMap()
+    if (disposed || !mapRef.value) return
     mapInstance = new AMap.Map(mapRef.value, {
       zoom: 11,
       center: [116.397428, 39.90923],
@@ -222,14 +158,9 @@ async function initMap() {
     })
     citySearchInstance = new AMap.CitySearch()
 
-    await loadProvinceOptions()
-    if (!provinceOptions.value.length) {
-      mapError.value = '省市区数据加载失败，请检查高德 Key 白名单或代理配置'
-    }
-    citySearchInstance.getLocalCity(async (status, result) => {
-      if (status === 'complete' && result?.city) {
+    citySearchInstance.getLocalCity((status, result) => {
+      if (status === 'complete' && result?.city && mapInstance && !form.city && !selectedPlaceId.value && form.longitude == null) {
         mapInstance.setCity(result.city)
-        await setProvinceCityDistrict(result.province || result.city, result.city)
       }
     })
 
@@ -237,8 +168,8 @@ async function initMap() {
       selectCoordinateFromMap(e.lnglat.lng, e.lnglat.lat)
     })
     mapReady.value = true
-  } catch (error) {
-    mapError.value = error?.message || '地图加载失败，请检查网络或 Key 配置'
+  } catch (_) {
+    if (!disposed) mapError.value = '地图暂不可用，仍可选择地区并填写地点和地址。'
   }
 }
 
@@ -276,41 +207,51 @@ async function selectPoi(poi) {
   const lat = Number(poi.location.lat)
   if (!Number.isFinite(lng) || !Number.isFinite(lat)) return
 
+  const request = ++locationRequest
   selectedPlaceId.value = null
+  form.longitude = lng
+  form.latitude = lat
+  showPickedMarker(lng, lat)
   form.place = poi.name || ''
   const regeocode = await reverseGeocode(lng, lat)
+  if (disposed || request !== locationRequest) return
   const component = regeocode?.addressComponent
   form.address = regeocode?.formattedAddress || poi.address || poi.name || ''
   await setProvinceCityDistrict(
     normalizeRegionName(component?.province) || normalizeRegionName(poi.pname) || form.province,
     normalizeRegionName(component?.city) || normalizeRegionName(poi.cityname),
-    normalizeRegionName(component?.district) || normalizeRegionName(poi.adname)
+    normalizeRegionName(component?.district) || normalizeRegionName(poi.adname),
+    request
   )
-  form.longitude = lng
-  form.latitude = lat
-  showPickedMarker(form.longitude, form.latitude)
 }
 
 function selectRecommendPlace(item) {
+  locationRequest++
+  form.longitude = null
+  form.latitude = null
+  if (pickedMarker) pickedMarker.setMap(null)
   selectedPlaceId.value = item.placeId || null
   form.place = item.name || ''
   form.address = item.address || ''
 }
 
 function selectCoordinateFromMap(lng, lat) {
+  const request = ++locationRequest
   selectedPlaceId.value = null
   form.longitude = Number(lng.toFixed(6))
   form.latitude = Number(lat.toFixed(6))
   showPickedMarker(form.longitude, form.latitude)
   if (!geocoderInstance) return
   geocoderInstance.getAddress([form.longitude, form.latitude], async (status, result) => {
-    if (status !== 'complete') return
+    if (status !== 'complete' || disposed || request !== locationRequest) return
     const component = result?.regeocode?.addressComponent
     await setProvinceCityDistrict(
       normalizeRegionName(component?.province) || form.province,
       normalizeRegionName(component?.city) || normalizeRegionName(component?.province),
-      normalizeRegionName(component?.district)
+      normalizeRegionName(component?.district),
+      request
     )
+    if (disposed || request !== locationRequest) return
     form.address = result?.regeocode?.formattedAddress || form.address || ''
     if (!form.place) {
       form.place = component?.township || component?.street || form.address || '地图选点'
@@ -400,8 +341,12 @@ async function publishActivity() {
     alert('请填写活动标题')
     return
   }
-  if (!form.city) {
-    alert('请选择城市')
+  if (loadingRegions.value) {
+    alert('请等地区资料加载完成后再发布')
+    return
+  }
+  if (!form.city.trim()) {
+    alert(regionError.value ? '请填写城市' : '请选择城市')
     return
   }
   if (!form.activityTime) {
@@ -463,7 +408,7 @@ async function publishActivity() {
 }
 
 watch(() => form.city, (city) => {
-  if (city && mapInstance) {
+  if (city && mapInstance && form.longitude == null) {
     mapInstance.setCity(city)
   }
 })
@@ -473,11 +418,18 @@ onMounted(async () => {
     router.push('/login')
     return
   }
-  places.value = await api.places()
-  await initMap()
+  void loadRegions()
+  void initMap()
+  try {
+    const results = await api.places()
+    if (!disposed) places.value = results
+  } catch (_) {
+    // Optional recommendations must not prevent publishing.
+  }
 })
 
 onBeforeUnmount(() => {
+  disposed = true
   if (pickedMarker) pickedMarker.setMap(null)
   if (mapInstance) {
     mapInstance.destroy()
@@ -527,16 +479,25 @@ onBeforeUnmount(() => {
             <input v-model.number="form.maxNum" type="number" min="2" max="6" placeholder="人数上限（2-6）" />
           </div>
 
-          <div class="form-grid three-col publish-step" :style="{ '--motion-index': 2 }">
-            <select v-model="form.province" @change="onProvinceChange">
+          <p v-if="loadingRegions" class="muted" role="status">地区资料加载中…</p>
+          <div v-if="regionError">
+            <p class="muted" role="status">地区列表暂不可用，可直接填写城市和区县。</p>
+            <button type="button" class="btn-soft" @click="loadRegions()">重新加载地区</button>
+            <div class="form-grid two-col">
+              <input v-model="form.city" aria-label="城市" placeholder="城市（必填）" />
+              <input v-model="form.district" aria-label="区县" placeholder="区县（可选）" />
+            </div>
+          </div>
+          <div v-else class="form-grid three-col publish-step" :style="{ '--motion-index': 2 }">
+            <select v-model="form.province" aria-label="省份" :disabled="!provinceOptions.length" @change="onProvinceChange">
               <option value="">选择省份</option>
               <option v-for="item in provinceOptions" :key="item" :value="item">{{ item }}</option>
             </select>
-            <select v-model="form.city" :disabled="!form.province" @change="onCityChange">
+            <select v-model="form.city" aria-label="城市" :disabled="!cityOptions.length" @change="onCityChange">
               <option value="">{{ form.province ? '选择城市' : '请先选择省份' }}</option>
               <option v-for="item in cityOptions" :key="item" :value="item">{{ item }}</option>
             </select>
-            <select v-model="form.district" :disabled="!form.city">
+            <select v-model="form.district" aria-label="区县" :disabled="!districtOptions.length" @change="clearSelectedLocation">
               <option value="">{{ form.city ? '选择区县（可选）' : '请先选择城市' }}</option>
               <option v-for="item in districtOptions" :key="item" :value="item">{{ item }}</option>
             </select>
@@ -544,7 +505,7 @@ onBeforeUnmount(() => {
 
           <div class="form-grid search-grid publish-step" :style="{ '--motion-index': 3 }">
             <input v-model="locationKeyword" placeholder="搜索场地关键词（如：滑板公园）" />
-            <button :disabled="searchingPoi" class="btn-soft" @click="searchPoi">
+            <button type="button" :disabled="searchingPoi || !mapReady" class="btn-soft" @click="searchPoi">
               <AppIcon name="search" :size="15" />
               {{ searchingPoi ? '搜索中...' : '搜索场地' }}
             </button>
@@ -644,7 +605,6 @@ onBeforeUnmount(() => {
         <aside>
           <div class="side-card publish-step" :style="{ '--motion-index': 3 }">
             <h3>地图选点</h3>
-            <p class="muted">高德 Web API（{{ amapKeyMask }}）</p>
             <p v-if="!mapReady && !mapError" class="muted">地图加载中...</p>
             <p v-if="mapError" class="error">{{ mapError }}</p>
             <div ref="mapRef" class="amap-container"></div>
@@ -676,9 +636,8 @@ onBeforeUnmount(() => {
   display: grid;
   gap: 16px;
   border-radius: 20px;
-  background:
-    radial-gradient(circle at top right, rgba(15, 118, 110, 0.08), transparent 32%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.99), rgba(248, 250, 252, 0.96));
+  background: radial-gradient(circle at top right, rgba(15, 118, 110, 0.08), transparent 32%),
+    linear-gradient(180deg, rgba(var(--night-paper-rgb, 255, 255, 255), 0.99), rgba(var(--night-muted-rgb, 248, 250, 252), 0.96));
 }
 
 .top-head {
@@ -734,7 +693,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   padding: 14px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(247, 249, 255, 0.98));
+  background: linear-gradient(180deg, rgba(var(--night-paper-rgb, 255, 255, 255), 0.98), rgba(var(--night-muted-rgb, 247, 249, 255), 0.98));
   display: grid;
   gap: 14px;
 }
@@ -771,7 +730,7 @@ onBeforeUnmount(() => {
 .ai-result-block {
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: #fff;
+  background: var(--night-surface, #fff);
   padding: 12px;
   display: grid;
   gap: 10px;
@@ -841,7 +800,7 @@ onBeforeUnmount(() => {
 .side-card {
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
-  background: rgba(248, 250, 252, 0.86);
+  background: rgba(var(--night-muted-rgb, 248, 250, 252), 0.86);
   padding: 14px;
   margin-bottom: 10px;
 }
@@ -856,7 +815,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--line);
   border-radius: 10px;
   overflow: hidden;
-  background: #f1f5f9;
+  background: var(--night-surface-muted, #f1f5f9);
 }
 
 .recommend-item {

@@ -120,7 +120,7 @@ onMounted(async () => { await work.init(); await refresh() })
 </script>
 <template>
   <main class="training-page">
-    <header class="training-head"><div><p class="muted">训练执行与指导 · 文字教学与用户自评</p><h1>我的训练</h1></div><RouterLink to="/skate">返回原训练与动作打卡</RouterLink><RouterLink to="/ai-coach">AI教练</RouterLink></header>
+    <header class="training-head"><div><p class="muted">训练执行与指导 · 文字教学与用户自评</p><h1>我的训练</h1></div><RouterLink to="/skate?tab=training">返回训练计划</RouterLink><RouterLink to="/ai-coach">AI教练</RouterLink></header>
     <p v-if="getRole() !== 'USER'">本训练入口面向用户账号；管理员请使用训练内容管理入口。</p>
     <TrainingStatus :work="work" :blocked="locked || !!work.busy.plan" @retry="retryWrite" @refresh="refresh" />
     <nav class="training-tabs" aria-label="训练区域"><button v-for="(name,key) in tabs" :key="key" type="button" :aria-current="tab === key ? 'page' : undefined" :disabled="locked || !work.ready.value" @click="setTab(key)">{{ name }}</button></nav>

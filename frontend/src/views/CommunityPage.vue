@@ -8,15 +8,17 @@ import { categoryGroup, categoryMatches, usePublicCategories } from '../utils/pu
 import { getAuthChangedEventName, getRole, getToken } from '../utils/auth'
 import { loadCachedPublic } from '../utils/requestCache'
 import { parseImages } from '../utils/url'
+import {
+  communityPostLocation, communityQueryPage as queryPage, communityQuerySort as querySort,
+  communityQueryText as queryText, communityRefreshVersion, pickCommunityQuery
+} from '../utils/communityNavigation.mjs'
 
 defineOptions({ name: 'CommunityPage' })
 
 const router = useRouter()
 const route = useRoute()
-const queryText = (value, max=80) => typeof value === 'string' && value.length <= max && !/[\u0000-\u001f<>]/.test(value) ? value : ''
-const queryPage = value => /^\d{1,6}$/.test(String(value)) && Number(value)>0 ? Number(value) : 1
-const querySort = value => ['latest','hot','recommended','likes','comments'].includes(value) ? value : 'latest'
 let syncingQuery = false
+let seenRefresh = communityRefreshVersion()
 
 const posts = ref([])
 const page = ref(queryPage(route.query.page))
@@ -49,8 +51,7 @@ async function loadCategories() {
 }
 function syncUrl() {
   if (route.path !== '/community') return
-  const query={...route.query,category:selectedCategory.value || undefined,sort:selectedSort.value,page:String(page.value),keyword:keyword.value.trim() || undefined}
-  router.push({path:'/community',query})
+  router.push({ path: '/community', query: listQuery() })
 }
 const sortOptions = [
   { label: '最新', value: 'latest' },
@@ -77,8 +78,23 @@ function showActionError(e, fallback = '操作失败，请稍后重试') {
 }
 
 
+function listQuery() {
+  return pickCommunityQuery({
+    category: selectedCategory.value,
+    sort: selectedSort.value,
+    page: String(page.value),
+    keyword: keyword.value
+  })
+}
+
 function goPostDetail(postId) {
-  router.push(`/community/post/${postId}`)
+  const location = communityPostLocation(postId, route.query)
+  if (location) router.push(location)
+}
+
+function goPublish() {
+  if (!getToken()) return router.push('/login')
+  router.push({ path: '/community/publish', query: pickCommunityQuery(route.query) })
 }
 
 function goNewsDetail(newsId) {
@@ -272,7 +288,9 @@ watch([selectedCategory, selectedSort], async () => {
 watch(() => [route.path,route.query], () => {
   if (route.path !== '/community') return
   const requested=queryText(route.query.category),category=categoryMetadata.value && !knownCategory(requested) ? '' : requested,sort=querySort(route.query.sort),nextPage=queryPage(route.query.page),kw=queryText(route.query.keyword,200)
-  if (category===selectedCategory.value && sort===selectedSort.value && nextPage===page.value && kw===keyword.value.trim()) return
+  const refreshNeeded = seenRefresh !== communityRefreshVersion()
+  seenRefresh = communityRefreshVersion()
+  if (!refreshNeeded && category===selectedCategory.value && sort===selectedSort.value && nextPage===page.value && kw===keyword.value.trim()) return
   syncingQuery=true;selectedCategory.value=category;selectedSort.value=sort;page.value=nextPage;keyword.value=kw;syncingQuery=false
   loadPosts()
 })
@@ -289,29 +307,19 @@ onMounted(async () => {
 <template>
   <div class="page-grid community-page">
     <section>
-      <div class="card community-hero">
-        <div>
-          <p class="hero-sub">社区内容广场</p>
-          <h2>看看大家今天练了什么</h2>
-          <p class="muted">按技巧、装备、路线和同城内容筛选，快速找到值得看的帖子。</p>
-        </div>
-        <button class="btn-primary" @click="isLoggedIn ? $router.push('/community/publish') : $router.push('/login')">
-          <AppIcon name="plus" :size="15" />
-          发布新帖子
-        </button>
-      </div>
-
       <div class="card">
-        <div class="section-head">
+        <div class="section-head community-heading">
           <div>
-            <p class="hero-sub">POST FEED</p>
-            <h3>帖子广场</h3>
+            <h1>帖子广场</h1>
             <p class="muted">{{ listSummary }}</p>
           </div>
-          <button class="btn-soft" @click="loadPosts">
-            <AppIcon name="refresh" :size="15" />
-            刷新
-          </button>
+          <div class="community-heading-actions">
+            <button class="btn-soft" @click="loadPosts">刷新</button>
+            <button class="btn-primary" @click="goPublish()">
+              <AppIcon name="plus" :size="15" />
+              发布新帖子
+            </button>
+          </div>
         </div>
 
         <div class="feed-toolbar">
@@ -457,6 +465,7 @@ onMounted(async () => {
     <aside>
       <div class="card">
         <div class="section-head"><h3>平台公告</h3></div>
+        <p v-if="!notices.length" class="muted side-empty">暂无公告</p>
         <div class="motion-list side-motion-list">
           <div
             v-for="(n, index) in notices.slice(0, 6)"
@@ -471,6 +480,7 @@ onMounted(async () => {
       </div>
       <div class="card">
         <div class="section-head"><h3>滑板资讯</h3></div>
+        <p v-if="!newsList.length" class="muted side-empty">暂无资讯</p>
         <div class="motion-list side-motion-list">
           <div
             v-for="(n, index) in newsList.slice(0, 8)"
@@ -520,7 +530,7 @@ onMounted(async () => {
   border: 1px solid var(--line);
   border-radius: 14px;
   padding: 16px;
-  background: #fff;
+  background: var(--night-surface, #fff);
   box-shadow: var(--shadow-sm);
   overflow: hidden;
 }
@@ -619,7 +629,7 @@ onMounted(async () => {
 .post-content {
   margin: 0;
   white-space: pre-wrap;
-  color: #1f2937;
+  color: var(--night-text, #1f2937);
   line-height: 1.65;
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -656,7 +666,7 @@ onMounted(async () => {
   border: 1px solid var(--line);
   border-radius: 999px;
   padding: 4px 9px;
-  background: #f8fafc;
+  background: var(--night-surface-muted, #f8fafc);
   color: var(--text-soft);
   font-size: 12px;
 }
@@ -731,11 +741,17 @@ onMounted(async () => {
   gap: 10px;
 }
 
+.community-heading h1 { font-size: clamp(22px, 3vw, 30px); margin: 0; line-height: 1.18; }
+.community-heading .muted { margin: 5px 0 0; }
+.community-heading-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+@media (min-width: 1024px) {
+  .chip-row .filter-chip, .sort-row .sort-chip { padding: 5px 8px; min-height: 32px; font-size: 13px; }
+}
 .feed-toolbar {
   border: 1px solid var(--line);
   border-radius: 12px;
   padding: 12px;
-  background: #f8fafc;
+  background: var(--night-surface-muted, #f8fafc);
   display: grid;
   gap: 10px;
   margin-bottom: 12px;
@@ -758,7 +774,7 @@ onMounted(async () => {
 .sort-chip {
   border: 1px solid var(--line);
   border-radius: 999px;
-  background: #fff;
+  background: var(--night-surface, #fff);
   color: var(--text-soft);
   padding: 7px 11px;
   min-height: 34px;

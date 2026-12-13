@@ -7,6 +7,7 @@ import { api } from '../api'
 import { ACTIVITY_STATUS_LABEL, normalizeActivityStatus } from '../constants/activity'
 import { normalizeMediaUrl, parseImages, firstImage } from '../utils/url'
 import { getToken } from '../utils/auth'
+import { localImageFallback } from '../utils/imageFallback'
 import { loadCachedPublic } from '../utils/requestCache'
 
 defineOptions({ name: 'HomePage' })
@@ -28,6 +29,12 @@ const searchResults = ref([])
 const searchLoading = ref(false)
 const searchError = ref('')
 const currentSlide = ref(0)
+const autoplayPaused = ref(false)
+const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')
+const prefersStill = ref(Boolean(reducedMotion?.matches))
+const carouselHovered = ref(false)
+const carouselFocused = ref(false)
+const localCover = '/brand/skate-street-cover.svg'
 let timerId = null
 let deferredHomeDataId = null
 let deferredHomeDataMode = ''
@@ -76,9 +83,9 @@ const fallbackBanners = [
 const activeBanners = computed(() => (bannerList.value.length ? bannerList.value : fallbackBanners))
 const currentBanner = computed(() => activeBanners.value[currentSlide.value] || activeBanners.value[0])
 const entryCards = [
-  { key: 'community', title: '看社区帖子', desc: '动作经验、装备讨论、路线分享都在这里', icon: 'posts', path: '/community', action: '进入社区' },
+  { key: 'community', title: '看社区帖子', desc: '动作经验、装备和练习路线', icon: 'posts', path: '/community', action: '进入社区' },
   { key: 'activities', title: '找同城约板', desc: '浏览附近活动，报名一起练板', icon: 'activities', path: '/activities', action: '查看活动' },
-  { key: 'news', title: '看滑板资讯', desc: '赛事、品牌、装备和社区动态', icon: 'news', path: '/bulletins', action: '浏览快讯' },
+  { key: 'news', title: '看滑板资讯', desc: '赛事、品牌、装备和社区动态', icon: 'news', path: '/#skate-news', action: '浏览资讯' },
   { key: 'coach', title: '问 AI 滑板老师', desc: '动作要点、训练计划和安全提醒', icon: 'skateboard', path: '/ai-coach', action: '开始提问' }
 ]
 const homeStats = computed(() => [
@@ -153,7 +160,7 @@ function goBannerTarget() {
   if (!currentBanner.value?.linkUrl) return
   const target = currentBanner.value.linkUrl.trim()
   if (target.startsWith('http://') || target.startsWith('https://')) {
-    window.open(target, '_blank')
+    window.open(target, '_blank', 'noopener,noreferrer')
     return
   }
   router.push(target)
@@ -227,7 +234,7 @@ async function setCurrentSlide(index) {
 
 function startAutoplay() {
   stopAutoplay()
-  if (activeBanners.value.length <= 1) return
+  if (activeBanners.value.length <= 1 || autoplayPaused.value || carouselHovered.value || carouselFocused.value || prefersStill.value) return
   timerId = setInterval(() => {
     nextBanner()
   }, autoplayIntervalMs.value)
@@ -240,6 +247,25 @@ function stopAutoplay() {
   }
 }
 
+function syncCarouselHover(value) {
+  carouselHovered.value = value
+  startAutoplay()
+}
+
+function syncCarouselFocus(event) {
+  carouselFocused.value = event.type === 'focusin' || event.currentTarget.contains(event.relatedTarget)
+  startAutoplay()
+}
+
+function syncMotionPreference(event) {
+  prefersStill.value = event.matches
+  startAutoplay()
+}
+
+function toggleAutoplay() {
+  autoplayPaused.value = !autoplayPaused.value
+  startAutoplay()
+}
 
 async function loadHomePrimaryData() {
   loading.value = true
@@ -326,10 +352,12 @@ function scheduleDeferredHomeData() {
 }
 
 onMounted(async () => {
+  reducedMotion?.addEventListener?.('change', syncMotionPreference)
   await loadHomePrimaryData()
   scheduleDeferredHomeData()
 })
 onBeforeUnmount(() => {
+  reducedMotion?.removeEventListener?.('change', syncMotionPreference)
   cancelDeferredHomeData()
   stopAutoplay()
 })
@@ -343,25 +371,35 @@ onDeactivated(() => {
 
 <template>
   <div class="home-wrap">
-    <section class="hero-stage" @mouseenter="stopAutoplay" @mouseleave="startAutoplay">
-      <div class="carousel-main" @click="goBannerTarget">
+    <section class="hero-stage" aria-labelledby="home-title">
+      <div class="home-intro">
+        <p class="home-kicker"><span></span> 滑板交流社区</p>
+        <h1 id="home-title" class="home-title" tabindex="-1">从第一次上板，<br />到找到一起练的人</h1>
+        <p class="home-intro-copy">查一个动作、记一次练习，或者约上附近的板友出门。</p>
+        <div class="home-intro-actions">
+          <RouterLink class="home-action-primary" to="/skate?tab=tricks">看看怎么练 <span aria-hidden="true">↗</span></RouterLink>
+          <RouterLink class="home-action-secondary" to="/activities">找同城板友</RouterLink>
+        </div>
+      </div>
+      <div class="carousel-main" role="group" aria-label="推荐内容" @mouseenter="syncCarouselHover(true)" @mouseleave="syncCarouselHover(false)" @focusin="syncCarouselFocus" @focusout="syncCarouselFocus">
         <div class="carousel-image-frame">
           <transition name="carousel-fade">
             <img
               :key="currentSlide"
               :src="currentBanner.imageUrl"
-              :alt="currentBanner.title"
+              alt=""
               fetchpriority="high"
               decoding="async"
               @load="markBannerImageLoaded(currentBanner.imageUrl); preloadNearbyBanner(currentSlide)"
+              @error="localImageFallback($event, localCover)"
             />
           </transition>
         </div>
         <div class="hero-shade"></div>
-        <button class="carousel-nav nav-prev" type="button" aria-label="上一张" @click.stop="prevBanner">
+        <button v-if="activeBanners.length > 1" class="carousel-nav nav-prev" type="button" aria-label="上一张" @click.stop="prevBanner">
           <AppIcon name="arrow-left" :size="18" />
         </button>
-        <button class="carousel-nav nav-next" type="button" aria-label="下一张" @click.stop="nextBanner">
+        <button v-if="activeBanners.length > 1" class="carousel-nav nav-next" type="button" aria-label="下一张" @click.stop="nextBanner">
           <AppIcon name="arrow-right" :size="18" />
         </button>
         <div class="hero-caption">
@@ -369,33 +407,11 @@ onDeactivated(() => {
             <div :key="currentSlide" class="hero-caption-copy">
               <span>今日推荐</span>
               <strong>{{ currentBanner.title }}</strong>
-              <small v-if="currentBanner.linkUrl">{{ bannerLinkText(currentBanner.linkUrl) }}</small>
+              <button v-if="currentBanner.linkUrl" class="hero-open" type="button" @click="goBannerTarget">{{ bannerLinkText(currentBanner.linkUrl) }} <span aria-hidden="true">↗</span></button>
             </div>
           </transition>
         </div>
-        <aside class="event-panel">
-          <div class="event-panel-head">
-            <div>
-              <span>NEWS</span>
-              <h3>滑板资讯</h3>
-            </div>
-            <button type="button" class="event-more-btn" @click.stop="$router.push('/bulletins')">更多</button>
-          </div>
-          <div
-            v-for="item in newsList.slice(0, 4)"
-            :key="item.newsId"
-            class="event-row"
-            @click.stop="goNewsDetail(item.newsId)"
-          >
-            <span class="event-badge">资讯</span>
-            <div class="event-main">
-              <p class="event-title">{{ item.title }}</p>
-              <p class="event-meta">{{ item.createTime?.replace('T', ' ').slice(0, 10) }}</p>
-            </div>
-          </div>
-          <p v-if="newsState === 'loading'" role="status">滑板资讯加载中…</p><p v-if="newsState === 'error'" role="alert">{{ newsError }} <button type="button" @click="loadNews">重试资讯</button></p><p v-if="newsState === 'ready' && !newsList.length" class="event-empty">暂无滑板资讯，稍后将同步最新赛事与冠军动态。</p>
-        </aside>
-        <div class="dots">
+        <div v-if="activeBanners.length > 1" class="dots">
           <button
             v-for="(banner, index) in activeBanners"
             :key="banner.bannerId ?? index"
@@ -405,6 +421,9 @@ onDeactivated(() => {
             :aria-current="index === currentSlide ? 'true' : undefined"
             @click.stop="setCurrentSlide(index)"
           />
+          <button v-if="!prefersStill" class="carousel-pause" type="button" :aria-label="autoplayPaused ? '继续轮播' : '暂停轮播'" @click="toggleAutoplay">
+            <span aria-hidden="true">{{ autoplayPaused ? '▶' : 'Ⅱ' }}</span>
+          </button>
         </div>
       </div>
     </section>
@@ -412,7 +431,7 @@ onDeactivated(() => {
     <section class="mobile-event-strip" aria-label="移动端滑板资讯">
       <div class="mobile-event-head">
         <span>NEWS</span>
-        <button type="button" class="event-more-btn" @click="$router.push('/bulletins')">更多</button>
+        <button type="button" class="event-more-btn" @click="$router.push('/#skate-news')">更多资讯</button>
       </div>
       <div class="mobile-event-list">
         <button
@@ -442,19 +461,19 @@ onDeactivated(() => {
           <strong>{{ item.title }}</strong>
           <small>{{ item.desc }}</small>
         </span>
-        <em>{{ item.action }}</em>
+        <em>{{ item.action }} <span aria-hidden="true">↗</span></em>
       </button>
     </section>
 
     <section class="card unified-search-panel" aria-label="全站搜索">
       <div class="section-head">
         <div>
-          <p class="section-eyebrow">DISCOVER</p>
-          <h3>搜索帖子、活动、场地、视频和动作</h3>
+          <p class="section-eyebrow">全站搜索</p>
+          <h3>想找什么？</h3>
         </div>
       </div>
       <div class="unified-search-box">
-        <input v-model="searchKeyword" placeholder="试试搜索 Ollie、新手、成都、护具..." @keyup.enter="runUnifiedSearch" />
+        <input v-model="searchKeyword" aria-label="搜索帖子、活动、场地、视频和动作" placeholder="试试搜索 Ollie、新手、成都、护具..." @keyup.enter="runUnifiedSearch" />
         <button class="btn-primary" :disabled="searchLoading" @click="runUnifiedSearch">
           <AppIcon name="search" :size="15" />
           {{ searchLoading ? '搜索中...' : '搜索' }}
@@ -480,7 +499,7 @@ onDeactivated(() => {
     <section class="card info-stage">
       <div class="section-head info-head">
         <div>
-          <p class="section-eyebrow">COMMUNITY</p>
+          <p class="section-eyebrow">社区精选</p>
           <h3>先看大家最近在聊什么</h3>
         </div>
         <button class="btn-soft" @click="$router.push('/community')">更多</button>
@@ -514,10 +533,9 @@ onDeactivated(() => {
     <section class="card news-stage">
       <div class="section-head">
         <div>
-          <p class="section-eyebrow">NEWS</p>
-          <h3 id="skate-news" tabindex="-1">滑板资讯</h3>
+          <p class="section-eyebrow">资讯动态</p>
+          <h2 id="skate-news" tabindex="-1">滑板资讯</h2>
         </div>
-        <button class="btn-soft" @click="$router.push('/bulletins')">更多快讯</button>
       </div>
         <div class="news-list">
           <div v-for="item in newsList.slice(0, 6)" :key="item.newsId" class="news-row">
@@ -605,7 +623,6 @@ onDeactivated(() => {
     <section class="card">
       <div class="section-head">
         <h3 id="site-notices" tabindex="-1">平台公告</h3>
-        <button class="btn-soft" @click="$router.push('/community')">查看全部</button>
       </div>
       <div class="notice-grid">
         <div v-for="n in notices.slice(0, 3)" :key="n.noticeId" class="notice-item">
@@ -623,6 +640,8 @@ onDeactivated(() => {
   gap: 18px;
 }
 
+.home-title { margin: 0; font-size: clamp(24px, 3vw, 36px); line-height: 1.24; }
+.home-title:focus { outline: none; }
 .hero-stage {
   position: relative;
   min-height: 520px;
@@ -773,13 +792,6 @@ onDeactivated(() => {
   right: 12px;
 }
 
-.hero-sub {
-  margin: 0;
-  font-size: 12px;
-  letter-spacing: 0.16em;
-  color: rgba(255, 255, 255, 0.88);
-}
-
 .entry-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -789,7 +801,7 @@ onDeactivated(() => {
 .entry-card {
   border: 1px solid var(--line);
   border-radius: 12px;
-  background: #fff;
+  background: var(--night-surface, #fff);
   padding: 14px;
   min-height: 142px;
   display: grid;
@@ -824,7 +836,7 @@ onDeactivated(() => {
 
 .entry-copy strong {
   font-size: 17px;
-  color: #111827;
+  color: var(--night-text, #111827);
 }
 
 .entry-copy small {
@@ -833,7 +845,7 @@ onDeactivated(() => {
 }
 
 .entry-card em {
-  color: #111827;
+  color: var(--night-text, #111827);
   font-style: normal;
   font-weight: 700;
   font-size: 13px;
@@ -869,7 +881,7 @@ onDeactivated(() => {
   padding: 12px;
   border: 1px solid var(--line);
   border-radius: 10px;
-  background: #fff;
+  background: var(--night-surface, #fff);
   text-align: left;
 }
 
@@ -877,14 +889,14 @@ onDeactivated(() => {
   width: fit-content;
   padding: 3px 8px;
   border-radius: 999px;
-  background: #eef2ff;
-  color: #3730a3;
+  background: var(--night-theme-info-surface, #eef2ff);
+  color: var(--night-theme-info-text, #3730a3);
   font-size: 12px;
   font-weight: 800;
 }
 
 .search-result-card strong {
-  color: #111827;
+  color: var(--night-text, #111827);
   line-height: 1.35;
 }
 
@@ -904,58 +916,13 @@ onDeactivated(() => {
   letter-spacing: 0.08em;
 }
 
-.event-panel {
-  position: absolute;
-  right: 24px;
-  top: 96px;
-  width: min(340px, 25%);
-  max-height: calc(100% - 126px);
-  overflow: auto;
-  z-index: 5;
-  background: rgba(255, 255, 255, 0.92);
-  border: 1px solid rgba(255, 255, 255, 0.58);
-  padding: 14px;
-  color: var(--text);
-  border-radius: 18px;
-  box-shadow: 0 18px 40px rgba(15, 23, 42, 0.12);
-}
 
 .mobile-event-strip {
   display: none;
 }
 
-.event-panel::-webkit-scrollbar {
-  width: 6px;
-}
 
-.event-panel::-webkit-scrollbar-thumb {
-  background: rgba(100, 116, 139, 0.35);
-  border-radius: 999px;
-}
 
-.event-panel-head {
-  display: flex;
-  align-items: start;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 4px 4px 10px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.52);
-}
-
-.event-panel-head span {
-  display: block;
-  margin-bottom: 2px;
-  color: var(--text-muted);
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.16em;
-}
-
-.event-panel h3 {
-  margin: 0;
-  font-size: 20px;
-  color: var(--text);
-}
 
 .event-more-btn {
   min-height: 30px;
@@ -964,56 +931,6 @@ onDeactivated(() => {
   color: var(--text-soft);
   font-size: 12px;
   box-shadow: none;
-}
-
-.event-row {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 10px;
-  align-items: start;
-  margin-top: 10px;
-  padding: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.54);
-  border-radius: 13px;
-  background: rgba(255, 255, 255, 0.48);
-  cursor: pointer;
-  transition: border-color 0.2s ease, background 0.2s ease, transform 0.2s ease;
-}
-
-.event-row:hover {
-  transform: translateY(-1px);
-  border-color: rgba(15, 118, 110, 0.24);
-  background: rgba(255, 255, 255, 0.76);
-}
-
-.event-badge {
-  margin-top: 2px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 2px;
-  background: rgba(17, 24, 39, 0.92);
-  padding: 1px 7px;
-  font-size: 11px;
-  white-space: nowrap;
-  color: #fff;
-}
-
-.event-title {
-  margin: 0;
-  font-size: 15px;
-  line-height: 1.42;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  word-break: break-word;
-}
-
-.event-meta {
-  margin: 4px 0 0;
-  color: var(--text-soft);
-  font-size: 12px;
 }
 
 .event-empty {
@@ -1037,7 +954,7 @@ onDeactivated(() => {
   height: 10px;
   border-radius: 999px;
   border: 1px solid rgba(226, 232, 240, 0.95);
-  background: rgba(255, 255, 255, 0.78);
+  background: rgba(var(--night-paper-rgb, 255, 255, 255), 0.78);
   transition: transform 0.25s var(--motion-ease), background-color 0.25s ease, border-color 0.25s ease;
 }
 
@@ -1232,7 +1149,7 @@ onDeactivated(() => {
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   padding: 12px;
-  background: #fcfcfc;
+  background: var(--night-surface, #fcfcfc);
 }
 
 .line-clamp {
@@ -1255,14 +1172,6 @@ onDeactivated(() => {
     grid-template-columns: 1fr;
   }
 
-  .event-panel {
-    opacity: 0;
-    pointer-events: none;
-    max-height: 0;
-    padding: 0;
-    border: 0;
-    overflow: hidden;
-  }
 
   .hero-caption {
     max-width: calc(100% - 52px);
@@ -1274,8 +1183,7 @@ onDeactivated(() => {
     padding: 12px;
     border: 1px solid rgba(18, 21, 19, 0.08);
     border-radius: 16px;
-    background:
-      linear-gradient(90deg, rgba(21, 25, 23, 0.96), rgba(8, 122, 109, 0.88)),
+    background: linear-gradient(90deg, rgba(21, 25, 23, 0.96), rgba(8, 122, 109, 0.88)),
       #151917;
     color: #fff;
     box-shadow: 0 12px 28px rgba(18, 21, 19, 0.14);
@@ -1295,7 +1203,7 @@ onDeactivated(() => {
   }
 
   .mobile-event-head .event-more-btn {
-    background: rgba(255, 255, 255, 0.14);
+    background: rgba(var(--night-paper-rgb, 255, 255, 255), 0.14);
     border-color: rgba(255, 255, 255, 0.18);
     color: #fff;
   }
@@ -1321,7 +1229,7 @@ onDeactivated(() => {
     padding: 11px 12px;
     border-color: rgba(255, 255, 255, 0.16);
     border-radius: 13px;
-    background: rgba(255, 255, 255, 0.12);
+    background: rgba(var(--night-paper-rgb, 255, 255, 255), 0.12);
     color: #fff;
     text-align: left;
     box-shadow: none;
@@ -1466,6 +1374,11 @@ onDeactivated(() => {
   }
 }
 
+@media (min-width: 1024px) {
+  .hero-stage, .carousel-main { min-height: 350px; }
+  .carousel-nav { opacity: 0.75; }
+  .entry-card { min-height: 84px; }
+}
 @media (prefers-reduced-motion: reduce) {
   .carousel-image-frame img,
   .carousel-fade-enter-active,

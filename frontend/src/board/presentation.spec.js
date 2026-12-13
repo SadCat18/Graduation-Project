@@ -5,7 +5,7 @@ import Pricing from '../components/board/BoardPricing.vue'
 import Evaluation from '../components/board/BoardEvaluation.vue'
 import Checks from '../components/board/BoardChecks.vue'
 import Assistant from '../views/BoardAssistantPage.vue'
-import { itemSpecs, referenceBudgetLowerBound, planSection, checkGroups } from './presentation'
+import { itemSpecs, referenceBudgetLowerBound, planSection, planBudgetCounts, checkGroups } from './presentation'
 import { parseBudget, clone } from './state'
 import reference from '../../tests/fixtures/board/reference-600.json'
 const m=vi.hoisted(()=>({api:{recommend:vi.fn(),compare:vi.fn()},router:{push:vi.fn()}}))
@@ -46,7 +46,7 @@ it('D01 strict frozen predicate rejects each malformed, missing, blocked or unkn
  expect(planSection({...valid(),checks:[{state:'INCOMPATIBLE'}]})).toBe('incompatible');expect(planSection({...valid(),validationState:'INCOMPATIBLE'})).toBe('incompatible');expect(planSection({...valid(),pricingMode:'EXACT',validationState:'VERIFIED'})).toBe('exact')
 })
 it('D01 recorded response has empty complete assembly, all pending retained with sources and lower bound',async()=>{
- m.api.recommend.mockResolvedValue(clone(reference.ACTION.response));w=mount(Assistant,{global:{stubs:{RouterLink:true}}});w.findComponent(Demand).vm.$emit('submit',reference.ACTION.request);await flushPromises();await button('配件组装（3）').trigger('click');expect(w.find('[data-section="reference"]').exists()).toBe(false);expect(w.find('[data-section="pending"]').findAll('.board-actions')).toHaveLength(3);expect(w.text()).toContain('186.20');expect(w.text()).toContain('完整总价未知')
+ m.api.recommend.mockResolvedValue(clone(reference.ACTION.response));w=mount(Assistant,{global:{stubs:{RouterLink:true}}});w.findComponent(Demand).vm.$emit('submit',reference.ACTION.request);await flushPromises();await button('配件组装（3）').trigger('click');expect(w.find('[data-section="reference"]').exists()).toBe(false);expect(w.find('[data-section="pending"]').findAll('.board-actions')).toHaveLength(3);expect(w.get('[data-testid="board-budget-summary"]').text()).toContain('仅已知部分已超预算 3 套');expect(w.get('[data-testid="board-budget-summary"]').text()).toContain('参考估价在预算内 3 套');expect(w.find('[data-section="pending"]').findAll('[data-budget-outcome="subtotalAbove"]')).toHaveLength(3);expect(w.text()).toContain('186.20');expect(w.text()).toContain('完整总价未知')
 })
 it('D01 full/pending/incompatible groups preserve identities; budget overflow stays explicit',async()=>{
  const full=valid(),pending={...partial(),validationState:'INSUFFICIENT_DATA'},bad={...valid(),validationState:'INCOMPATIBLE'};[full,pending,bad].forEach((p,i)=>{p.selection={kind:'ASSEMBLY',templateKey:`SYN-${i}`,items:[]};p.items=[]})
@@ -61,4 +61,21 @@ it('UX01 grouping keeps all differing signatures and original checks, blocker ou
 
 it('UX01 safety advice remains visible outside collapsed evidence',()=>{
  w=mount(Checks,{props:{checks:[{state:'ADVICE',type:'USAGE_ADVICE',explanation:'佩戴护具并控制速度'}]}});expect(w.find('.board-notice').text()).toContain('佩戴护具并控制速度');expect(w.find('.board-notice').element.tagName).toBe('SUMMARY')
+})
+
+it('budget summary only counts complete eligible prices and does not use stale deltas', () => {
+ const base=valid(), budget=60000
+ const plans=[
+   {...base,totalCents:budget},
+   {...base,pricingMode:'EXACT',validationState:'VERIFIED',totalCents:budget-1},
+   {...base,budgetDeltaCents:100},
+   partial(),
+   {...partial(),knownSubtotalCents:budget},
+   {...base,validationState:'INCOMPATIBLE'},
+   {...base,totalCents:'60000'}
+ ]
+ const before=clone(plans)
+ expect(planBudgetCounts(plans,budget)).toEqual({exactWithin:1,referenceWithin:1,above:1,subtotalAbove:1,unconfirmed:2,incompatible:1})
+ expect(planBudgetCounts([base],'60000').unconfirmed).toBe(1)
+ expect(plans).toEqual(before)
 })

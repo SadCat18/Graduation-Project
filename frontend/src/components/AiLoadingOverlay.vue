@@ -165,7 +165,7 @@ onBeforeUnmount(() => {
   border-radius: 18px;
   border: 1px solid rgba(148, 163, 184, 0.28);
   background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.97), rgba(248, 250, 252, 0.95));
+    linear-gradient(180deg, rgba(var(--night-paper-rgb, 255, 255, 255), 0.97), rgba(var(--night-muted-rgb, 248, 250, 252), 0.95));
   box-shadow: 0 24px 60px rgba(15, 23, 42, 0.18);
   padding: 24px 22px 20px;
   display: grid;
@@ -258,7 +258,7 @@ onBeforeUnmount(() => {
   gap: 10px;
   padding: 10px 12px;
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.8);
+  background: rgba(var(--night-paper-rgb, 255, 255, 255), 0.8);
   border: 1px solid rgba(148, 163, 184, 0.16);
   color: var(--text-muted);
   transition: transform 0.25s var(--motion-ease), background-color 0.25s ease, border-color 0.25s ease, color 0.25s ease;
@@ -266,7 +266,7 @@ onBeforeUnmount(() => {
 
 .ai-step.active {
   border-color: rgba(15, 23, 42, 0.18);
-  background: rgba(241, 245, 249, 0.96);
+  background: rgba(var(--night-muted-rgb, 241, 245, 249), 0.96);
   color: var(--text);
   transform: translateY(-1px);
 }

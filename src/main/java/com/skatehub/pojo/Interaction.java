@@ -25,7 +25,7 @@ public class Interaction {
     @Column(nullable = false)
     private Long targetId;
 
-    @Column(nullable = false, length = 10)
+    @Column(nullable = false, length = 20)
     private String type;
 
     private LocalDateTime createTime;

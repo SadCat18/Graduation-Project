@@ -6,7 +6,7 @@ import SkateboardSketch from '../components/SkateboardSketch.vue'
 import { api } from '../api'
 import { ACTIVITY_STATUS_LABEL, normalizeActivityStatus } from '../constants/activity'
 import { getToken } from '../utils/auth'
-import { amapKeyTail, loadAMap } from '../utils/amap'
+import { loadAMap } from '../utils/amap'
 import { getCachedResource } from '../utils/requestCache'
 import {
   ACTIVITY_EXPIRY_FILTER,
@@ -55,7 +55,6 @@ const filter = reactive({
 })
 
 const isLoggedIn = computed(() => !!getToken())
-const amapKeyMask = computed(() => amapKeyTail())
 const recommendedPlaces = computed(() => buildActivityPlaceRecommendations(places.value, list.value, 8))
 const placeRecommendationSummary = computed(() => {
   const activeCount = recommendedPlaces.value.filter(item => item.hasActivityLink).length
@@ -382,7 +381,7 @@ onBeforeUnmount(() => {
         <div class="list-toolbar">
           <div>
             <h2>同城约板活动</h2>
-            <p class="muted">进入页面即可浏览活动，筛选后可快速定位本地活动。</p>
+            <p class="muted">按城市找板友、练习场地和活动。</p>
           </div>
           <button class="btn-primary" @click="goPublish">
             <AppIcon name="plus" :size="15" />
@@ -487,7 +486,6 @@ onBeforeUnmount(() => {
     <aside v-show="!isCompact || mobilePanel === 'map'" class="right-pane">
       <div class="card map-card">
         <div class="section-head"><h3>活动地图</h3></div>
-        <p class="muted">高德 Web API（{{ amapKeyMask }}）</p>
         <div v-if="!mapRequested" class="map-lazy-panel">
           <AppIcon name="map" :size="28" />
           <strong>地图按需加载</strong>
@@ -628,7 +626,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--line);
   border-radius: 16px;
   padding: 14px 15px;
-  background: #fff;
+  background: var(--night-surface, #fff);
   cursor: pointer;
   box-shadow: 0 6px 16px rgba(15, 23, 42, 0.05);
   transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
@@ -659,7 +657,7 @@ onBeforeUnmount(() => {
 .item-top h4 {
   font-size: 19px;
   line-height: 1.35;
-  color: #0f172a;
+  color: var(--night-text, #0f172a);
   word-break: break-word;
 }
 
@@ -675,16 +673,16 @@ onBeforeUnmount(() => {
 
 .status-0,
 .status-signup_open {
-  color: #0369a1;
-  background: #e0f2fe;
-  border-color: #bae6fd;
+  color: var(--night-theme-info-text, #0369a1);
+  background: var(--night-theme-info-surface, #e0f2fe);
+  border-color: var(--night-theme-info-border, #bae6fd);
 }
 
 .status-1,
 .status-full {
-  color: #92400e;
-  background: #fef3c7;
-  border-color: #fde68a;
+  color: var(--night-theme-warn-text, #92400e);
+  background: var(--night-theme-warn-surface, #fef3c7);
+  border-color: var(--night-theme-warn-border, #fde68a);
 }
 
 .status-2,
@@ -692,9 +690,9 @@ onBeforeUnmount(() => {
 .status-ended,
 .status-canceled,
 .status-expired {
-  color: #64748b;
-  background: #f1f5f9;
-  border-color: #cbd5e1;
+  color: var(--night-text-muted, #64748b);
+  background: var(--night-surface-muted, #f1f5f9);
+  border-color: var(--night-line-strong, #cbd5e1);
 }
 
 .meta-grid {
@@ -702,7 +700,7 @@ onBeforeUnmount(() => {
   grid-template-columns: 1.15fr 1.5fr 1fr;
   gap: 8px 12px;
   margin-top: 8px;
-  color: #475569;
+  color: var(--night-text-soft, #475569);
   font-size: 13px;
 }
 
@@ -716,7 +714,7 @@ onBeforeUnmount(() => {
 
 .content {
   margin-top: 10px;
-  color: #334155;
+  color: var(--night-text-soft, #334155);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -739,7 +737,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--line);
   border-radius: 10px;
   padding: 8px 10px;
-  background: #fafafa;
+  background: var(--night-surface-muted, #fafafa);
 }
 
 .inline :deep(button) {
@@ -757,25 +755,25 @@ onBeforeUnmount(() => {
   border-radius: var(--radius-md);
   border: 1px solid var(--line);
   overflow: hidden;
-  background: #f1f5f9;
+  background: var(--night-surface-muted, #f1f5f9);
 }
 
 .map-lazy-panel {
   min-height: 260px;
-  border: 1px dashed #cbd5e1;
+  border: 1px dashed var(--night-line-strong, #cbd5e1);
   border-radius: var(--radius-md);
-  background: #f8fafc;
+  background: var(--night-surface-muted, #f8fafc);
   display: grid;
   place-items: center;
   align-content: center;
   gap: 10px;
   padding: 24px;
   text-align: center;
-  color: #334155;
+  color: var(--night-text-soft, #334155);
 }
 
 .map-lazy-panel strong {
-  color: #111827;
+  color: var(--night-text, #111827);
   font-size: 18px;
 }
 
@@ -792,9 +790,8 @@ onBeforeUnmount(() => {
   z-index: 1;
   overflow: hidden;
   border-radius: 18px;
-  background:
-    radial-gradient(circle at 0% 0%, rgba(20, 184, 166, 0.1), transparent 38%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(248, 250, 252, 0.96));
+  background: radial-gradient(circle at 0% 0%, rgba(20, 184, 166, 0.1), transparent 38%),
+    linear-gradient(180deg, rgba(var(--night-paper-rgb, 255, 255, 255), 0.98), rgba(var(--night-muted-rgb, 248, 250, 252), 0.96));
   box-shadow: 0 12px 28px rgba(15, 23, 42, 0.08);
 }
 
@@ -814,8 +811,8 @@ onBeforeUnmount(() => {
   padding: 4px 10px;
   border: 1px solid rgba(15, 23, 42, 0.08);
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.72);
-  color: #334155;
+  background: rgba(var(--night-paper-rgb, 255, 255, 255), 0.72);
+  color: var(--night-text-soft, #334155);
   font-size: 12px;
   font-weight: 700;
 }
@@ -823,9 +820,9 @@ onBeforeUnmount(() => {
 .place-empty {
   margin: 2px 0 8px;
   padding: 10px 12px;
-  border: 1px dashed #cbd5e1;
+  border: 1px dashed var(--night-line-strong, #cbd5e1);
   border-radius: 12px;
-  background: #f8fafc;
+  background: var(--night-surface-muted, #f8fafc);
 }
 
 .place-recommend-item {
@@ -836,7 +833,7 @@ onBeforeUnmount(() => {
   overflow: hidden;
   border: 1px solid rgba(148, 163, 184, 0.28);
   border-radius: 14px;
-  background: rgba(255, 255, 255, 0.82);
+  background: rgba(var(--night-paper-rgb, 255, 255, 255), 0.82);
 }
 
 .place-recommend-item::before {
@@ -853,7 +850,7 @@ onBeforeUnmount(() => {
   padding: 4px 9px;
   border-radius: 999px;
   background: rgba(15, 118, 110, 0.1);
-  color: #0f766e;
+  color: var(--night-accent, #0f766e);
   font-size: 12px;
   font-weight: 800;
 }
@@ -927,14 +924,14 @@ onBeforeUnmount(() => {
   padding: 3px 8px;
   border: 1px solid rgba(148, 163, 184, 0.22);
   border-radius: 999px;
-  background: rgba(248, 250, 252, 0.82);
-  color: #475569;
+  background: rgba(var(--night-muted-rgb, 248, 250, 252), 0.82);
+  color: var(--night-text-soft, #475569);
   font-size: 12px;
 }
 
 .place-link {
   margin: 0;
-  color: #334155;
+  color: var(--night-text-soft, #334155);
   line-height: 1.5;
 }
 
@@ -1073,7 +1070,7 @@ onBeforeUnmount(() => {
     padding: 6px;
     border: 1px solid rgba(226, 232, 240, 0.9);
     border-radius: 14px;
-    background: rgba(255, 255, 255, 0.86);
+    background: rgba(var(--night-paper-rgb, 255, 255, 255), 0.86);
     backdrop-filter: blur(12px);
   }
 }

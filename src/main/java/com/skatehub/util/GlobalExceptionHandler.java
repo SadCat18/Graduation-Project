@@ -1,6 +1,8 @@
 package com.skatehub.util;
 
 import jakarta.validation.ConstraintViolationException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
@@ -18,6 +20,7 @@ import static org.springframework.http.HttpStatus.UNAUTHORIZED;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+    private static final Logger LOG = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
     @ExceptionHandler(BizException.class)
     public ApiResponse<Void> handleBiz(BizException exception) {
@@ -68,6 +71,7 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ApiResponse<Void> handleAny(Exception exception) {
-        return ApiResponse.fail(exception.getMessage() == null ? "系统异常" : exception.getMessage());
+        LOG.error("Unhandled request failure", exception);
+        return ApiResponse.fail("系统异常，请稍后重试");
     }
 }

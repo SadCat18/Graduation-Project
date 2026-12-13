@@ -11,11 +11,18 @@
 .board-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); gap: 16px; }
 .board-item { padding: 12px 0; border-top: 1px solid var(--line, #ddd); overflow-wrap: anywhere; }
 .board-item h4 { margin: 8px 0; }
+.board-result-card { display: flex; flex-direction: column; gap: 10px; padding: 16px; border: 1px solid var(--line, #ddd); border-radius: 12px; }
+.board-result-card h4, .board-result-card p { margin: 0; }
+.board-result-card .board-actions { justify-content: flex-start; margin-top: auto; padding-top: 4px; }
+.board-result-card .board-pricing > * + * { margin-top: 8px; }
+.board-budget-summary { padding: 12px; border-inline-start: 3px solid var(--accent, #0f766e); }
+.board-budget-label { align-self: flex-start; font-size: 14px; font-weight: 600; }
+
 .board-specs { display: grid; grid-template-columns: minmax(120px, 1fr) 1fr; gap: 5px 12px; font-size: 14px; }
 .board-specs dt { color: var(--text-soft, #555); }.board-specs dd { margin: 0; overflow-wrap: anywhere; }
 .board-source { font-size: 13px; color: var(--text-soft, #555); overflow-wrap: anywhere; }
-.board-notice { padding: 14px; border: 1px solid #c4d7cc; border-radius: 12px; background: #f1f8f3; overflow-wrap: anywhere; }
-.board-error { padding: 14px; border: 1px solid #e7b4b4; border-radius: 12px; color: #872626; background: #fff7f7; }
+.board-notice { padding: 14px; border: 1px solid var(--night-theme-success-border, #c4d7cc); border-radius: 12px; background: var(--night-theme-success-surface, #f1f8f3); overflow-wrap: anywhere; }
+.board-error { padding: 14px; border: 1px solid var(--night-theme-error-border, #e7b4b4); border-radius: 12px; color: var(--night-danger, #872626); background: var(--night-theme-error-surface, #fff7f7); }
 .board-comparison { overflow-x: auto; }.board-comparison table { width: 100%; border-collapse: collapse; }.board-comparison th, .board-comparison td { padding: 14px; border-bottom: 1px solid var(--line); text-align: left; min-width: 145px; vertical-align: top; }
 .board-editor { display: grid; gap: 14px; }.board-editor fieldset { border: 1px solid var(--line); border-radius: 10px; padding: 16px; min-width: 0; }.board-editor textarea { min-height: 85px; }
 @media(max-width: 600px) { .board-form { grid-template-columns: 1fr; }.board-page .card { padding: 16px; }.board-specs { grid-template-columns: 1fr 1fr; } }

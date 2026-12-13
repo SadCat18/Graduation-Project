@@ -190,7 +190,7 @@ onBeforeUnmount(() => {
 .locked-progress {
   padding: 18px;
   border: 2px solid #17202a;
-  background: rgba(255, 255, 255, 0.58);
+  background: rgba(var(--night-paper-rgb, 255, 255, 255), 0.58);
 }
 
 .archive-stamp {

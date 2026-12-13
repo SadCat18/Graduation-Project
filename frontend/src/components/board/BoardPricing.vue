@@ -1,14 +1,16 @@
 <script setup>
+import { computed } from 'vue'
 import { publicAssumption, referenceBudgetLowerBound } from '../../board/presentation'
 import BoardChecks from './BoardChecks.vue'
 import { isReference, labelState, money, optionLabel, priceLabel, reasonLabel, referenceNotice, safeSource, sourceDate } from '../../board/state'
-defineProps({ evaluation: { type: Object, required: true }, sources: { type: Boolean, default: true } })
+const props = defineProps({ evaluation: { type: Object, required: true }, sources: { type: Boolean, default: true }, budgetCents: Number })
+const referenceExcess = computed(() => referenceBudgetLowerBound(props.evaluation, props.budgetCents))
 </script>
 <template>
   <div class="board-pricing">
     <p><strong>{{ priceLabel(evaluation) }} {{ money(evaluation.totalCents == null ? evaluation.knownSubtotalCents : evaluation.totalCents) }}</strong></p>
     <p v-if="evaluation.totalCents == null">完整总价未知；资料不足，不能判断完整预算。</p>
-    <p v-if="referenceBudgetLowerBound(evaluation) != null" class="board-error" role="status">按当前参考明细，已知部分至少超预算{{ (referenceBudgetLowerBound(evaluation) / 100).toFixed(2) }}元</p>
+    <p v-if="referenceExcess != null" class="board-error" role="status">按当前参考明细，已知部分至少超预算{{ (referenceExcess / 100).toFixed(2) }}元</p>
     <template v-if="sources">
       <p v-for="(missing,i) in evaluation.missing || []" :key="`missing-${i}`">资料缺口：{{ reasonLabel(missing, isReference(evaluation)) }}</p>
       <BoardChecks :checks="evaluation.checks || []" />

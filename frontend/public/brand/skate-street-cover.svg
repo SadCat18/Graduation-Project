@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 540" fill="none">
+  <defs>
+    <pattern id="grid" width="38" height="38" patternUnits="userSpaceOnUse">
+      <path d="M38 0H0V38" stroke="#344154" stroke-opacity=".11"/>
+    </pattern>
+    <pattern id="grip" width="6" height="6" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r=".7" fill="#fff" fill-opacity=".15"/>
+      <circle cx="5" cy="5" r=".55" fill="#fff" fill-opacity=".12"/>
+    </pattern>
+    <clipPath id="deck"><rect x="-236" y="-57" width="472" height="114" rx="57"/></clipPath>
+  </defs>
+  <path fill="#dfe5ee" d="M0 0h900v540H0z"/>
+  <path fill="url(#grid)" d="M0 0h900v540H0z"/>
+  <circle cx="466" cy="238" r="189" stroke="#344154" stroke-opacity=".32"/>
+  <circle cx="466" cy="238" r="160" stroke="#344154" stroke-opacity=".36" stroke-dasharray="2 7"/>
+  <circle cx="466" cy="238" r="114" stroke="#344154" stroke-opacity=".21"/>
+  <path d="M0 341 790 0M66 540 900 181M710 540 900 458M22 71h44m-22-22v44m794 310h44m-22-22v44" stroke="#344154" stroke-opacity=".36" stroke-width="1.4"/>
+  <g transform="translate(482 240) rotate(-22)">
+    <rect x="-228" y="-50" width="474" height="119" rx="59" fill="#546275" opacity=".33"/>
+    <rect x="-236" y="-52" width="472" height="115" rx="57" fill="#a8b1bd" stroke="#293443" stroke-width="3"/>
+    <rect x="-236" y="-57" width="472" height="114" rx="57" fill="#1b2431" stroke="#141b25" stroke-width="3"/>
+    <g clip-path="url(#deck)">
+      <path d="M-145 85-15-69H31L-99 85zm63 0L47-69h24L-59 85zm43 0L91-69h12L-27 85z" fill="#b7d25a"/>
+      <rect x="-236" y="-57" width="472" height="114" fill="url(#grip)"/>
+    </g>
+    <g fill="#e9edf2">
+      <circle cx="-170" cy="-15" r="3"/><circle cx="-153" cy="-15" r="3"/><circle cx="-170" cy="15" r="3"/><circle cx="-153" cy="15" r="3"/>
+      <circle cx="170" cy="-15" r="3"/><circle cx="153" cy="-15" r="3"/><circle cx="170" cy="15" r="3"/><circle cx="153" cy="15" r="3"/>
+    </g>
+  </g>
+</svg>

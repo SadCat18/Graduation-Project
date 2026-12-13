@@ -57,7 +57,7 @@ test('long result details and return preserve stable card focus; optional inputs
  const current=clone(reference.sameCatalogAfterExpiry),plans=Array.from({length:18},(_,i)=>({...clone(current),selection:{...clone(current.selection),templateKey:'SYNTHETIC-'+i}}))
  const observed=await setup(page,({p})=>p.endsWith('/board-assistant/recommend')?{complete:{state:'NOT_REQUESTED',plans:[]},assembly:{state:'DATA_INSUFFICIENT',plans}}:undefined)
  await page.goto('/board-assistant');await page.getByText('补充信息（选填）',{exact:true}).click();await page.getByLabel('鞋码（选填）').fill('42');await page.getByLabel('尺码体系').selectOption('EU');await page.getByText('补充信息（选填）',{exact:true}).click();await page.getByLabel('人民币预算（元）').fill('600');await page.getByLabel('推荐类型').selectOption('ASSEMBLY');await page.getByRole('button',{name:'查找方案',exact:true}).click()
- const heading=page.getByRole('heading',{name:'推荐结果',exact:true});await expect(heading).toBeFocused();await expect(page.getByText(/找到 18 套候选/)).toBeVisible();expect(observed.calls.find(c=>c.p.endsWith('/recommend')).body.shoeSize).toEqual({value:42,system:'EU'})
+ const heading=page.getByRole('heading',{name:'推荐结果',exact:true});await expect(heading).toBeFocused();await expect(page.getByText(/仅已知部分已超预算 18 套/).first()).toBeVisible();expect(observed.calls.find(c=>c.p.endsWith('/recommend')).body.shoeSize).toEqual({value:42,system:'EU'})
  const source=page.getByRole('button',{name:'查看方案 18',exact:true});await source.scrollIntoViewIfNeeded();await source.click();const detail=page.getByTestId('selected-plan');await expect(detail.getByRole('heading',{name:'组装方案',exact:true})).toBeFocused();expect((await detail.getByRole('heading',{name:'组装方案',exact:true}).boundingBox()).y).toBeGreaterThan(60)
  await expect(detail).toContainText('已知部分至少超预算71.00元');await expect(detail).toContainText('完整总价未知');await expect(detail).not.toContainText('OVER_BUDGET');await expect(detail).not.toContainText('purchase-variant-unresolved');await expect(detail).not.toContainText('quoteKey')
  await detail.getByText('查看配件规格、包装与来源',{exact:true}).click();await detail.getByRole('button',{name:'查看当前规格与历史报价'}).first().click();await expect(detail.getByText('当前来源资料（不会改写上方原方案）')).toBeVisible();await detail.getByText('参考与历史价格来源',{exact:true}).click();await expect(detail).toContainText('历史价格，不计入当前参考');await screenshot(page,info,'source-history')
@@ -79,7 +79,21 @@ test('home deferred, in-flight, error, retry and true empty states remain distin
   if(p==='/api/public/posts')await primary
   if(p==='/api/public/news'){newsCount++;if(newsCount===1){await news;await route.fulfill({status:503,json:{code:503,message:'SYNTHETIC_FAILURE'}});return true}return []}
  })
- await page.goto('/');await expect(page.getByText('滑板资讯加载中…').first()).toBeVisible();expect(newsCount).toBe(0);await expect(page.getByText('暂无滑板资讯数据。')).toHaveCount(0);primaryRelease();await expect.poll(()=>newsCount).toBe(1);await expect(page.getByText('滑板资讯加载中…').first()).toBeVisible();newsRelease();await expect(page.getByRole('alert').first()).toContainText('资讯暂时加载失败');await screenshot(page,info,'home-error');await page.getByRole('button',{name:'重试资讯'}).first().click();await expect(page.getByText('暂无滑板资讯数据。')).toBeVisible();expect(newsCount).toBe(2);expect(observed.errors).toEqual([])
+ await page.goto('/')
+ const section=page.locator('section.news-stage')
+ await expect(section.getByRole('status')).toHaveText('滑板资讯加载中…')
+ expect(newsCount).toBe(0)
+ await expect(section.getByText('暂无滑板资讯数据。')).toHaveCount(0)
+ primaryRelease()
+ await expect.poll(()=>newsCount).toBe(1)
+ await expect(section.getByRole('status')).toBeVisible()
+ newsRelease()
+ await expect(section.getByRole('alert')).toContainText('资讯暂时加载失败')
+ await screenshot(page,info,'home-error')
+ await section.getByRole('button',{name:'重试资讯'}).click()
+ await expect(section.getByText('暂无滑板资讯数据。')).toBeVisible()
+ expect(newsCount).toBe(2)
+ expect(observed.errors).toEqual([])
 })
 
 test('low budget and expired fixed selection stay separate from unknown total and historical notices',async({page},info)=>{
@@ -118,4 +132,36 @@ test('R01 real review text is user-facing across list detail compare and replace
  for(const term of ['契约','任务书','端点包含性','禁止执行','HTTP403','Do not label'])await expect(page.locator('body')).not.toContainText(term)
  expect(JSON.stringify(plan)).toBe(before);expect(observed.errors).toEqual([])
  await wheelArticle.scrollIntoViewIfNeeded();await screenshot(page,info,'r01-public-source')
+})
+
+test('brand and explicit home clear anchors and scroll to top', async ({page}) => {
+  await setup(page)
+  await page.setViewportSize({width:1363,height:936})
+  await page.goto('/#site-notices')
+  await expect(page.locator('#site-notices')).toBeFocused()
+  expect(await page.evaluate(() => scrollY)).toBeGreaterThan(300)
+  await page.getByRole('link',{name:'滑板知识网站首页',exact:true}).click()
+  await expect(page).toHaveURL(/\/$/)
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(0)
+  await page.locator('#site-notices').scrollIntoViewIfNeeded()
+  await page.getByRole('navigation',{name:'主导航',exact:true}).getByRole('link',{name:'首页',exact:true}).click()
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(0)
+})
+
+test('search opens the exact action, refresh retains it, invalid action does not show Ollie', async ({page}) => {
+  await setup(page, ({p}) => {
+    if (p === '/api/public/search') return [{type:'TRICK',id:2,title:'Kickturn',summary:'踢转',routePath:'/skate?tab=tricks&trickId=2'}]
+    if (p === '/api/skate/tricks') return [{trickId:1,trickName:'Ollie'},{trickId:2,trickName:'Kickturn'}]
+  })
+  await page.goto('/')
+  await page.getByPlaceholder(/试试搜索/).fill('Kickturn')
+  await page.getByRole('button',{name:'搜索',exact:true}).click()
+  await page.getByRole('button',{name:/Kickturn/}).click()
+  await expect(page).toHaveURL(/trickId=2/)
+  await expect(page.locator('.module-panel h2')).toContainText('Kickturn')
+  await page.reload()
+  await expect(page.locator('.module-panel h2')).toContainText('Kickturn')
+  await page.goto('/skate?tab=tricks&trickId=999')
+  await expect(page.getByText('找不到这个动作，请在动作列表中重新选择。')).toBeVisible()
+  await expect(page.locator('.module-panel h2')).not.toContainText('Ollie')
 })

@@ -100,7 +100,7 @@ h2 {
 .content {
   white-space: pre-wrap;
   line-height: 1.8;
-  color: #0f172a;
+  color: var(--night-text, #0f172a);
 }
 
 .image-grid {

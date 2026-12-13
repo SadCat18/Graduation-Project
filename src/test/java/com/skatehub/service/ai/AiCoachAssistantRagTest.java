@@ -5,6 +5,8 @@ import com.skatehub.dao.AiCoachSessionRepository;
 import com.skatehub.pojo.AiCoachMessage;
 import com.skatehub.pojo.AiCoachSession;
 import com.skatehub.pojo.ai.AiCoachChatRequest;
+import com.skatehub.pojo.ai.AiCoachReferenceResponse;
+import com.skatehub.service.ai.AiCoachHistoryMetadata.ReferenceKey;
 import com.skatehub.pojo.ai.AiRequest;
 import com.skatehub.pojo.ai.AiResponse;
 import com.skatehub.util.CurrentUser;
@@ -16,6 +18,8 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -31,6 +35,7 @@ class AiCoachAssistantRagTest {
     @Mock private AiCoachSessionRepository aiCoachSessionRepository;
     @Mock private AiCoachMessageRepository aiCoachMessageRepository;
     @Mock private AiCoachRagService aiCoachRagService;
+    @Mock private AiCoachHistoryReferenceResolver historyReferenceResolver;
 
     private AiCoachAssistantService service;
 
@@ -41,7 +46,8 @@ class AiCoachAssistantRagTest {
                 aiCoachContentRecommendService,
                 aiCoachSessionRepository,
                 aiCoachMessageRepository,
-                aiCoachRagService
+                aiCoachRagService,
+                historyReferenceResolver
         );
         when(aiCoachSessionRepository.save(any(AiCoachSession.class))).thenAnswer(invocation -> invocation.getArgument(0));
         when(aiCoachMessageRepository.findTop12BySessionIdOrderByCreateTimeDescMsgIdDesc(any())).thenReturn(List.of());
@@ -85,6 +91,41 @@ class AiCoachAssistantRagTest {
         assertThat(response.getReferences()).hasSize(1);
         assertThat(response.getReferences().get(0).getSourceType()).isEqualTo("TRICK");
         assertThat(response.getReferences().get(0).getRoutePath()).isEqualTo("/skate");
+
+        ArgumentCaptor<AiCoachMessage> saved = ArgumentCaptor.forClass(AiCoachMessage.class);
+        verify(aiCoachMessageRepository, atLeastOnce()).save(saved.capture());
+        var chatMessages = saved.getAllValues();
+        assertThat(chatMessages.get(0).getHistoryMetadata()).isNull();
+        assertThat(chatMessages.get(1).getHistoryMetadata())
+                .doesNotContain("Ollie 基础练习", "/skate", "后脚点板");
+        assertThat(AiCoachHistoryMetadata.decode(chatMessages.get(1).getHistoryMetadata()).references())
+                .containsExactly(new ReferenceKey("TRICK", 7L));
+
+        var legacy = new AiCoachMessage();
+        legacy.setRole("ASSISTANT");
+        legacy.setContent("历史原文");
+        var malformed = new AiCoachMessage();
+        malformed.setRole("ASSISTANT");
+        malformed.setContent("原文仍可读取");
+        malformed.setHistoryMetadata("{");
+        var ownedSession = new AiCoachSession();
+        ownedSession.setSessionId(response.getSessionId());
+        when(aiCoachSessionRepository.findBySessionIdAndUserId(response.getSessionId(), 1L))
+                .thenReturn(Optional.of(ownedSession));
+        when(aiCoachMessageRepository.findBySessionIdOrderByCreateTimeAscMsgIdAsc(response.getSessionId()))
+                .thenReturn(List.of(chatMessages.get(0), chatMessages.get(1), legacy, malformed));
+        var currentReference = AiCoachReferenceResponse.builder()
+                .sourceType("TRICK").sourceId(7L).title("改名后的 Ollie").routePath("/skate?tab=tricks&trickId=7").build();
+        when(historyReferenceResolver.resolve(any())).thenReturn(Map.of(new ReferenceKey("TRICK", 7L), currentReference));
+
+        var reopened = service.getSessionMessages(new CurrentUser(1L, "USER", "tester"), response.getSessionId());
+        assertThat(reopened.getMessages()).hasSize(4);
+        assertThat(reopened.getMessages().get(1).getSuggestions()).containsExactly("怎么练刷板？");
+        assertThat(reopened.getMessages().get(1).getReferences()).containsExactly(currentReference);
+        assertThat(reopened.getMessages().get(2).getContent()).isEqualTo("历史原文");
+        assertThat(reopened.getMessages().get(2).getReferences()).isEmpty();
+        assertThat(reopened.getMessages().get(3).getContent()).isEqualTo("原文仍可读取");
+        assertThat(reopened.getMessages().get(3).getSuggestions()).isEmpty();
     }
 
     @Test

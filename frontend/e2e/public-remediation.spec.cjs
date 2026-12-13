@@ -91,7 +91,84 @@ test('F07 image original/fallback failures stop, zero fans and official beian te
  await page.route('**/fallback/avatar.svg',async r=>{avatars++;await r.fulfill({contentType:'image/svg+xml',body:'invalid image'})})
  await page.route('**/www.beian.gov.cn/img/ghs.png',async r=>{decoration++;await r.fulfill({contentType:'image/png',body:'invalid image'})})
  await page.route('**/fallback/decoration.svg',async r=>{decoration++;await r.fulfill({contentType:'image/svg+xml',body:'invalid image'})})
- await page.goto('/users/3');await expect(page.getByText('暂无粉丝',{exact:true})).toBeVisible();await expect(page.locator('.profile-avatar')).toBeHidden();await expect(page.locator('.police-icon')).toBeHidden();expect(avatars).toBe(2);expect(decoration).toBe(2);await expect(page.getByRole('link',{name:'浙公网安备33080202000739号'})).toHaveAttribute('href','https://beian.mps.gov.cn/#/query/webSearch?code=33080202000739');expect(errors).toEqual([])
+ await page.goto('/users/3')
+ const fans = page.locator('.follower-stat')
+ await expect(fans.locator('span')).toHaveText('粉丝')
+ await expect(fans.locator('strong')).toBeVisible()
+ await expect(fans.locator('strong')).toHaveText('0')
+ await expect(page.locator('.profile-avatar')).toHaveAttribute('src', '/fallback/avatar.svg')
+ await expect(page.locator('.profile-avatar')).toBeHidden()
+ await expect(page.locator('.police-icon')).toHaveAttribute('src', '/fallback/decoration.svg')
+ await expect(page.locator('.police-icon')).toBeHidden()
+ expect(avatars).toBe(2)
+ expect(decoration).toBe(2)
+ await expect(page.getByRole('link',{name:'浙ICP备2026040697号-1'})).toHaveAttribute('href','https://beian.miit.gov.cn/')
+ await expect(page.getByRole('link',{name:'浙公网安备33080202000739号'})).toHaveAttribute('href','https://beian.mps.gov.cn/#/query/webSearch?code=33080202000739')
+ expect(errors).toEqual([])
+})
+
+test('own profile links open settings, growth and the selected public post', async ({ page }) => {
+  const user = { userId: 3, username: '测试滑手', postCount: 1 }
+  const post = { postId: 81, title: '第一次落稳了', content: '练习记录', userId: 3 }
+  const errors = await setup(page, url => ({
+    '/api/user/profile': user,
+    '/api/public/users/3': user,
+    '/api/public/users/3/posts': { list: [post], total: 1 },
+    '/api/public/posts/81': post,
+    '/api/user/dashboard': {},
+    '/api/user/my-content': {}
+  })[url.pathname])
+  await page.addInitScript(() => {
+    localStorage.setItem('skate_token', 'synthetic-profile')
+    localStorage.setItem('skate_role', 'USER')
+  })
+  await page.goto('/users/3')
+  await page.getByRole('link', { name: '编辑资料' }).click()
+  await expect(page).toHaveURL(/\/profile\?tab=settings$/)
+  await expect(page.getByRole('heading', { name: '个人资料', exact: true })).toBeVisible()
+  const growth = page.getByRole('navigation', { name: '个人中心栏目' }).getByRole('button', { name: '成长中心' })
+  await expect(page.locator('.growth-center')).toHaveCount(0)
+  await growth.click()
+  await expect(growth).toHaveAttribute('aria-pressed', 'true')
+  await expect(page).toHaveURL(/\/profile\?tab=growth$/)
+  await expect(page.locator('.growth-center')).toBeVisible()
+  await page.getByRole('link', { name: '查看公开主页' }).click()
+  await page.getByRole('link', { name: post.title }).click()
+  await expect(page).toHaveURL(/\/community\/post\/81$/)
+  await expect(page.getByRole('heading', { name: post.title })).toBeVisible()
+  expect(errors).toEqual([])
+})
+
+test('admin can switch between personal, messages and admin pages without user-only requests', async ({ page }) => {
+  const forbidden = []
+  const errors = await setup(page, async ({ pathname }, request, route) => {
+    if (pathname.startsWith('/api/user/')) {
+      forbidden.push(pathname)
+      await route.fulfill({ status: 403, json: { code: 403 } })
+      return true
+    }
+    if (pathname === '/api/admin/activities' || pathname === '/api/messages/conversations') return { list: [], total: 0 }
+    if (pathname === '/api/admin/stats' || pathname === '/api/admin/analytics') return {}
+  })
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem('initialized')) return
+    sessionStorage.setItem('initialized', 'yes')
+    localStorage.setItem('skate_token', 'synthetic-admin')
+    localStorage.setItem('skate_role', 'ADMIN')
+  })
+  await page.goto('/profile')
+  const notice = page.getByText('管理员请前往后台管理页维护信息。')
+  await expect(notice).toBeVisible()
+  await page.getByRole('link', { name: '私信', exact: true }).click()
+  await expect(page.locator('.conversation-list')).toBeVisible()
+  await page.getByRole('link', { name: '后台管理', exact: true }).click()
+  await expect(page).toHaveURL(/\/admin$/)
+  await expect(page.locator('h1').first()).toBeVisible()
+  await page.getByRole('link', { name: '个人中心', exact: true }).click()
+  await expect(notice).toBeVisible()
+  expect(forbidden).toEqual([])
+  expect(await page.evaluate(() => localStorage.getItem('skate_token'))).toBe('synthetic-admin')
+  expect(errors).toEqual([])
 })
 test('UX02 absolute bulletin date and accessible carousel current name',async({page})=>{
  const errors=await setup(page);await page.goto('/bulletins');await expect(page.getByText(/2026-05-01.*历史活动通知/).first()).toBeVisible();await page.goto('/bulletins/1');await expect(page.getByText(/2026-05-01.*历史活动通知/)).toBeVisible();await page.goto('/');await expect(page.locator('.dots button').first()).toHaveAttribute('aria-current','true');await expect(page.locator('.dots button').first()).toHaveAccessibleName(/切换到第1张/);expect(errors).toEqual([])

@@ -5,10 +5,15 @@ import AppIcon from '../components/AppIcon.vue'
 import { api } from '../api'
 import { getToken } from '../utils/auth'
 import { normalizeCommentThreads } from '../utils/communityComments'
+import { pickCommunityQuery } from '../utils/communityNavigation.mjs'
 import { normalizeMediaUrl } from '../utils/url'
 
 const route = useRoute()
 const router = useRouter()
+
+function backToCommunity() {
+  router.push({ path: '/community', query: pickCommunityQuery(route.query) })
+}
 
 const post = ref(null)
 const comments = ref([])
@@ -202,7 +207,7 @@ onMounted(loadPostDetail)
   <div class="detail-wrap">
     <div class="card">
       <div class="section-head">
-        <button class="btn-soft" @click="$router.push('/community')">
+        <button class="btn-soft" @click="backToCommunity()">
           <AppIcon name="community" :size="15" />
           返回帖子列表
         </button>
@@ -354,7 +359,7 @@ onMounted(loadPostDetail)
   border: 0;
   padding: 0;
   background: transparent;
-  color: #111827;
+  color: var(--night-text, #111827);
   font: inherit;
   font-weight: 800;
   cursor: pointer;
@@ -383,7 +388,7 @@ onMounted(loadPostDetail)
   overflow: hidden;
   border-radius: 8px;
   border: 1px solid rgba(15, 23, 42, .08);
-  background: #f8fafc;
+  background: var(--night-surface-muted, #f8fafc);
 }
 
 .post-images img {
@@ -433,7 +438,7 @@ onMounted(loadPostDetail)
   gap: 8px;
   padding: 10px;
   border-radius: 8px;
-  background: #f8fafc;
+  background: var(--night-surface-muted, #f8fafc);
 }
 
 .reply-row {
@@ -459,10 +464,10 @@ onMounted(loadPostDetail)
   gap: 4px;
   margin: 8px 0 0;
   padding: 8px 10px 8px 26px;
-  border: 1px solid #fde68a;
+  border: 1px solid var(--night-theme-warn-border, #fde68a);
   border-radius: 10px;
-  background: #fffbeb;
-  color: #78350f;
+  background: var(--night-theme-warn-surface, #fffbeb);
+  color: var(--night-theme-warn-text, #78350f);
   font-size: 13px;
 }
 

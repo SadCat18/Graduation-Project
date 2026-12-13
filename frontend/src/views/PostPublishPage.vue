@@ -1,13 +1,20 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
 import AiLoadingOverlay from '../components/AiLoadingOverlay.vue'
 import { api } from '../api'
+import { useCommunityDraft } from '../utils/communityDraft'
 import { usePublicCategories } from '../utils/publicCategories'
 import { getToken } from '../utils/auth'
+import { communityPostLocation, markCommunityListStale, pickCommunityQuery } from '../utils/communityNavigation.mjs'
 
 const router = useRouter()
+const route = useRoute()
+
+function backToCommunity() {
+  router.push({ path: '/community', query: pickCommunityQuery(route.query) })
+}
 
 const uploading = ref(false)
 const polishing = ref(false)
@@ -25,6 +32,8 @@ const postForm = reactive({
   category: '技巧交流',
   content: ''
 })
+
+const finishDraft = useCommunityDraft('post', postForm, ['title', 'category', 'content'])
 
 const canRunAiPolish = computed(() => postForm.title.trim() || postForm.content.trim())
 const publishWarnings = computed(() => buildPublishWarnings(postForm.title, postForm.content))
@@ -146,6 +155,7 @@ async function uploadSelectedImages() {
 }
 
 async function publishPost() {
+  if (uploading.value) return
   if (!getToken()) {
     router.push('/login')
     return
@@ -170,8 +180,11 @@ async function publishPost() {
       targetId: created?.postId,
       sourcePage: 'post-publish'
     }).catch(() => {})
-    alert('发布成功')
-    router.push('/community')
+    finishDraft()
+    markCommunityListStale()
+    const detail = communityPostLocation(created?.postId, route.query)
+    if (detail) await router.replace(detail)
+    else backToCommunity()
   } catch (e) {
     alert(e?.message || '发布失败，请稍后重试')
   } finally {
@@ -197,7 +210,7 @@ onBeforeUnmount(() => {
       <div class="section-head">
         <div>
           <h2>发布社区帖子</h2>
-          <p class="muted">上传本地图片，分享动作、装备与路线。</p>
+          <p class="muted">上传本地图片，分享动作、装备与路线。文字暂存于当前浏览器标签页，离开后需重新选择本地图片。</p>
         </div>
         <div class="head-actions">
           <button
@@ -209,7 +222,7 @@ onBeforeUnmount(() => {
             <AppIcon name="refresh" :size="15" />
             {{ polishing ? 'AI 润色中...' : 'AI 润色' }}
           </button>
-          <button class="btn-soft" @click="$router.push('/community')">返回社区</button>
+          <button class="btn-soft" @click="backToCommunity()">返回社区</button>
         </div>
       </div>
 
@@ -346,9 +359,8 @@ onBeforeUnmount(() => {
   display: grid;
   gap: 16px;
   border-radius: 20px;
-  background:
-    radial-gradient(circle at top right, rgba(15, 118, 110, 0.08), transparent 32%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.99), rgba(248, 250, 252, 0.96));
+  background: radial-gradient(circle at top right, rgba(15, 118, 110, 0.08), transparent 32%),
+    linear-gradient(180deg, rgba(var(--night-paper-rgb, 255, 255, 255), 0.99), rgba(var(--night-muted-rgb, 248, 250, 252), 0.96));
 }
 
 .head-actions {
@@ -374,11 +386,11 @@ onBeforeUnmount(() => {
 }
 
 .prepublish-warning {
-  border: 1px solid #fde68a;
+  border: 1px solid var(--night-theme-warn-border, #fde68a);
   border-radius: 12px;
   padding: 12px 14px;
-  background: #fffbeb;
-  color: #78350f;
+  background: var(--night-theme-warn-surface, #fffbeb);
+  color: var(--night-theme-warn-text, #78350f);
 }
 
 .prepublish-warning strong {
@@ -397,7 +409,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   padding: 14px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(247, 249, 255, 0.98));
+  background: linear-gradient(180deg, rgba(var(--night-paper-rgb, 255, 255, 255), 0.98), rgba(var(--night-muted-rgb, 247, 249, 255), 0.98));
   display: grid;
   gap: 14px;
 }
@@ -434,7 +446,7 @@ onBeforeUnmount(() => {
 .ai-result-block {
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: #fff;
+  background: var(--night-surface, #fff);
   padding: 12px;
   display: grid;
   gap: 10px;
@@ -499,7 +511,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   padding: 14px;
-  background: rgba(248, 250, 252, 0.86);
+  background: rgba(var(--night-muted-rgb, 248, 250, 252), 0.86);
 }
 
 .upload-label {
@@ -528,7 +540,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--line);
   border-radius: 12px;
   padding: 6px;
-  background: #fff;
+  background: var(--night-surface, #fff);
 }
 
 .preview-item img {

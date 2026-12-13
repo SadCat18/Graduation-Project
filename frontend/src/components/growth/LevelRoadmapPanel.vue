@@ -105,7 +105,7 @@ function stateLabel(state) {
   border: 2px solid var(--route-ink);
   border-radius: 14px;
   color: #fff;
-  background: var(--route-ink) repeating-linear-gradient(105deg, transparent 0 34px, rgba(255,255,255,.045) 35px 36px);
+  background: var(--route-ink) repeating-linear-gradient(105deg, transparent 0 34px, rgba(var(--night-paper-rgb, 255, 255, 255), .045) 35px 36px);
   box-shadow: 5px 6px 0 rgba(22, 26, 29, 0.14);
 }
 
@@ -127,7 +127,7 @@ function stateLabel(state) {
 .identity-score strong { color: var(--route-yellow); font: 900 26px/1 Consolas, monospace; }
 .identity-score span { color: rgba(255,255,255,.75); font-size: 13px; }
 
-.roadmap-state { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 24px; border: 2px dashed rgba(22,26,29,.35); background: rgba(255,255,255,.58); }
+.roadmap-state { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 24px; border: 2px dashed rgba(22,26,29,.35); background: rgba(var(--night-paper-rgb, 255, 255, 255), .58); }
 .roadmap-state.error { color: #a13228; }
 
 .skatepark-frame {
@@ -173,7 +173,7 @@ function stateLabel(state) {
 .level-node strong { overflow: hidden; max-width: 100%; font-size: 17px; text-overflow: ellipsis; white-space: nowrap; }
 .level-node small { opacity: .78; }
 
-.level-detail { --detail-accent: #d7d4ca; display: flex; align-items: center; justify-content: space-between; gap: 22px; padding: 20px 22px; border: 2px solid var(--route-ink); border-left: 10px solid var(--detail-accent); background: rgba(255,255,255,.78); box-shadow: 4px 5px 0 rgba(22,26,29,.1); }
+.level-detail { --detail-accent: #d7d4ca; display: flex; align-items: center; justify-content: space-between; gap: 22px; padding: 20px 22px; border: 2px solid var(--route-ink); border-left: 10px solid var(--detail-accent); background: rgba(var(--night-paper-rgb, 255, 255, 255), .78); box-shadow: 4px 5px 0 rgba(22,26,29,.1); }
 .level-detail.completed { --detail-accent: var(--route-yellow); }
 .level-detail.current { --detail-accent: var(--route-cyan); }
 .level-detail p { margin: 0 0 4px; color: #68665f; font: 800 11px Consolas, monospace; letter-spacing: .12em; }

@@ -16,8 +16,8 @@ export function itemSpecs(item) {
   return Object.entries(specs).filter(([key]) => specsLabels[key]).map(([key, value]) => ({ key, label: item.category === 'RISER' && key === 'heightMm' ? '厚度（mm）' : specsLabels[key], value: specValue(value) }))
 }
 const validCents = value => Number.isSafeInteger(value) && value >= 0
-export function referenceBudgetLowerBound(evaluation) {
-  const budget = evaluation?.demand?.budgetCents, known = evaluation?.knownSubtotalCents
+export function referenceBudgetLowerBound(evaluation, budget = evaluation?.demand?.budgetCents) {
+  const known = evaluation?.knownSubtotalCents
   return isReference(evaluation) && evaluation.totalCents == null && validCents(budget) && validCents(known) && known > budget ? known - budget : null
 }
 export function planSection(plan) {
@@ -29,6 +29,23 @@ export function planSection(plan) {
   if (isReference(plan)) return plan.kind === 'ASSEMBLY' && plan.validationState === 'REFERENCE_ESTIMATE' ? 'reference' : plan.kind === 'COMPLETE' && ['REFERENCE_ESTIMATE', 'MANUFACTURER_COMPLETE'].includes(plan.validationState) ? 'referenceComplete' : 'pending'
   if (plan.pricingMode != null && plan.pricingMode !== 'EXACT') return 'pending'
   return ['VERIFIED', 'MANUFACTURER_COMPLETE'].includes(plan.validationState) ? 'exact' : 'pending'
+}
+// The submitted budget is authoritative for the results view; keep the response untouched.
+export function planBudgetOutcome(plan, budget) {
+  const section = planSection(plan)
+  if (section === 'incompatible') return 'incompatible'
+  if (!validCents(budget)) return 'unconfirmed'
+  if (section !== 'pending') {
+    if (plan.totalCents > budget) return 'above'
+    return section === 'exact' ? 'exactWithin' : 'referenceWithin'
+  }
+  if (plan?.totalCents == null && validCents(plan?.knownSubtotalCents) && plan.knownSubtotalCents > budget) return 'subtotalAbove'
+  return 'unconfirmed'
+}
+export function planBudgetCounts(plans, budget) {
+  const counts = { exactWithin: 0, referenceWithin: 0, above: 0, subtotalAbove: 0, unconfirmed: 0, incompatible: 0 }
+  for (const plan of plans) counts[planBudgetOutcome(plan, budget)] += 1
+  return counts
 }
 // Group presentation only; original checks (including every type/key/version/scope/source) stay intact.
 export function checkGroups(checks = []) {

@@ -8,7 +8,10 @@ import com.skatehub.util.BizException;
 import com.skatehub.util.CurrentUser;
 import com.skatehub.util.InputValidator;
 import com.skatehub.util.PageResult;
+import jakarta.persistence.criteria.CriteriaBuilder;
+import jakarta.persistence.criteria.Expression;
 import jakarta.persistence.criteria.Predicate;
+import jakarta.persistence.criteria.Root;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -28,6 +31,11 @@ public class SkateEventService {
 
     private static final int SIGNUP_EXP = 5;
     private static final int CHECKIN_EXP = 20;
+    private static final String NOT_STARTED = "NOT_STARTED";
+    private static final String SIGNUP_OPEN = "SIGNUP_OPEN";
+    private static final String SIGNUP_CLOSED = "SIGNUP_CLOSED";
+    private static final String ONGOING = "ONGOING";
+    private static final String ENDED = "ENDED";
 
     private final SkateEventRepository eventRepository;
     private final EventSignupRepository signupRepository;
@@ -36,6 +44,7 @@ public class SkateEventService {
     public PageResult<Map<String, Object>> list(Integer page, Integer size, Long userId, String city, String eventType, String status) {
         int currentPage = InputValidator.page(page);
         int currentSize = InputValidator.size(size);
+        LocalDateTime now = LocalDateTime.now();
         var eventPage = eventRepository.findAll((root, query, builder) -> {
             List<Predicate> predicates = new ArrayList<>();
             if (StringUtils.hasText(city)) {
@@ -45,22 +54,22 @@ public class SkateEventService {
                 predicates.add(builder.equal(root.get("eventType"), eventType.trim()));
             }
             if (StringUtils.hasText(status)) {
-                predicates.add(builder.equal(root.get("status"), status.trim()));
+                predicates.add(builder.equal(effectiveStatusExpression(root, builder, now), status.trim()));
             }
             return predicates.isEmpty() ? builder.conjunction() : builder.and(predicates.toArray(new Predicate[0]));
-        }, PageRequest.of(currentPage - 1, currentSize, Sort.by(Sort.Direction.ASC, "startTime")));
-        return new PageResult<>(eventPage.getTotalElements(), eventPage.getContent().stream().map(event -> toEventVO(event, userId)).toList());
+        }, PageRequest.of(currentPage - 1, currentSize, Sort.by(Sort.Direction.ASC, "startTime", "eventId")));
+        return new PageResult<>(eventPage.getTotalElements(), eventPage.getContent().stream().map(event -> toEventVO(event, userId, now)).toList());
     }
 
     public Map<String, Object> detail(Long eventId, Long userId) {
-        return toEventVO(getEvent(eventId), userId);
+        return toEventVO(getEvent(eventId), userId, LocalDateTime.now());
     }
 
     @Transactional
     public Map<String, Object> signup(CurrentUser currentUser, Long eventId) {
         Long userId = requireUserId(currentUser);
         InputValidator.positiveId(eventId, "赛事ID");
-        SkateEvent event = eventRepository.findByEventIdAndStatus(eventId, "SIGNUP_OPEN")
+        SkateEvent event = eventRepository.findByEventIdAndStatus(eventId, SIGNUP_OPEN)
                 .orElseThrow(() -> new BizException("赛事当前不可报名"));
         LocalDateTime now = LocalDateTime.now();
         if (event.getSignupStartTime() != null && now.isBefore(event.getSignupStartTime())) {
@@ -69,13 +78,16 @@ public class SkateEventService {
         if (event.getSignupEndTime() != null && now.isAfter(event.getSignupEndTime())) {
             throw new BizException("赛事报名已截止");
         }
+        if (!SIGNUP_OPEN.equals(effectiveStatus(event, now))) {
+            throw new BizException("赛事已开始或结束，无法报名");
+        }
         long signedCount = signupRepository.countByEventIdAndSignupStatus(eventId, "SIGNED");
         if (event.getMaxParticipants() != null && signedCount >= event.getMaxParticipants()) {
             throw new BizException("赛事报名人数已满");
         }
 
         EventSignup signup = signupRepository.findByEventIdAndUserId(eventId, userId).orElse(null);
-        if (signup != null && "SIGNED".equals(signup.getSignupStatus())) {
+        if (signup != null && ("SIGNED".equals(signup.getSignupStatus()) || "ATTENDED".equals(signup.getSignupStatus()))) {
             throw new BizException("已报名该赛事，请勿重复报名");
         }
         if (signup == null) {
@@ -99,7 +111,7 @@ public class SkateEventService {
     public void cancel(CurrentUser currentUser, Long eventId) {
         Long userId = requireUserId(currentUser);
         SkateEvent event = getEvent(eventId);
-        if ("ONGOING".equals(event.getStatus()) || "ENDED".equals(event.getStatus())) {
+        if (!canCancel(effectiveStatus(event, LocalDateTime.now()))) {
             throw new BizException("赛事已开始或结束，无法取消报名");
         }
         EventSignup signup = signupRepository.findByEventIdAndUserId(eventId, userId)
@@ -115,7 +127,7 @@ public class SkateEventService {
     @Transactional
     public Map<String, Object> checkin(CurrentUser currentUser, Long eventId) {
         Long userId = requireUserId(currentUser);
-        getEvent(eventId);
+        SkateEvent event = getEvent(eventId);
         EventSignup signup = signupRepository.findByEventIdAndUserId(eventId, userId)
                 .orElseThrow(() -> new BizException("请先报名赛事"));
         if (!"SIGNED".equals(signup.getSignupStatus()) && !"ATTENDED".equals(signup.getSignupStatus())) {
@@ -127,8 +139,12 @@ public class SkateEventService {
             duplicate.put("expAwarded", 0);
             return duplicate;
         }
+        LocalDateTime now = LocalDateTime.now();
+        if (ENDED.equals(effectiveStatus(event, now))) {
+            throw new BizException("赛事已结束，无法签到");
+        }
         signup.setSignupStatus("ATTENDED");
-        signup.setCheckinTime(LocalDateTime.now());
+        signup.setCheckinTime(now);
         signupRepository.save(signup);
         int totalExp = userGrowthService.grantExp(userId, "SKATE_EVENT_CHECKIN", "SKATE_EVENT", eventId, CHECKIN_EXP);
         Map<String, Object> result = new HashMap<>();
@@ -140,11 +156,12 @@ public class SkateEventService {
 
     public List<Map<String, Object>> myEvents(CurrentUser currentUser) {
         Long userId = requireUserId(currentUser);
+        LocalDateTime now = LocalDateTime.now();
         return signupRepository.findByUserIdOrderBySignupTimeDesc(userId).stream()
                 .map(signup -> {
                     SkateEvent event = eventRepository.findById(signup.getEventId()).orElse(null);
                     if (event == null) return null;
-                    Map<String, Object> map = toEventVO(event, userId);
+                    Map<String, Object> map = toEventVO(event, userId, now);
                     map.put("signup", signup);
                     return map;
                 })
@@ -152,15 +169,53 @@ public class SkateEventService {
                 .toList();
     }
 
-    private Map<String, Object> toEventVO(SkateEvent event, Long userId) {
-        Map<String, Object> map = new HashMap<>();
-        map.put("event", event);
-        map.put("signedCount", signupRepository.countByEventIdAndSignupStatus(event.getEventId(), "SIGNED"));
-        if (userId != null) {
-            map.put("signupStatus", signupRepository.findByEventIdAndUserId(event.getEventId(), userId)
-                    .map(EventSignup::getSignupStatus)
-                    .orElse(null));
+    // Keep these query branches in the same order as the in-memory calculation.
+    // Filtering in SQL is necessary so total and page boundaries describe the displayed phase.
+    static Expression<String> effectiveStatusExpression(Root<SkateEvent> root, CriteriaBuilder builder, LocalDateTime now) {
+        var raw = root.<String>get("status");
+        return builder.<String>selectCase()
+                .when(builder.or(builder.isNull(raw), builder.not(raw.in(NOT_STARTED, SIGNUP_OPEN, SIGNUP_CLOSED, ONGOING, ENDED))), raw)
+                .when(builder.or(builder.equal(raw, ENDED), builder.lessThanOrEqualTo(root.<LocalDateTime>get("endTime"), now)), ENDED)
+                .when(builder.or(builder.equal(raw, ONGOING), builder.lessThanOrEqualTo(root.<LocalDateTime>get("startTime"), now)), ONGOING)
+                .when(builder.and(builder.equal(raw, SIGNUP_OPEN),
+                        builder.lessThan(root.<LocalDateTime>get("signupEndTime"), now)), SIGNUP_CLOSED)
+                .when(builder.and(builder.equal(raw, SIGNUP_OPEN),
+                        builder.greaterThan(root.<LocalDateTime>get("signupStartTime"), now)), NOT_STARTED)
+                .otherwise(raw);
+    }
+
+    static String effectiveStatus(SkateEvent event, LocalDateTime now) {
+        String raw = event.getStatus();
+        if (raw == null || !List.of(NOT_STARTED, SIGNUP_OPEN, SIGNUP_CLOSED, ONGOING, ENDED).contains(raw)) return raw;
+        if (ENDED.equals(raw) || (event.getEndTime() != null && !now.isBefore(event.getEndTime()))) return ENDED;
+        if (ONGOING.equals(raw) || (event.getStartTime() != null && !now.isBefore(event.getStartTime()))) return ONGOING;
+        if (SIGNUP_OPEN.equals(raw)) {
+            if (event.getSignupEndTime() != null && now.isAfter(event.getSignupEndTime())) return SIGNUP_CLOSED;
+            if (event.getSignupStartTime() != null && now.isBefore(event.getSignupStartTime())) return NOT_STARTED;
         }
+        return raw;
+    }
+
+    private static boolean canCancel(String status) {
+        return !ONGOING.equals(status) && !ENDED.equals(status);
+    }
+
+    private Map<String, Object> toEventVO(SkateEvent event, Long userId, LocalDateTime now) {
+        Map<String, Object> map = new HashMap<>();
+        String status = effectiveStatus(event, now);
+        long signedCount = signupRepository.countByEventIdAndSignupStatus(event.getEventId(), "SIGNED");
+        String signupStatus = userId == null ? null : signupRepository.findByEventIdAndUserId(event.getEventId(), userId)
+                .map(EventSignup::getSignupStatus).orElse(null);
+        boolean signed = "SIGNED".equals(signupStatus);
+        boolean attended = "ATTENDED".equals(signupStatus);
+        map.put("event", event);
+        map.put("effectiveStatus", status);
+        map.put("signedCount", signedCount);
+        map.put("canSignup", !signed && !attended && SIGNUP_OPEN.equals(status)
+                && (event.getMaxParticipants() == null || signedCount < event.getMaxParticipants()));
+        map.put("canCancel", signed && canCancel(status));
+        map.put("canCheckin", signed && !ENDED.equals(status));
+        if (userId != null) map.put("signupStatus", signupStatus);
         return map;
     }
 

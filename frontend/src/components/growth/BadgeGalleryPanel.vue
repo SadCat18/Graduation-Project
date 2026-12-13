@@ -179,7 +179,7 @@ function clearFilters() {
   border: 2px solid var(--archive-ink);
   border-radius: 14px;
   color: #fff;
-  background: var(--archive-ink) repeating-linear-gradient(105deg, transparent 0 34px, rgba(255,255,255,.045) 35px 36px);
+  background: var(--archive-ink) repeating-linear-gradient(105deg, transparent 0 34px, rgba(var(--night-paper-rgb, 255, 255, 255), .045) 35px 36px);
   box-shadow: 5px 6px 0 rgba(22, 26, 29, 0.14);
 }
 
@@ -202,7 +202,7 @@ function clearFilters() {
 .completion-block > strong { font: 900 27px/1 Consolas, monospace; }
 .completion-block > span { align-self: end; color: rgba(255,255,255,.72); font-size: 12px; }
 .completion-block > small { text-align: right; color: var(--archive-yellow); font-weight: 900; }
-.completion-track { grid-column: 1 / -1; height: 13px; padding: 2px; border: 2px solid #fff; background: rgba(255,255,255,.14); }
+.completion-track { grid-column: 1 / -1; height: 13px; padding: 2px; border: 2px solid #fff; background: rgba(var(--night-paper-rgb, 255, 255, 255), .14); }
 .completion-track span { display: block; height: 100%; background: var(--archive-yellow); }
 
 .rarity-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
@@ -213,7 +213,7 @@ function clearFilters() {
 .rarity-epic { --rarity-color: #c084fc; }
 .rarity-legendary { --rarity-color: #fbbf24; }
 
-.filter-board { display: grid; gap: 10px; padding: 14px; border: 1px solid rgba(22,26,29,.22); border-radius: 12px; background: rgba(255,255,255,.72); }
+.filter-board { display: grid; gap: 10px; padding: 14px; border: 1px solid rgba(22,26,29,.22); border-radius: 12px; background: rgba(var(--night-paper-rgb, 255, 255, 255), .72); }
 .filter-board fieldset { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin: 0; padding: 0; border: 0; }
 .filter-board legend { float: left; min-width: 74px; margin-right: 8px; font-weight: 900; }
 .filter-board button { min-height: 34px; border: 1px solid rgba(22,26,29,.25); background: #fffdf7; }
@@ -230,13 +230,13 @@ function clearFilters() {
 .badge-heading strong { font-size: 18px; }
 .badge-heading small { color: #68665f; }
 .badge-description { min-height: 3em; color: #68665f; font-size: 13px; }
-.unlocked-stamp { display: grid; gap: 2px; padding: 8px 10px; border: 2px solid #176c4d; color: #176c4d; background: rgba(255,255,255,.58); transform: rotate(-1deg); }
+.unlocked-stamp { display: grid; gap: 2px; padding: 8px 10px; border: 2px solid #176c4d; color: #176c4d; background: rgba(var(--night-paper-rgb, 255, 255, 255), .58); transform: rotate(-1deg); }
 .card-progress { display: grid; gap: 6px; width: 100%; }
 .card-progress > span:first-child { display: flex; justify-content: space-between; }
 .progress-track { display: block; height: 12px; padding: 2px; border: 2px solid var(--archive-ink); background: #fffdf7; }
 .progress-track > span { display: block; height: 100%; background: var(--rarity-color); }
 .badge-card.locked .card-state { background: #d8d8d2; }
-.gallery-empty { padding: 28px; border: 2px dashed rgba(22,26,29,.35); text-align: center; background: rgba(255,255,255,.55); }
+.gallery-empty { padding: 28px; border: 2px dashed rgba(22,26,29,.35); text-align: center; background: rgba(var(--night-paper-rgb, 255, 255, 255), .55); }
 .gallery-empty p { margin-top: 0; }
 
 @media (max-width: 1100px) { .badge-card-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }

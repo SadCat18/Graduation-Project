@@ -1,5 +1,5 @@
 ﻿<script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
 import { localImageFallback } from './utils/imageFallback'
 import AppIcon from './components/AppIcon.vue'
@@ -8,6 +8,8 @@ import AppToast from './components/AppToast.vue'
 import { api } from './api'
 import { clearAuth, getAuthChangedEventName, getName, getRole, getToken } from './utils/auth'
 import { warmRouteChunk } from './utils/routePrefetch'
+import { COLOR_MODE_KEY, readColorMode, writeColorMode } from './utils/colorMode'
+import { focusContent } from './utils/pageFocus'
 import { installToastAlertBridge, restoreToastAlertBridge } from './utils/toast'
 
 const route = useRoute()
@@ -15,6 +17,15 @@ const router = useRouter()
 
 const isAuthPage = computed(() => ['/login', '/register'].includes(route.path))
 const useWideLayout = computed(() => route.meta.wideLayout === true)
+const streetTheme = computed(() => !isAuthPage.value && !route.path.startsWith('/admin'))
+const colorMode = ref(readColorMode())
+function toggleColorMode() {
+  colorMode.value = colorMode.value === 'dark' ? 'light' : 'dark'
+  writeColorMode(colorMode.value)
+}
+function syncColorMode(event) {
+  if (event.key === COLOR_MODE_KEY || event.key === null) colorMode.value = readColorMode()
+}
 const isMessagesPage = computed(() => route.path.startsWith('/messages'))
 const authState = ref({
   token: '',
@@ -45,6 +56,16 @@ const navItems = computed(() => {
   if (role.value === 'ADMIN') base.push({ to: '/admin', label: '后台管理', icon: 'admin' })
   return base
 })
+
+async function goHome(event) {
+  if (event && (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)) return
+  event?.preventDefault()
+  if (route.fullPath !== '/') await router.push('/')
+  if (route.fullPath !== '/') return
+  await nextTick()
+  window.scrollTo({ top: 0, left: 0, behavior: 'instant' })
+  focusContent(document.getElementById('home-title'), false)
+}
 
 function logout() {
   clearAuth()
@@ -91,6 +112,7 @@ onMounted(() => {
   syncAuthState()
   installToastAlertBridge()
   window.addEventListener('storage', handleAuthChange)
+  window.addEventListener('storage', syncColorMode)
   window.addEventListener(getAuthChangedEventName(), handleAuthChange)
   loadPrivateUnreadCount()
   startUnreadPolling()
@@ -98,6 +120,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('storage', handleAuthChange)
+  window.removeEventListener('storage', syncColorMode)
   window.removeEventListener(getAuthChangedEventName(), handleAuthChange)
   stopUnreadPolling()
   restoreToastAlertBridge()
@@ -109,16 +132,24 @@ watch(() => route.path, () => {
 </script>
 
 <template>
-  <div class="app-shell">
+  <div class="app-shell" :class="{ 'street-shell': streetTheme }" :data-color-mode="streetTheme ? colorMode : undefined">
     <header v-if="!isAuthPage" class="topbar">
-      <RouterLink class="brand" to="/" aria-label="滑板知识网站首页">
-        <span class="brand-icon"><AppIcon name="skateboard" :size="20" /></span>
-        <span>滑板知识网站</span>
+      <RouterLink to="/" custom v-slot="{ href }">
+        <a class="brand" :href="href" aria-label="滑板知识网站首页" @click="goHome">
+          <span class="brand-icon"><AppIcon name="skateboard" :size="20" /></span>
+          <span class="brand-name">滑板知识网站</span>
+        </a>
       </RouterLink>
 
-      <SiteNavigation :personal="navItems" />
+      <SiteNavigation :personal="navItems" @home="goHome" />
 
       <div class="nav-right">
+        <button v-if="streetTheme" type="button" class="theme-switch" aria-label="深色模式"
+          :aria-pressed="colorMode === 'dark'" :title="colorMode === 'dark' ? '切换到浅色模式' : '切换到深色模式'"
+          @click="toggleColorMode">
+          <AppIcon :name="colorMode === 'dark' ? 'moon' : 'sun'" :size="18" />
+          <span aria-hidden="true">{{ colorMode === 'dark' ? '深色' : '浅色' }}</span>
+        </button>
         <template v-if="hasToken">
           <span class="user-name">{{ username }}</span>
           <button type="button" class="btn-soft" @click="logout">
