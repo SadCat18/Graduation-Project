@@ -440,3 +440,78 @@ test('Enter sends once, Shift+Enter inserts a line and Ctrl+Enter keeps the comp
   expect(history.at(-1).content).toBe('继续输入')
   await expect(input).toBeFocused()
 })
+
+test.describe('received image preview', () => {
+  test.use({ hasTouch: true })
+  for (const width of [390, 1440]) test(`fits and scrolls a private screenshot at ${width}px`, async ({ page }, info) => {
+    const { history, thread, unexpected } = await mockThread(page, { width, height: 844 })
+    const png = Buffer.from(await page.evaluate(() => {
+      const canvas = document.createElement('canvas')
+      canvas.width = 800
+      canvas.height = 2400
+      const ctx = canvas.getContext('2d')
+      for (let i = 0; i < 12; i++) {
+        ctx.fillStyle = i % 2 ? '#e7f2ef' : '#fafafa'
+        ctx.fillRect(0, i * 200, 800, 200)
+        ctx.fillStyle = '#087a6d'
+        ctx.font = '48px sans-serif'
+        ctx.fillText('Skate log  ' + (i + 1), 42, i * 200 + 120)
+      }
+      return canvas.toDataURL().split(',')[1]
+    }), 'base64')
+    Object.assign(history[59], {
+      senderId: 9, receiverId: 7, mine: false, messageType: 'image', content: '[图片]',
+      attachment: { fileName: '长截图.png', contentType: 'image/png', size: png.length }
+    })
+    let requests = 0
+    await page.route('**' + thread + '/messages/60/attachment', route => {
+      expect(route.request().headers().authorization).toBe('Bearer mock-token')
+      if (++requests === 1) return route.fulfill({ json: { code: 404 } })
+      return route.fulfill({ contentType: 'image/png', body: png })
+    })
+    await page.goto('/messages')
+    await page.locator('.conversation-item').click()
+    await page.getByText('图片加载失败，重试').click()
+    const thumb = page.getByRole('button', { name: '放大图片' })
+    const dialog = page.getByRole('dialog', { name: '图片预览' })
+    const image = dialog.locator('img')
+    const chat = page.locator('.message-scroll')
+    const top = await chat.evaluate(el => el.scrollTop)
+    const src = await thumb.locator('img').getAttribute('src')
+    expect(src).toMatch(/^blob:/)
+    if (width === 390) await thumb.tap()
+    else await thumb.click()
+    await expect(image).toHaveAttribute('src', src)
+    await expect(image).toBeInViewport({ ratio: 1 })
+    expect((await image.boundingBox()).height).toBeGreaterThan(500)
+    await page.screenshot({ path: info.outputPath('fit.png') })
+    await dialog.getByText('原始尺寸').click()
+    await expect.poll(() => image.evaluate(el => [el.clientWidth, el.clientHeight])).toEqual([800, 2400])
+    const scroll = dialog.locator('.image-scroll')
+    await scroll.evaluate(el => { el.scrollTop = el.scrollHeight })
+    expect(await scroll.evaluate(el => el.scrollTop)).toBeGreaterThan(1000)
+    await page.screenshot({ path: info.outputPath('original.png') })
+    await dialog.getByText('适应屏幕').click()
+    await expect(image).toBeInViewport({ ratio: 1 })
+    await page.keyboard.press('Escape')
+    await expect(thumb).toBeFocused()
+    expect(await chat.evaluate(el => el.scrollTop)).toBe(top)
+    await thumb.press('Enter')
+    await dialog.click({ position: { x: 10, y: 200 } })
+    await expect(dialog).toHaveCount(0)
+    await thumb.click()
+    await dialog.getByText('关闭').click()
+    await expect(thumb).toBeFocused()
+    await thumb.click()
+    await chat.evaluate(el => { el.scrollTop = 0 })
+    await expect(page.locator('.thumbnail img')).not.toBeInViewport()
+    await expect(image).toBeVisible()
+    expect(await page.evaluate(async url => (await fetch(url)).ok, src)).toBe(true)
+    await page.goBack()
+    await expect(page.locator('.conversation-item')).toBeVisible()
+    await expect(page.locator('dialog')).toHaveCount(0)
+    expect(await page.evaluate(url => fetch(url).then(() => true, () => false), src)).toBe(false)
+    expect(requests).toBe(2)
+    expect(unexpected).toEqual([])
+  })
+})
