@@ -146,6 +146,8 @@
                         {{ playing === (message.messageId || message.clientId) ? '暂停' : '播放语音' }}
                         {{ Math.ceil(message.attachment.durationMs / 1000) }}″
                       </button>
+                      <MessageVideo v-else-if="message.messageType === 'video'" :message="message"
+                        :disabled="!!recording" @open="stopAudio" />
                       <MessageAttachment v-else-if="message.attachment" :message="message" />
                       <p v-else>{{ message.content }}</p>
                     </div>
@@ -200,9 +202,23 @@
                 <path stroke-linecap="round" d="M9 10v.4m6-.4v.4M8 14a5 5 0 0 0 8 0" />
               </svg>
             </button>
-            <input :key="selectedConversationId" ref="picker" hidden type="file" accept=".jpg,.jpeg,.png,.pdf,.docx,.xlsx,.pptx,.zip,.txt,.md" @change="pickFile" />
+            <div :key="selectedConversationId" hidden>
+              <input ref="picker" type="file" accept=".jpg,.jpeg,.png,.mp4,.mov,.m4v,.webm,.pdf,.docx,.xlsx,.pptx,.zip,.txt,.md" @change="pickFile" />
+              <input ref="photo" type="file" accept="image/*" capture="environment" @change="pickFile" />
+              <input ref="movie" type="file" accept="video/*" capture="environment" @change="pickFile" />
+              <input ref="album" type="file" accept="image/*,video/*" @change="pickFile" />
+            </div>
+            <dialog ref="attachmentMenu" class="attachment-menu" aria-label="选择附件" @click.self="attachmentMenu.close()">
+              <div>
+                <button type="button" @click="chooseSource(photo)">拍照</button>
+                <button type="button" @click="chooseSource(movie)">录像</button>
+                <button type="button" @click="chooseSource(album)">相册</button>
+                <button type="button" @click="chooseSource(picker)">文件</button>
+                <button type="button" @click="attachmentMenu.close()">取消</button>
+              </div>
+            </dialog>
             <button v-show="!recording" type="button" class="icon-button attach" aria-label="选择图片或文件" :title="fileHint"
-              :disabled="sendingMessage || loadingMessages" @click="picker.click()">
+              :disabled="sendingMessage || loadingMessages" @click="openAttachments">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                 <path d="M21 11 12 20a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-9 9a2 2 0 0 1-2.8-2.8l8.5-8.5" />
               </svg>
@@ -213,11 +229,12 @@
                 <button type="button" aria-label="取消引用" @click="cancelReply">×</button>
               </div>
               <div v-if="pendingFile" class="chosen-file">
-                <img v-if="previewUrl" :src="previewUrl" alt="待发送图片" />
+                <MessageVideo v-if="pendingVideo" :file="pendingFile" @open="stopAudio" />
+                <img v-else-if="previewUrl" :src="previewUrl" alt="待发送图片" />
                 <button v-if="isVoice(pendingFile)" class="voice-play" type="button" @click="playVoice(pendingFile)">
                   {{ playing === 'preview' ? '暂停' : '试听' }} {{ voiceSeconds(pendingFile) }}″
                 </button>
-                <span v-else :title="pendingFile.name">{{ pendingFile.name }}</span>
+                <span v-else-if="!pendingVideo" :title="pendingFile.name">{{ pendingFile.name }}</span>
                 <button type="button" aria-label="移除附件" @click="removeAttachment">×</button>
               </div>
               <textarea
@@ -235,7 +252,7 @@
               </span>
             </div>
             <button v-show="!recording" ref="sendButton" class="btn-primary" type="submit" :disabled="sendDisabled">
-              {{ sendingMessage ? '发送中...' : isVoice(pendingFile) ? '发语音' : pendingFile ? '发附件' : '发送' }}
+              {{ sendingMessage ? '发送中...' : isVoice(pendingFile) ? '发语音' : pendingVideo ? '发视频' : pendingFile ? '发附件' : '发送' }}
             </button>
           </form>
         </template>
@@ -249,6 +266,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { gsap } from 'gsap'
 import { useRoute, useRouter } from 'vue-router'
 import { useMessageVoice } from '../utils/messageVoice'
+import MessageVideo from '../components/MessageVideo.vue'
 import MessageAttachment from '../components/MessageAttachment.vue'
 import AppIcon from '../components/AppIcon.vue'
 import { api } from '../api'
@@ -284,8 +302,20 @@ const savingSticker = ref(false)
 let ownerToken = getToken()
 const previewUrl = ref('')
 const picker = ref(null)
+const photo = ref(null)
+const movie = ref(null)
+const album = ref(null)
+const attachmentMenu = ref(null)
 const pendingFile = ref(null)
-const fileHint = '支持 JPG、JPEG、PNG（最多 10 MiB、2500 万像素）和 PDF、DOCX、XLSX、PPTX、ZIP、UTF-8 TXT / MD（最多 20 MiB）'
+const videoTypes = {
+  '.mp4': ['video/mp4'],
+  '.mov': ['video/quicktime'],
+  '.m4v': ['video/mp4', 'video/x-m4v'],
+  '.webm': ['video/webm']
+}
+
+const pendingVideo = computed(() => pendingFile.value?.type.startsWith('video/'))
+const fileHint = '支持 MP4、MOV、M4V、WebM（最多 50 MiB）、JPG、JPEG、PNG（最多 10 MiB、2500 万像素）和 PDF、DOCX、XLSX、PPTX、ZIP、UTF-8 TXT / MD（最多 20 MiB）'
 const messageInput = ref('')
 const conversationKeyword = ref('')
 const unreadOnly = ref(false)
@@ -322,6 +352,7 @@ function isCurrentThread(context) {
   return !disposed && context.epoch === threadEpoch && context.id === selectedConversationId.value
 }
 function changeThread(id) {
+  if (attachmentMenu.value?.open) attachmentMenu.value.close()
   cancelVoice()
   if (messageInput.value) drafts.set(selectedConversationId.value, messageInput.value)
   messageInput.value = drafts.get(id) || ''
@@ -364,7 +395,7 @@ function quoteText(quote) {
 function reply(message) {
   const follow = isNearBottom()
   const chars = Array.from(message.content || '')
-  const preview = message.messageType === 'voice' ? '[语音]' : message.messageType === 'image' ? '[图片]'
+  const preview = message.messageType === 'video' ? '[视频]' : message.messageType === 'voice' ? '[语音]' : message.messageType === 'image' ? '[图片]'
     : message.messageType === 'file' ? '[文件] ' + message.attachment.fileName
       : chars.slice(0, 80).join('') + (chars.length > 80 ? '…' : '')
   replyTo.value = { messageId: message.messageId, mine: isMine(message), preview }
@@ -410,8 +441,22 @@ function removeAttachment() {
   editor.value.focus()
 }
 
+function openAttachments() {
+  if (pendingFile.value) {
+    sendError.value = '请先发送或移除当前附件'
+    return
+  }
+  if (window.matchMedia('(max-width: 760px)').matches) attachmentMenu.value.showModal()
+  else picker.value.click()
+}
+
+function chooseSource(input) {
+  attachmentMenu.value.close()
+  input.click()
+}
+
 function pickFile(event) {
-  if (event.target !== picker.value) return
+  if (![picker, photo, movie, album].some(input => input.value === event.target)) return
   stageAttachment(event.target.files)
   event.target.value = ''
 }
@@ -445,15 +490,20 @@ function stageAttachment(files) {
     sendError.value = '一次只能发送一个附件'
     return
   }
-  const file = files[0]
+  let file = files[0]
   sendError.value = ''
   const ext = file.name.slice(file.name.lastIndexOf('.')).toLowerCase()
   const image = ['.jpg', '.jpeg', '.png'].includes(ext)
+  const video = videoTypes[ext]
+  const mime = file.type.split(';')[0].trim().toLowerCase()
   if (!file.size) sendError.value = '不能发送空文件'
   else if (file.name.length > 150 || /[\\/\p{Cc}]/u.test(file.name)) sendError.value = '请使用不含路径和控制字符的文件名，最多 150 个字符'
-  else if (!picker.value.accept.split(',').includes(ext) || file.size > (image ? 10 : 20) * 1048576) sendError.value = fileHint
+  else if (['.heic', '.heif'].includes(ext) || /^image\/hei[cf]/.test(mime)) sendError.value = '暂不支持 HEIC / HEIF，请选择 JPEG 或 PNG 图片'
+  else if (video ? mime && !video.includes(mime) : mime.startsWith('video/')) sendError.value = '视频格式与扩展名不匹配'
+  else if (!picker.value.accept.split(',').includes(ext) || file.size > (video ? 50 : image ? 10 : 20) * 1048576) sendError.value = fileHint
   else {
     const follow = isNearBottom()
+    if (video && (!mime || file.type !== mime)) file = new File([file], file.name, { type: mime || video[0], lastModified: file.lastModified })
     pendingFile.value = file
     if (image) previewUrl.value = URL.createObjectURL(file)
     if (follow) scrollToBottom()
@@ -877,7 +927,10 @@ async function sendOptimistic(content, existingMessage = null, file = existingMe
   if (file) {
     optimistic.file = file
     optimistic.attachment = { fileName: file.name, size: file.size }
-    if (isVoice(file)) {
+    if (file.type.startsWith('video/')) {
+      optimistic.messageType = 'video'
+      optimistic.content = '[视频]'
+    } else if (isVoice(file)) {
       optimistic.messageType = 'voice'
       optimistic.attachment.durationMs = (file.size - 44) / 32
     }
@@ -1570,6 +1623,24 @@ onBeforeUnmount(() => {
   font-weight: 700;
 }
 
+.attachment-menu {
+  width: min(380px, 96vw);
+  margin: auto auto max(8px, env(safe-area-inset-bottom));
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--night-surface, white);
+  color: var(--text);
+}
+.attachment-menu::backdrop { background: #0007; }
+.attachment-menu div { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.attachment-menu button {
+  min-height: 52px;
+  border: 0;
+  background: var(--night-surface-muted, #f1f3f0);
+  color: inherit;
+}
+.attachment-menu button:last-child { grid-column: 1 / -1; color: var(--accent); background: transparent; }
 .chosen-file {
   min-width: 0;
   display: flex;

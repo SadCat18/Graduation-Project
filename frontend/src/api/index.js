@@ -4,7 +4,11 @@ import { getToken } from '../utils/auth'
 const AI_REQUEST_TIMEOUT = 60000
 
 async function privateBlob(path, { contentType, size }, kind, signal) {
-  const type = kind === 'voice' ? 'audio/wav' : kind === 'image' ? contentType : 'application/octet-stream'
+  const type = kind === 'voice' ? 'audio/wav'
+    : kind === 'image' || kind === 'video' ? contentType : 'application/octet-stream'
+  if (kind === 'video' && !['video/mp4', 'video/quicktime', 'video/webm'].includes(type)) {
+    throw new Error('视频格式不支持')
+  }
   const token = getToken()
   if (!token || (kind === 'image' && !['image/jpeg', 'image/png'].includes(type))) {
     throw new Error('无法获取附件')

@@ -124,6 +124,83 @@ class PrivateMessageMediaTest {
         }
     }
 
+    // FFmpeg synthetic blue frames, 64x48 at 5 fps for one second. No captured media.
+    private byte[] clip(String name) throws Exception {
+        try (var in = getClass().getResourceAsStream("/private-video/" + name)) {
+            return in.readAllBytes();
+        }
+    }
+
+    @Test
+    void videoRoundTripsWithRepliesAndPrivatePlayback() throws Exception {
+        var sender = actor(111,"USER");
+        var receiver = actor(222,"USER");
+        var text = data(mvc.perform(post(base+"/send").with(receiver).contentType("application/json")
+                .content("{\"content\":\"show me\"}"))).at("/message/messageId");
+        for (String name : List.of("clip.mp4","clip.frag.mp4","clip.mov","clip.m4v","clip.webm","clip.live.webm")) {
+            String type = name.endsWith(".mov") ? "video/quicktime" : name.endsWith(".webm") ? "video/webm" : "video/mp4";
+            String declared = name.endsWith(".m4v") ? "video/x-m4v" : name.endsWith(".webm") ? type+";codecs=vp9" : type;
+            var file = new MockMultipartFile("file", name, declared, clip(name));
+            var message = data(mvc.perform(multipart(base+"/send").file(file).with(sender)
+                    .param("replyToMessageId",text.asText()))).get("message");
+            assertThat(message.path("messageType").asText()).isEqualTo("video");
+            assertThat(message.path("content").asText()).isEqualTo("[视频]");
+            assertThat(message.at("/replyTo/preview").asText()).isEqualTo("show me");
+            assertThat(message.at("/attachment/contentType").asText()).isEqualTo(type);
+            assertThat(message.toString()).doesNotContain("durationMs","attachmentKey");
+            assertThat(chats.findById(id).orElseThrow().getLastMessageContent()).isEqualTo("[视频]");
+            var latest = data(mvc.perform(get(base+"/messages").param("size","1").with(receiver))).at("/list/0");
+            assertThat(latest.get("attachment")).isEqualTo(message.get("attachment"));
+            String path = base+"/messages/"+message.get("messageId");
+            mvc.perform(get(path+"/attachment").with(receiver)).andExpect(status().isOk())
+                    .andExpect(header().string("Cache-Control",containsString("no-store")))
+                    .andExpect(header().string("Content-Disposition",containsString("inline")))
+                    .andExpect(header().string("X-Content-Type-Options","nosniff"))
+                    .andExpect(content().contentType(type)).andExpect(content().bytes(file.getBytes()));
+            mvc.perform(get(path+"/attachment")).andExpect(status().isUnauthorized());
+            mvc.perform(get(path+"/attachment").with(actor(333,"USER"))).andExpect(status().isNotFound());
+            mvc.perform(get(path+"/attachment").with(actor(111,"ADMIN"))).andExpect(status().isForbidden());
+            mvc.perform(post(path+"/sticker").with(receiver)).andExpect(jsonPath("$.code").value(500));
+            mvc.perform(multipart("/api/messages/stickers").file(file).with(sender)).andExpect(jsonPath("$.code").value(500));
+            var quoted = data(mvc.perform(post(base+"/send").with(receiver).contentType("application/json")
+                    .content("{\"content\":\"ok\",\"replyToMessageId\":"+message.get("messageId")+"}")))
+                    .at("/message/replyTo");
+            assertThat(quoted.path("preview").asText()).isEqualTo("[视频]");
+            assertThat(quoted.path("messageType").asText()).isEqualTo("video");
+        }
+    }
+
+    @Test
+    void invalidVideosAreRejectedAndRolledBack() throws Exception {
+        Files.createDirectories(files.resolve("store"));
+        long rows = messages.count(), stored = fileCount();
+        byte[] mp4 = clip("clip.mp4"), webm = clip("clip.webm");
+        var latin = java.nio.charset.StandardCharsets.ISO_8859_1;
+        byte[] audio = new String(mp4, latin).replace("vide","soun").getBytes(latin);
+        byte[] noCodec = new String(webm, latin).replace("V_VP9","A_OPS").getBytes(latin);
+        byte[] invalidSize = mp4.clone();
+        invalidSize[0] = 127;
+        for (var file : List.of(
+                new MockMultipartFile("file","a.mp4","video/mp4",audio),
+                new MockMultipartFile("file","a.mp4","video/mp4",invalidSize),
+                new MockMultipartFile("file","a.mp4","video/mp4",java.util.Arrays.copyOf(mp4,32)),
+                new MockMultipartFile("file","a.webm","video/webm",noCodec),
+                new MockMultipartFile("file","a.webm","video/webm",java.util.Arrays.copyOf(webm,webm.length-1)),
+                new MockMultipartFile("file","a.webm","video/webm",mp4),
+                new MockMultipartFile("file","a.mov","video/quicktime",mp4),
+                new MockMultipartFile("file","a.mp4","video/webm",mp4),
+                new MockMultipartFile("file","a.mp4","application/octet-stream",mp4),
+                new MockMultipartFile("file","a.mp4",null,mp4),
+                new MockMultipartFile("file","a.mp4","video/mp4",mp4) {
+                    @Override public long getSize() { return 50L * 1024 * 1024 + 1; }
+                })) {
+            mvc.perform(multipart(base+"/send").file(file).with(actor(111,"USER")))
+                    .andExpect(jsonPath("$.code").value(500));
+        }
+        assertThat(messages.count()).isEqualTo(rows);
+        assertThat(fileCount()).isEqualTo(stored);
+    }
+
     private byte[] wav(int samples) throws Exception {
         var out = new ByteArrayOutputStream();
         var format = new AudioFormat(16_000, 16, 1, true, false);

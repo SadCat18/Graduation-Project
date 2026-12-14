@@ -42,6 +42,10 @@ public class PrivateAttachmentStorage {
             Map.entry("xlsx", OFFICE + "spreadsheetml.sheet"),
             Map.entry("pptx", OFFICE + "presentationml.presentation"),
             Map.entry("zip", "application/zip"),
+            Map.entry("mp4", "video/mp4"),
+            Map.entry("mov", "video/quicktime"),
+            Map.entry("m4v", "video/mp4"),
+            Map.entry("webm", "video/webm"),
             Map.entry("wav", "audio/wav"));
     private static final Pattern ACTIVE_PDF = Pattern.compile(
             "/(?:JS|JavaScript|Launch|EmbeddedFile|RichMedia|XFA|Encrypt)\\b");
@@ -76,11 +80,20 @@ public class PrivateAttachmentStorage {
                 throw new BizException("语音必须为 0.5 至 60 秒的完整 PCM 录音");
             }
         }
-        if (file.isEmpty() || file.getSize() > (image ? FileStorageService.MAX_IMAGE_SIZE : 20L * 1024 * 1024)) {
+        boolean video = type.startsWith("video/");
+        String declared = file.getContentType();
+        if (video) {
+            if (file.isEmpty() || file.getSize() > 50L * 1024 * 1024) {
+                throw new BizException("视频不能为空且不能超过 50 MiB");
+            }
+            // MediaRecorder may append a codecs parameter. Store only the canonical media type.
+            declared = declared == null ? "" : declared.split(";", 2)[0].trim();
+            if ("m4v".equals(ext) && "video/x-m4v".equalsIgnoreCase(declared)) declared = type;
+            if (!type.equalsIgnoreCase(declared)) throw new BizException("视频类型与扩展名不匹配");
+        } else if (file.isEmpty() || file.getSize() > (image ? FileStorageService.MAX_IMAGE_SIZE : 20L * 1024 * 1024)) {
             throw new BizException(image ? "图片不能为空且不能超过 10 MiB" : "文件不能为空且不能超过 20 MiB");
         }
-        String declared = file.getContentType();
-        if (declared != null && !declared.isBlank() && !"application/octet-stream".equalsIgnoreCase(declared)
+        if (!video && declared != null && !declared.isBlank() && !"application/octet-stream".equalsIgnoreCase(declared)
                 && !("zip".equals(ext) && "application/x-zip-compressed".equalsIgnoreCase(declared))
                 && !(type.startsWith(OFFICE) && "application/zip".equalsIgnoreCase(declared))
                 && !type.equalsIgnoreCase(declared) && !("md".equals(ext) && "text/markdown".equalsIgnoreCase(declared))) {
@@ -92,8 +105,13 @@ public class PrivateAttachmentStorage {
         message.setAttachmentName(name);
         message.setAttachmentType(type);
         message.setAttachmentSize(file.getSize());
-        message.setMessageType(voice ? "voice" : image ? "image" : "file");
-        message.setContent(voice ? "[语音]" : image ? "[图片]" : "[文件] " + name);
+        if (video) {
+            message.setMessageType("video");
+            message.setContent("[视频]");
+        } else {
+            message.setMessageType(voice ? "voice" : image ? "image" : "file");
+            message.setContent(voice ? "[语音]" : image ? "[图片]" : "[文件] " + name);
+        }
     }
 
     String save(InputStreamSource file, long expectedSize, String type, String ext) {
@@ -185,6 +203,10 @@ public class PrivateAttachmentStorage {
 
     private static void validate(Path path, String type, String ext) {
         try {
+            if (type.startsWith("video/")) {
+                if (PrivateVideo.valid(path, ext)) return;
+                throw new BizException("视频格式不正确或缺少视频轨道");
+            }
             if ("audio/wav".equals(type)) {
                 if (validVoice(path)) return;
                 throw new BizException("语音格式不正确，请重新录制");
