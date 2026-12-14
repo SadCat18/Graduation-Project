@@ -647,3 +647,120 @@ for (const width of [390, 1440]) test(`quoted replies and private stickers at ${
   await page.screenshot({ path: info.outputPath('sent.png') })
   expect(unexpected).toEqual([])
 })
+
+for (const width of [320, 390, 430]) test('mobile voice chat at ' + width, async ({ page }, info) => {
+  const { history, thread } = await mockThread(page, { width, height: 800 })
+  if (width === 390) await page.addInitScript(() => localStorage.setItem('skatehub.color-mode', 'dark'))
+  await page.addInitScript(() => {
+    navigator.mediaDevices.getUserMedia = async () => {
+      if (!window.allowMic) throw new DOMException('denied', 'NotAllowedError')
+      const ctx = new AudioContext()
+      const output = ctx.createMediaStreamDestination()
+      const tone = ctx.createOscillator()
+      tone.connect(output)
+      tone.start()
+      window.track = output.stream.getAudioTracks()[0]
+      return output.stream
+    }
+  })
+  let wav, loads = 0, sends = 0
+  await page.route('**' + thread + '/send', route => {
+    const body = route.request().postDataBuffer()
+    expect(body.toString('latin1')).toContain('name="replyToMessageId"\r\n\r\n59\r\n')
+    expect(body.toString('latin1')).toContain('filename="voice.wav"\r\nContent-Type: audio/wav')
+    const offset = body.indexOf('RIFF')
+    const bytes = body.subarray(offset, offset + body.readUInt32LE(offset + 4) + 8)
+    expect(bytes.toString('ascii', 8, 16)).toBe('WAVEfmt ')
+    expect([16, 20, 22, 24, 28, 32, 34].map(i => [16, 24, 28].includes(i) ? bytes.readUInt32LE(i) : bytes.readUInt16LE(i)))
+      .toEqual([16, 1, 1, 16000, 32000, 2, 16])
+    expect(bytes.readUInt32LE(40)).toBe(bytes.length - 44)
+    expect(bytes.length).toBeGreaterThanOrEqual(16044)
+    if (!sends++) {
+      wav = bytes
+      return route.fulfill({ json: { code: 400, message: '稍后重试' } })
+    }
+    expect(bytes.equals(wav)).toBe(true)
+    const message = { ...history[59], messageId: 61, messageType: 'voice', content: '[语音]',
+      replyTo: { available: true, mine: false, preview: '历史消息 59' },
+      attachment: { contentType: 'audio/wav', size: wav.length, durationMs: Math.ceil((wav.length - 44) / 32) } }
+    history.push(message)
+    return route.fulfill({ json: { code: 200, data: { message } } })
+  })
+  await page.route('**' + thread + '/messages/61/attachment', route => {
+    expect(route.request().headers().authorization).toBe('Bearer mock-token')
+    loads++
+    return route.fulfill({ contentType: 'audio/wav', body: wav })
+  })
+  await page.goto('/messages/1')
+  const btn = name => page.getByRole('button', { name, exact: true })
+  const mic = btn('录制语音')
+  const shell = page.locator('.topbar, .site-footer, .site-navigation-mobile')
+  await expect(mic).toBeVisible()
+  await expect(shell.filter({ visible: true })).toHaveCount(0)
+  await expect(page.locator('.thread-header')).toBeInViewport({ ratio: 1 })
+  await expect(page.locator('.message-avatar').last()).toBeInViewport({ ratio: 1 })
+  const input = page.locator('.composer textarea')
+  await expect(input).toHaveCSS('font-size', '16px')
+  await input.fill('保留草稿')
+  await mic.click()
+  await expect(page.locator('.composer-error')).toContainText('麦克风权限')
+  await page.evaluate(() => { window.allowMic = true })
+  await page.locator('[data-message-id="59"] .message-action').click()
+  await mic.click()
+  await expect(btn('停止')).toBeVisible()
+  await expect.poll(() => page.evaluate(() => window.track.readyState)).toBe('live')
+  await expect(page.locator('.voice-controls')).toContainText('1s /')
+  await btn('停止').click()
+  expect(await page.evaluate(() => window.track.readyState)).toBe('ended')
+  const preview = page.locator('.chosen-file .voice-play')
+  await expect(preview).toContainText('试听')
+  await preview.click()
+  await expect(preview).toContainText('暂停')
+  expect(sends).toBe(0)
+  await btn('发语音').click()
+  await page.locator('.retry-link').click()
+  const row = page.locator('[data-message-id="61"]')
+  await expect(row.locator('blockquote')).toContainText('历史消息 59')
+  await expect(input).toHaveValue('保留草稿')
+  expect(loads).toBe(0)
+  await page.evaluate(() => {
+    const play = HTMLMediaElement.prototype.play
+    HTMLMediaElement.prototype.play = function () {
+      HTMLMediaElement.prototype.play = play
+      return Promise.reject(new DOMException('gesture', 'NotAllowedError'))
+    }
+  })
+  const voice = row.locator('.voice-play')
+  await voice.click()
+  await expect(page.locator('.composer-error')).toContainText('再次点按')
+  await voice.click()
+  await expect(voice).toContainText('暂停')
+  await voice.click()
+  await expect(voice).toContainText('播放语音')
+  expect(loads).toBe(1)
+  await row.locator('.message-action').click()
+  await expect(page.locator('.pending-quote')).toContainText('[语音]')
+  for (const height of [800, 410]) {
+    await page.setViewportSize({ width, height })
+    await expect.poll(() => page.locator('.composer').evaluate(el => el.getBoundingClientRect().bottom)).toBe(height)
+    await expect(page.locator('.thread-header')).toBeInViewport({ ratio: 1 })
+    await expect(page.locator('.composer')).toBeInViewport({ ratio: 1 })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth &&
+      document.querySelector('.message-scroll').scrollWidth <= document.querySelector('.message-scroll').clientWidth)).toBe(true)
+    await expect(row).toBeInViewport({ ratio: 1 })
+    await page.screenshot({ path: info.outputPath('chat-' + height + '.png') })
+  }
+  const scroll = page.locator('.message-scroll')
+  await scroll.evaluate(el => { el.scrollTop = 180 })
+  await page.setViewportSize({ width, height: 520 })
+  await expect.poll(() => page.locator('.composer').evaluate(el => el.getBoundingClientRect().bottom)).toBe(520)
+  expect(await scroll.evaluate(el => el.scrollTop)).toBe(180)
+  await mic.click()
+  await expect(btn('停止')).toBeVisible()
+  await btn('返回会话列表').click()
+  await expect(page.getByPlaceholder('搜索会话')).toBeVisible()
+  expect(await page.evaluate(() => window.track.readyState)).toBe('ended')
+  await expect(page.locator('.topbar')).toBeVisible()
+  await expect(page.locator('.site-footer')).toBeVisible()
+  await expect(page.locator('.site-navigation-mobile')).toBeVisible()
+})

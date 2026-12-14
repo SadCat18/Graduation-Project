@@ -141,7 +141,12 @@
                   <div class="message-stack">
                     <div class="message-bubble">
                       <blockquote v-if="message.replyTo" class="quote">{{ quoteText(message.replyTo) }}</blockquote>
-                      <MessageAttachment v-if="message.attachment" :message="message" />
+                      <button v-if="message.messageType === 'voice'" type="button" class="voice-play"
+                        :disabled="!!recording" @click="playVoice(message)">
+                        {{ playing === (message.messageId || message.clientId) ? '暂停' : '播放语音' }}
+                        {{ Math.ceil(message.attachment.durationMs / 1000) }}″
+                      </button>
+                      <MessageAttachment v-else-if="message.attachment" :message="message" />
                       <p v-else>{{ message.content }}</p>
                     </div>
                     <span class="message-meta">
@@ -175,8 +180,20 @@
 
           <p v-if="sendError" role="alert" class="composer-error">{{ sendError }}</p>
           <form class="composer" @submit.prevent="sendMessage">
+            <div v-if="recording" class="voice-controls">
+              <span role="status">{{ recording }}{{ recording === '录音中' ? ' ' + seconds + 's / 60s' : '' }}</span>
+              <button type="button" @click="cancelVoice">取消</button>
+              <button v-if="recording === '录音中'" type="button" class="btn-primary" @click="stopRecording">停止</button>
+            </div>
+            <button v-show="!recording" class="icon-button" type="button" aria-label="录制语音"
+              :disabled="!!pendingFile || sendingMessage || loadingMessages" @click="startRecording">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+                <rect x="9" y="2" width="6" height="13" rx="3" />
+                <path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M9 22h6" />
+              </svg>
+            </button>
             <StickerPicker v-if="stickersOpen" @select="selectSticker" @close="stickersOpen = false" />
-            <button class="icon-button sticker-toggle" type="button" aria-label="表情包" :aria-expanded="stickersOpen"
+            <button v-show="!recording" class="icon-button sticker-toggle" type="button" aria-label="表情包" :aria-expanded="stickersOpen"
               :disabled="sendingMessage || loadingMessages" @click="stickersOpen = !stickersOpen">
               <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
                 <circle cx="12" cy="12" r="9" />
@@ -184,20 +201,23 @@
               </svg>
             </button>
             <input :key="selectedConversationId" ref="picker" hidden type="file" accept=".jpg,.jpeg,.png,.pdf,.docx,.xlsx,.pptx,.zip,.txt,.md" @change="pickFile" />
-            <button type="button" class="icon-button attach" aria-label="选择图片或文件" :title="fileHint"
+            <button v-show="!recording" type="button" class="icon-button attach" aria-label="选择图片或文件" :title="fileHint"
               :disabled="sendingMessage || loadingMessages" @click="picker.click()">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                 <path d="M21 11 12 20a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-9 9a2 2 0 0 1-2.8-2.8l8.5-8.5" />
               </svg>
             </button>
-            <div class="composer-input">
+            <div v-show="!recording" class="composer-input">
               <div v-if="replyTo" class="quote pending-quote">
                 <span>{{ quoteText(replyTo) }}</span>
                 <button type="button" aria-label="取消引用" @click="cancelReply">×</button>
               </div>
               <div v-if="pendingFile" class="chosen-file">
                 <img v-if="previewUrl" :src="previewUrl" alt="待发送图片" />
-                <span :title="pendingFile.name">{{ pendingFile.name }}</span>
+                <button v-if="isVoice(pendingFile)" class="voice-play" type="button" @click="playVoice(pendingFile)">
+                  {{ playing === 'preview' ? '暂停' : '试听' }} {{ voiceSeconds(pendingFile) }}″
+                </button>
+                <span v-else :title="pendingFile.name">{{ pendingFile.name }}</span>
                 <button type="button" aria-label="移除附件" @click="removeAttachment">×</button>
               </div>
               <textarea
@@ -214,8 +234,8 @@
                 <b>{{ remainingChars }} / 1000</b>
               </span>
             </div>
-            <button ref="sendButton" class="btn-primary" type="submit" :disabled="sendDisabled">
-              {{ sendingMessage ? '发送中...' : pendingFile ? '发附件' : '发送' }}
+            <button v-show="!recording" ref="sendButton" class="btn-primary" type="submit" :disabled="sendDisabled">
+              {{ sendingMessage ? '发送中...' : isVoice(pendingFile) ? '发语音' : pendingFile ? '发附件' : '发送' }}
             </button>
           </form>
         </template>
@@ -228,6 +248,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { gsap } from 'gsap'
 import { useRoute, useRouter } from 'vue-router'
+import { useMessageVoice } from '../utils/messageVoice'
 import MessageAttachment from '../components/MessageAttachment.vue'
 import AppIcon from '../components/AppIcon.vue'
 import { api } from '../api'
@@ -291,11 +312,17 @@ let readingThrough = 0
 let pollInFlight = false
 let pollFailureReported = false
 
+const { recording, seconds, playing, startRecording, stopRecording, cancelVoice, playVoice, stopAudio } =
+  useMessageVoice(pendingFile, sendError)
+const isVoice = file => file?.name === 'voice.wav' && file.type === 'audio/wav'
+const voiceSeconds = file => Math.ceil((file.size - 44) / 32000)
+
 function captureThread() { return { id: selectedConversationId.value, epoch: threadEpoch } }
 function isCurrentThread(context) {
   return !disposed && context.epoch === threadEpoch && context.id === selectedConversationId.value
 }
 function changeThread(id) {
+  cancelVoice()
   if (messageInput.value) drafts.set(selectedConversationId.value, messageInput.value)
   messageInput.value = drafts.get(id) || ''
   drafts.delete(id)
@@ -325,7 +352,7 @@ const activeConversation = computed(() => {
 })
 
 const remainingChars = computed(() => messageInput.value.length)
-const sendDisabled = computed(() => sendingMessage.value || loadingMessages.value ||
+const sendDisabled = computed(() => !!recording.value || sendingMessage.value || loadingMessages.value ||
   (!pendingFile.value && (!messageInput.value.trim() || messageInput.value.length > 1000)))
 
 function quoteText(quote) {
@@ -337,7 +364,7 @@ function quoteText(quote) {
 function reply(message) {
   const follow = isNearBottom()
   const chars = Array.from(message.content || '')
-  const preview = message.messageType === 'image' ? '[图片]'
+  const preview = message.messageType === 'voice' ? '[语音]' : message.messageType === 'image' ? '[图片]'
     : message.messageType === 'file' ? '[文件] ' + message.attachment.fileName
       : chars.slice(0, 80).join('') + (chars.length > 80 ? '…' : '')
   replyTo.value = { messageId: message.messageId, mine: isMine(message), preview }
@@ -371,6 +398,7 @@ async function saveSticker(message) {
 }
 
 function clearAttachment() {
+  if (isVoice(pendingFile.value)) stopAudio()
   if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
   previewUrl.value = ''
   pendingFile.value = null
@@ -407,7 +435,7 @@ function dropFiles(event) {
 }
 
 function stageAttachment(files) {
-  if (!files.length || !selectedConversationId.value || loadingMessages.value || sendingMessage.value) return
+  if (recording.value || !files.length || !selectedConversationId.value || loadingMessages.value || sendingMessage.value) return
   editor.value.focus()
   if (pendingFile.value) {
     sendError.value = '请先发送或移除当前附件'
@@ -849,6 +877,10 @@ async function sendOptimistic(content, existingMessage = null, file = existingMe
   if (file) {
     optimistic.file = file
     optimistic.attachment = { fileName: file.name, size: file.size }
+    if (isVoice(file)) {
+      optimistic.messageType = 'voice'
+      optimistic.attachment.durationMs = (file.size - 44) / 32
+    }
   }
   if (existingMessage) messages.value = messages.value.map(item => item.clientId === clientKey ? optimistic : item)
   else messages.value.push(optimistic)
@@ -870,7 +902,8 @@ async function sendOptimistic(content, existingMessage = null, file = existingMe
     if (replyToMessageId && reason === '引用的消息不可用' && !replyTo.value && (file ? !pendingFile.value : !messageInput.value)) {
       messages.value = messages.value.filter(item => item.clientId !== clientKey)
       replyTo.value = { ...optimistic.replyTo, available: false }
-      if (file) stageAttachment([file])
+      if (isVoice(file)) pendingFile.value = file
+      else if (file) stageAttachment([file])
       else messageInput.value = content
     } else {
       messages.value = messages.value.map(item => item.clientId === clientKey ? { ...item, deliveryStatus: 'failed' } : item)
@@ -906,7 +939,7 @@ async function sendMessage() {
 }
 
 async function retryMessage(message) {
-  if (!selectedConversationId.value || sendingMessage.value) return
+  if (recording.value || !selectedConversationId.value || sendingMessage.value) return
   await sendOptimistic(message.content, message)
 }
 
@@ -999,7 +1032,20 @@ function resetOnAccountChange() {
   if (ownerToken) router.replace('/messages')
 }
 
+function fitKeyboard() {
+  const viewport = window.visualViewport
+  if (!viewport || !pageRoot.value) return
+  const follow = window.innerWidth <= 760 && isNearBottom()
+  pageRoot.value.style.setProperty('--chat-height', viewport.height + 'px')
+  pageRoot.value.style.setProperty('--chat-top', viewport.offsetTop + 'px')
+  if (follow) scrollToBottom()
+}
+
 onMounted(async () => {
+  fitKeyboard()
+  window.visualViewport?.addEventListener('resize', fitKeyboard)
+  window.visualViewport?.addEventListener('scroll', fitKeyboard)
+  window.addEventListener('pagehide', cancelVoice)
   window.addEventListener('storage', resetOnAccountChange)
   window.addEventListener(getAuthChangedEventName(), resetOnAccountChange)
   await loadCurrentUser()
@@ -1013,6 +1059,10 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  window.visualViewport?.removeEventListener('resize', fitKeyboard)
+  window.visualViewport?.removeEventListener('scroll', fitKeyboard)
+  window.removeEventListener('pagehide', cancelVoice)
+  cancelVoice()
   window.removeEventListener('storage', resetOnAccountChange)
   window.removeEventListener(getAuthChangedEventName(), resetOnAccountChange)
   clearAttachment()
@@ -1564,11 +1614,24 @@ onBeforeUnmount(() => {
 }
 .pending-quote span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pending-quote button { margin-left: auto; flex: none; width: 36px; height: 36px; padding: 0; font-size: 20px; }
+.voice-controls { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; }
+.voice-controls span { margin-right: auto; font-variant-numeric: tabular-nums; }
+.voice-controls button { min-height: 40px; padding: 6px 12px; }
+.message-bubble .voice-play, .chosen-file .voice-play {
+  color: inherit;
+  margin: 0;
+  padding: 0 4px;
+  background: transparent;
+  box-shadow: none;
+  border: none;
+  font-size: 14px;
+  min-height: 32px;
+}
 .composer .icon-button { align-self: center; }
 .composer {
   position: relative;
   display: grid;
-  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  grid-template-columns: auto auto auto minmax(0, 1fr) auto;
   align-items: end;
   gap: 12px;
   padding: 16px 30px 18px;
@@ -1757,43 +1820,74 @@ onBeforeUnmount(() => {
     min-height: 0;
   }
 
+  :global(body:has(.messages-layout.has-thread)) { overflow: hidden; }
+  :global(.app-shell:has(.messages-layout.has-thread) > :is(header, nav, footer)) { display: none !important; }
+  .messages-page:has(.has-thread) {
+    position: fixed;
+    inset: var(--chat-top, 0) 0 auto;
+    height: var(--chat-height, 100dvh);
+    padding: 0;
+    overflow: hidden;
+  }
+  .messages-layout.has-thread {
+    height: 100%;
+    min-height: 0;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
   .thread-header {
-    min-height: 72px;
-    padding: 12px 14px;
+    min-height: 54px;
+    gap: 8px;
+    padding: calc(6px + env(safe-area-inset-top)) 10px 6px;
   }
-
-  .thread-avatar {
-    width: 40px;
-    height: 40px;
-  }
-
+  .thread-header p, .composer-meta { display: none; }
+  .thread-avatar { width: 34px; height: 34px; }
   .message-scroll {
-    padding: 16px 14px 22px;
-  }
-
-  .message-stack {
-    max-width: 84%;
-  }
-
-  .message-action { min-height: 32px; }
-  .composer .icon-button { width: 34px; }
-  .composer {
-    gap: 6px;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
     padding: 12px;
+    overscroll-behavior: contain;
   }
-
-  .composer-meta small {
-    display: none;
+  .message-row { gap: 7px; }
+  .message-avatar { width: 30px; height: 30px; }
+  .message-stack { max-width: 82%; }
+  .message-bubble { padding: 8px 12px; }
+  .message-bubble p { font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; }
+  .message-meta { margin: 0; gap: 5px; font-size: 11px; }
+  .message-meta em { font-weight: 400; }
+  .message-action { min-height: 30px; min-width: 36px; font-size: 12px; }
+  .composer {
+    gap: 3px;
+    padding: 7px 7px calc(7px + env(safe-area-inset-bottom));
   }
-
-  .composer-meta {
-    justify-content: flex-end;
+  .composer .icon-button {
+    align-self: end;
+    width: 36px;
+    height: 40px;
+    padding: 0;
+    border: 0;
+    box-shadow: none;
+    background: transparent;
   }
-
+  .composer textarea {
+    resize: none;
+    min-height: 40px;
+    padding: 7px 9px;
+    font-size: 16px;
+  }
   .composer .btn-primary {
-    min-width: 66px;
-    padding-inline: 14px;
+    min-width: 50px;
+    min-height: 40px;
+    padding: 6px 9px;
+    font-size: 14px;
   }
+  .composer-error { padding: 5px 10px 0; }
+  .message-thread .voice-play, .message-meta .message-action { background: transparent; }
+  .message-thread .voice-play { color: inherit; }
+  .composer .btn-primary { color: var(--night-surface, #fff); }
+  .chosen-file { gap: 2px; padding: 0; }
+  .composer .chosen-file .voice-play { white-space: nowrap; padding: 0; }
 
   .conversation-tools {
     grid-template-columns: minmax(0, 1fr) auto;
@@ -1805,12 +1899,5 @@ onBeforeUnmount(() => {
     padding-inline: 10px;
   }
 
-  .message-avatar {
-    display: none;
-  }
-
-  .message-stack {
-    max-width: 88%;
-  }
 }
 </style>

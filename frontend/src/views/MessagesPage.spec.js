@@ -1,5 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { voiceFile } from '../utils/messageVoice'
 import MessagesPage from './MessagesPage.vue'
 
 const { route, router, api } = vi.hoisted(() => ({
@@ -804,4 +805,52 @@ describe('private replies', () => {
     await submitMessage(wrapper, '新会话')
     expect(api.sendPrivateMessage).toHaveBeenCalledWith(2, { content: '新会话' })
   })
+})
+
+it('bounds recorded PCM by sample count and keeps manual WAV uploads disabled', async () => {
+  expect(() => voiceFile(new Float32Array(7999))).toThrow('0.5 秒')
+  expect(voiceFile(new Float32Array(8000)).size).toBe(16044)
+  expect(voiceFile(new Float32Array(960001)).size).toBe(1920044)
+  const wrapper = await mountPage()
+  expect(wrapper.get('input[type=file]').attributes('accept')).not.toContain('.wav')
+})
+
+it('closes a late microphone stream after cancelling permission', async () => {
+  let allow
+  const stop = vi.fn()
+  const wrapper = await mountPage()
+  vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: () => new Promise(resolve => { allow = resolve }) } })
+  try {
+    await wrapper.get('[aria-label="录制语音"]').trigger('click')
+    await wrapper.get('.voice-controls button').trigger('click')
+    allow({ getTracks: () => [{ stop }] })
+    await flushPromises()
+    expect(stop).toHaveBeenCalledOnce()
+    expect(wrapper.find('.voice-controls').exists()).toBe(false)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it('stops the microphone at 60 seconds without sending', async () => {
+  const wrapper = await mountPage()
+  const stop = vi.fn()
+  const end = vi.fn()
+  vi.useFakeTimers()
+  vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop }] }) } })
+  vi.stubGlobal('MediaRecorder', class {
+    start() {}
+    stop() { end() }
+  })
+  try {
+    await wrapper.get('[aria-label="录制语音"]').trigger('click')
+    vi.advanceTimersByTime(59999)
+    expect(stop).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
+    expect(end).toHaveBeenCalledOnce()
+    expect(stop).toHaveBeenCalledOnce()
+    expect(api.sendPrivateAttachment).not.toHaveBeenCalled()
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })
