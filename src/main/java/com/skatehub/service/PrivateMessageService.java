@@ -13,6 +13,7 @@ import com.skatehub.pojo.message.PrivateConversationView;
 import com.skatehub.pojo.message.PrivateMessagePageResponse;
 import com.skatehub.pojo.message.PrivateMessageSendResponse;
 import com.skatehub.pojo.message.PrivateMessageView;
+import com.skatehub.pojo.message.PrivateMessageView.Reply;
 import com.skatehub.util.BizException;
 import com.skatehub.util.CurrentUser;
 import lombok.RequiredArgsConstructor;
@@ -29,6 +30,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -122,12 +124,16 @@ public class PrivateMessageService {
         PrivateConversation conversation = requireParticipant(conversationId, currentKey);
         int currentSize = Math.min(Math.max(1, size), 100);
         PageRequest pageRequest = PageRequest.of(0, currentSize);
-        Slice<PrivateMessage> messageSlice = beforeMessageId == null
-                ? messageRepository.findByConversationIdOrderByMessageIdDesc(conversation.getConversationId(), pageRequest)
-                : messageRepository.findByConversationIdAndMessageIdLessThanOrderByMessageIdDesc(
-                        conversation.getConversationId(), beforeMessageId, pageRequest);
+        Slice<PrivateMessage> messageSlice = messageRepository.visiblePage(
+                conversation.getConversationId(), beforeMessageId, pageRequest);
+        List<Long> ids = messageSlice.getContent().stream().map(PrivateMessage::getReplyToMessageId)
+                .filter(Objects::nonNull).distinct().toList();
+        Map<Long, PrivateMessage> originals = ids.isEmpty() ? Map.of()
+                : messageRepository.visibleReplies(conversationId, ids).stream()
+                        .collect(Collectors.toMap(PrivateMessage::getMessageId, Function.identity()));
         List<PrivateMessageView> list = messageSlice.getContent().stream()
-                .map(message -> toMessageView(message, currentKey))
+                .map(message -> toMessageView(message, currentKey, message.getReplyToMessageId() == null
+                        ? null : originals.get(message.getReplyToMessageId())))
                 .toList();
         List<PrivateMessageView> ordered = new ArrayList<>(list);
         Collections.reverse(ordered);
@@ -143,7 +149,7 @@ public class PrivateMessageService {
     public PrivateMessageSendResponse sendMessage(CurrentUser currentUser, Long conversationId, MessageSendRequest request) {
         Long currentKey = participantKey(currentUser);
         PrivateConversation conversation = requireParticipant(conversationId, currentKey);
-        String content = request == null ? "" : String.valueOf(request.getContent()).trim();
+        String content = request == null || request.getContent() == null ? "" : request.getContent().trim();
         if (content.isEmpty()) {
             throw new BizException("私信内容不能为空");
         }
@@ -152,16 +158,34 @@ public class PrivateMessageService {
         }
         PrivateMessage message = new PrivateMessage();
         message.setContent(content);
-        return persistMessage(conversation, currentKey, message);
+        PrivateMessage original = requireOriginal(conversationId, request.getReplyToMessageId());
+        return persistMessage(conversation, currentKey, message, original);
     }
 
     @Transactional
-    public PrivateMessageSendResponse sendAttachment(CurrentUser currentUser, Long conversationId, MultipartFile file) {
+    public PrivateMessageSendResponse sendAttachment(CurrentUser currentUser, Long conversationId,
+                                                     MultipartFile file, Long replyToMessageId) {
         Long currentKey = participantKey(currentUser);
         PrivateConversation conversation = requireParticipant(conversationId, currentKey);
         PrivateMessage message = new PrivateMessage();
+        PrivateMessage original = requireOriginal(conversationId, replyToMessageId);
         storage.store(file, message);
-        return persistMessage(conversation, currentKey, message);
+        return persistMessage(conversation, currentKey, message, original);
+    }
+
+    private PrivateMessage requireOriginal(Long conversationId, Long id) {
+        if (id == null) return null;
+        if (id <= 0) throw new BizException("引用的消息不可用");
+        return messageRepository.findByConversationIdAndMessageId(conversationId, id)
+                .filter(message -> "NORMAL".equals(message.getStatus()))
+                .orElseThrow(() -> new BizException("引用的消息不可用"));
+    }
+
+    PrivateMessage requireImage(CurrentUser user, long conversationId, long messageId) {
+        requireParticipant(conversationId, participantKey(user));
+        return messageRepository.findByConversationIdAndMessageId(conversationId, messageId)
+                .filter(m -> "NORMAL".equals(m.getStatus()) && "image".equals(m.getMessageType()))
+                .orElseThrow(() -> new BizException("图片不可用"));
     }
 
     public record Attachment(FileSystemResource resource, String name, String type) {}
@@ -184,7 +208,8 @@ public class PrivateMessageService {
     }
 
     private PrivateMessageSendResponse persistMessage(PrivateConversation conversation, Long currentKey,
-                                                      PrivateMessage message) {
+                                                      PrivateMessage message, PrivateMessage original) {
+        if (original != null) message.setReplyToMessageId(original.getMessageId());
         message.setConversationId(conversation.getConversationId());
         message.setSenderId(currentKey);
         message.setReceiverId(otherUserId(conversation, currentKey));
@@ -195,7 +220,7 @@ public class PrivateMessageService {
         conversation.setLastMessageTime(saved.getCreateTime());
         conversationRepository.save(conversation);
         return PrivateMessageSendResponse.builder()
-                .message(toMessageView(saved, currentKey))
+                .message(toMessageView(saved, currentKey, original))
                 .build();
     }
 
@@ -225,7 +250,22 @@ public class PrivateMessageService {
                 .build();
     }
 
-    private PrivateMessageView toMessageView(PrivateMessage message, Long currentKey) {
+    private Reply replySummary(PrivateMessage original, Long currentKey) {
+        if (original == null) return new Reply(false, null, null, null, null);
+        String type = Objects.requireNonNullElse(original.getMessageType(), "text");
+        String preview = switch (type) {
+            case "image" -> "[图片]";
+            case "file" -> "[文件] " + Objects.requireNonNullElse(original.getAttachmentName(), "");
+            default -> {
+                String text = original.getContent();
+                yield text.codePointCount(0, text.length()) > 80
+                        ? text.substring(0, text.offsetByCodePoints(0, 80)) + "…" : text;
+            }
+        };
+        return new Reply(true, original.getMessageId(), currentKey.equals(original.getSenderId()), type, preview);
+    }
+
+    private PrivateMessageView toMessageView(PrivateMessage message, Long currentKey, PrivateMessage original) {
         return PrivateMessageView.builder()
                 .messageId(message.getMessageId())
                 .conversationId(message.getConversationId())
@@ -236,6 +276,7 @@ public class PrivateMessageService {
                 .mine(currentKey.equals(message.getSenderId()))
                 .messageType(message.getMessageType())
                 .content(message.getContent())
+                .replyTo(message.getReplyToMessageId() == null ? null : replySummary(original, currentKey))
                 .attachment(message.getAttachmentKey() == null ? null : new PrivateAttachmentView(
                         message.getAttachmentName(), message.getAttachmentType(), message.getAttachmentSize()))
                 .readStatus(message.getReadStatus())
@@ -265,7 +306,7 @@ public class PrivateMessageService {
     }
 
     // Only private-message columns use this namespace. Legacy positive keys always belong to users.
-    private Long participantKey(CurrentUser currentUser) {
+    static Long participantKey(CurrentUser currentUser) {
         if (currentUser == null || currentUser.id() == null || currentUser.id() <= 0) {
             throw new BizException("用户未登录，请先认证");
         }

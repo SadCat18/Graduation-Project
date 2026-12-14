@@ -18,11 +18,21 @@ public interface PrivateMessageRepository extends JpaRepository<PrivateMessage, 
 
     List<PrivateMessage> findByConversationIdOrderByCreateTimeAsc(Long conversationId);
 
-    Slice<PrivateMessage> findByConversationIdOrderByMessageIdDesc(Long conversationId, Pageable pageable);
+    @Query("""
+            SELECT m FROM PrivateMessage m
+            WHERE m.conversationId = :conversationId AND m.status = 'NORMAL'
+              AND (:before IS NULL OR m.messageId < :before)
+            ORDER BY m.messageId DESC
+            """)
+    Slice<PrivateMessage> visiblePage(@Param("conversationId") Long conversationId,
+                                      @Param("before") Long before, Pageable pageable);
 
-    Slice<PrivateMessage> findByConversationIdAndMessageIdLessThanOrderByMessageIdDesc(Long conversationId,
-                                                                                       Long beforeMessageId,
-                                                                                       Pageable pageable);
+    @Query("""
+            SELECT m FROM PrivateMessage m
+            WHERE m.conversationId = :conversationId AND m.status = 'NORMAL' AND m.messageId IN :ids
+            """)
+    List<PrivateMessage> visibleReplies(@Param("conversationId") Long conversationId,
+                                        @Param("ids") Collection<Long> ids);
 
     long countByReceiverIdAndReadStatus(Long receiverId, String readStatus);
 

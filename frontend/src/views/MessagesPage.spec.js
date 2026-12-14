@@ -735,3 +735,73 @@ it('uses server ownership for equal IDs and keeps the admin retry on the outgoin
     localStorage.removeItem('skate_role')
   }
 })
+
+describe('private replies', () => {
+  it('uses mine rather than numeric IDs, quotes only one level and honors a revoked preview on poll', async () => {
+    const original = { ...initialMessage, mine: false, senderId: 7, content: '🛹'.repeat(81),
+      replyTo: { available: true, mine: true, preview: '<img src=x>' } }
+    api.privateMessages.mockResolvedValueOnce(messagePage({ list: [original] }))
+    const wrapper = await mountPage()
+    expect(wrapper.get('blockquote').text()).toBe('我：<img src=x>')
+    expect(wrapper.find('blockquote img').exists()).toBe(false)
+    await wrapper.get('.message-action').trigger('click')
+    expect(wrapper.get('.pending-quote span').text()).toBe('小林：' + '🛹'.repeat(80) + '…')
+    await submitMessage(wrapper, '确认')
+    expect(api.sendPrivateMessage).toHaveBeenCalledWith(1, { content: '确认', replyToMessageId: 10 })
+    await flushPromises()
+    api.privateMessages.mockResolvedValueOnce(messagePage({ list: [{ ...original, replyTo: { available: false } }] }))
+    await wrapper.vm.pollForUpdates()
+    await flushPromises()
+    expect(wrapper.get('blockquote').text()).toBe('原消息不可用')
+  })
+
+  it('keeps a rejected text draft and lets the user cancel the invalid reference', async () => {
+    const wrapper = await mountPage()
+    api.sendPrivateMessage.mockRejectedValueOnce(new Error('引用的消息不可用'))
+    await wrapper.get('.message-action').trigger('click')
+    await submitMessage(wrapper, '保留')
+    await flushPromises()
+    expect(wrapper.get('textarea').element.value).toBe('保留')
+    expect(wrapper.get('.pending-quote').text()).toContain('原消息不可用')
+    await wrapper.get('.pending-quote button').trigger('click')
+    await wrapper.get('form').trigger('submit')
+    expect(api.sendPrivateMessage).toHaveBeenLastCalledWith(1, { content: '保留' })
+  })
+
+  it('retries a file with the original reference, restores invalid attachment and keeps a separate draft', async () => {
+    const wrapper = await mountPage()
+    const file = new File(['a'], '样例.txt')
+    await wrapper.get('textarea').setValue('未发送文字')
+    await wrapper.get('.message-action').trigger('click')
+    await choose(wrapper, file)
+    api.sendPrivateAttachment.mockRejectedValueOnce(new Error('断线')).mockRejectedValueOnce(new Error('引用的消息不可用'))
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    await wrapper.get('.retry-link').trigger('click')
+    await flushPromises()
+    expect(api.sendPrivateAttachment.mock.calls).toEqual([[1, file, 10], [1, file, 10]])
+    expect(wrapper.get('.chosen-file').text()).toContain('样例.txt')
+    expect(wrapper.get('textarea').element.value).toBe('未发送文字')
+    await wrapper.get('.pending-quote button').trigger('click')
+    await wrapper.get('form').trigger('submit')
+    expect(api.sendPrivateAttachment.mock.calls.at(-1)).toEqual([1, file, undefined])
+  })
+
+  it('clears quote and picker on switch and renders paged and polled summaries', async () => {
+    const other = { ...initialMessage, messageId: 12, replyTo: { available: true, mine: false, preview: '[图片]' } }
+    api.privateMessages.mockResolvedValueOnce(messagePage({ hasMore: true, nextBeforeMessageId: 10 }))
+      .mockResolvedValueOnce(messagePage({ list: [{ ...other, messageId: 8 }] }))
+      .mockResolvedValueOnce(messagePage({ list: [initialMessage, other] }))
+    const wrapper = await mountPage()
+    await wrapper.vm.loadOlderMessages()
+    await wrapper.vm.pollForUpdates()
+    await flushPromises()
+    expect(wrapper.findAll('blockquote').map(el => el.text())).toEqual(['小林：[图片]', '小林：[图片]'])
+    await wrapper.get('.message-action').trigger('click')
+    await wrapper.get('.sticker-toggle').trigger('click')
+    await wrapper.vm.selectConversation(2)
+    expect(wrapper.find('.pending-quote, .stickers').exists()).toBe(false)
+    await submitMessage(wrapper, '新会话')
+    expect(api.sendPrivateMessage).toHaveBeenCalledWith(2, { content: '新会话' })
+  })
+})

@@ -3,6 +3,23 @@ import { getToken } from '../utils/auth'
 
 const AI_REQUEST_TIMEOUT = 60000
 
+async function privateBlob(path, { contentType, size }, image, signal) {
+  const type = image ? contentType : 'application/octet-stream'
+  const token = getToken()
+  if (!token || (image && !['image/jpeg', 'image/png'].includes(type))) {
+    throw new Error('无法获取附件')
+  }
+  const response = await fetch(path, {
+    signal, mode: 'same-origin', redirect: 'error', headers: { Authorization: `Bearer ${token}` }
+  })
+  if (response.status !== 200 || response.headers.get('content-type')?.split(';')[0] !== type) {
+    throw new Error('附件不可用')
+  }
+  const blob = await response.blob()
+  if (!blob.size || blob.size !== size || token !== getToken()) throw new Error('附件不可用')
+  return blob
+}
+
 export const api = {
   register: (data) => http.post('/api/auth/register', data),
   userLogin: (data) => http.post('/api/auth/login/user', data),
@@ -120,27 +137,25 @@ export const api = {
   privateConversations: (params) => http.get('/api/messages/conversations', { params }),
   privateMessages: (conversationId, params) => http.get(`/api/messages/conversations/${conversationId}/messages`, { params }),
   sendPrivateMessage: (conversationId, data) => http.post(`/api/messages/conversations/${conversationId}/send`, data),
-  sendPrivateAttachment(conversationId, file) {
+  sendPrivateAttachment(conversationId, file, replyToMessageId) {
     const body = new FormData()
     body.append('file', file)
+    if (replyToMessageId) body.append('replyToMessageId', String(replyToMessageId))
     return http.post(`/api/messages/conversations/${conversationId}/send`, body, { timeout: 120000 })
   },
-  async privateAttachment({ conversationId, messageId, messageType, attachment }, signal) {
-    const token = getToken()
-    const type = messageType === 'image' ? attachment.contentType : 'application/octet-stream'
-    if (!token || (messageType === 'image' && !['image/jpeg', 'image/png'].includes(type))) {
-      throw new Error('无法获取附件')
-    }
-    const response = await fetch(`/api/messages/conversations/${conversationId}/messages/${messageId}/attachment`, {
-      signal, mode: 'same-origin', redirect: 'error', headers: { Authorization: `Bearer ${token}` }
-    })
-    if (response.status !== 200 || response.headers.get('content-type')?.split(';')[0] !== type) {
-      throw new Error('附件不可用')
-    }
-    const blob = await response.blob()
-    if (!blob.size || blob.size !== attachment.size || token !== getToken()) throw new Error('附件不可用')
-    return blob
+  privateAttachment({ conversationId, messageId, messageType, attachment }, signal) {
+    return privateBlob(`/api/messages/conversations/${conversationId}/messages/${messageId}/attachment`,
+      attachment, messageType === 'image', signal)
   },
+  privateStickers: () => http.get('/api/messages/stickers'),
+  stickerImage: (item, signal) => privateBlob(`/api/messages/stickers/${item.stickerId}/image`, item, true, signal),
+  addSticker(file) {
+    const body = new FormData()
+    body.append('file', file)
+    return http.post('/api/messages/stickers', body, { timeout: 120000 })
+  },
+  saveMessageSticker: (id, messageId) => http.post(`/api/messages/conversations/${id}/messages/${messageId}/sticker`),
+  removeSticker: id => http.delete(`/api/messages/stickers/${id}`),
   readPrivateConversation: (conversationId, data) => http.post(`/api/messages/conversations/${conversationId}/read`, data),
   privateUnreadCount: () => http.get('/api/messages/unread-count'),
   followUser: (userId) => http.post(`/api/users/${userId}/follow`),

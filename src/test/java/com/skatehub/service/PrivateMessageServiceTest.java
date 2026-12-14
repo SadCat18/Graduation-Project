@@ -149,7 +149,7 @@ class PrivateMessageServiceTest {
         PrivateMessage older = message(80L, 5L, 2L, 9L, "先到");
         PrivateMessage newer = message(81L, 5L, 9L, 2L, "马上");
         when(conversationRepository.findById(5L)).thenReturn(Optional.of(conversation));
-        when(messageRepository.findByConversationIdAndMessageIdLessThanOrderByMessageIdDesc(
+        when(messageRepository.visiblePage(
                 5L, 90L, PageRequest.of(0, 2)))
                 .thenReturn(new SliceImpl<>(List.of(newer, older), PageRequest.of(0, 2), true));
 
@@ -158,6 +158,27 @@ class PrivateMessageServiceTest {
         assertThat(response.isHasMore()).isTrue();
         assertThat(response.getNextBeforeMessageId()).isEqualTo(80L);
         assertThat(response.getList()).extracting("messageId").containsExactly(80L, 81L);
+    }
+
+    @Test
+    void repeatedReferencesUseOneConversationScopedLookup() {
+        when(conversationRepository.findById(5L)).thenReturn(Optional.of(conversation(5L, 2L, 9L)));
+        var first = message(80L, 5L, 2L, 9L, "first");
+        var second = message(81L, 5L, 9L, 2L, "second");
+        first.setReplyToMessageId(12L);
+        second.setReplyToMessageId(12L);
+        when(messageRepository.visiblePage(5L, null, PageRequest.of(0, 2)))
+                .thenReturn(new SliceImpl<>(List.of(second, first)));
+        when(messageRepository.visibleReplies(5L, List.of(12L)))
+                .thenReturn(List.of(message(12L, 5L, 9L, 2L, "original")));
+
+        var page = service.listMessages(currentUser, 5L, null, 2);
+        assertThat(page.getList()).hasSize(2).allSatisfy(item -> {
+            assertThat(item.getReplyTo().preview()).isEqualTo("original");
+            assertThat(item.getReplyTo().mine()).isTrue();
+        });
+        verify(messageRepository).visibleReplies(5L, List.of(12L));
+        org.mockito.Mockito.verifyNoMoreInteractions(messageRepository);
     }
 
     @Test
