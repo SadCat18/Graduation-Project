@@ -515,3 +515,135 @@ test.describe('received image preview', () => {
     expect(unexpected).toEqual([])
   })
 })
+
+for (const width of [390, 1440]) test(`quoted replies and private stickers at ${width}px`, async ({ page }, info) => {
+  const { thread, history, unexpected } = await mockThread(page, { width, height: 844 })
+  if (width === 390) await page.addInitScript(() => localStorage.setItem('skatehub.color-mode', 'dark'))
+  const read = name => require('node:fs').readFileSync(require('node:path').join(__dirname, '../public/stickers', name + '.png'))
+  const png = read('skateboard')
+  const local = read('red_heart')
+  const files = new Map([[60, png]])
+  const attachment = bytes => ({ fileName: '滑板.png', contentType: 'image/png', size: bytes.length })
+  Object.assign(history[59], { senderId: 9, receiverId: 7, mine: false, messageType: 'image',
+    content: '[图片]', attachment: attachment(png) })
+  const stickers = []
+  let denied = true
+  const saved = new Map()
+  const auth = request => {
+    expect(request.headers().authorization).toBe('Bearer mock-token')
+    expect(new URL(request.url()).search).toBe('')
+  }
+  const ok = (route, data) => route.fulfill({ json: { code: 200, data } })
+  const add = (route, stickerId, bytes) => {
+    if (saved.has(stickerId)) return route.fulfill({ json: { code: 400, message: '该表情已添加' } })
+    const item = { stickerId, contentType: 'image/png', size: bytes.length }
+    stickers.unshift(item)
+    saved.set(stickerId, bytes)
+    return ok(route, item)
+  }
+  await page.route('**' + thread + '/messages/*/attachment', route => {
+    auth(route.request())
+    const id = Number(route.request().url().split('/').at(-2))
+    return route.fulfill({ contentType: 'image/png', body: files.get(id) })
+  })
+  await page.route('**' + thread + '/messages/60/sticker', route => {
+    auth(route.request())
+    expect(route.request().postData()).toBeNull()
+    return add(route, 1, png)
+  })
+  await page.route('**/api/messages/stickers**', route => {
+    const req = route.request()
+    auth(req)
+    const path = new URL(req.url()).pathname
+    if (req.method() === 'POST') {
+      expect(req.postDataBuffer().includes(local)).toBe(true)
+      return add(route, 2, local)
+    }
+    if (req.method() === 'DELETE') {
+      expect(path).toBe('/api/messages/stickers/2')
+      saved.delete(2)
+      stickers.shift()
+      return ok(route, null)
+    }
+    if (path.endsWith('/image')) {
+      if (denied) {
+        denied = false
+        return route.fulfill({ status: 404 })
+      }
+      return route.fulfill({ contentType: 'image/png', body: saved.get(Number(path.split('/').at(-2))) })
+    }
+    return ok(route, { limit: 32, list: stickers })
+  })
+  await page.route('**' + thread + '/send', route => {
+    const req = route.request()
+    auth(req)
+    const messageId = history.length + 1
+    const message = { ...history[57], messageId, mine: true, senderId: 7, receiverId: 9 }
+    if (req.headers()['content-type'].startsWith('multipart')) {
+      const body = req.postDataBuffer()
+      const bytes = messageId === 61 ? read('thumbs_up') : png
+      expect(body.includes(bytes)).toBe(true)
+      expect(body.toString('latin1')).toContain('name="replyToMessageId"\r\n\r\n60\r\n')
+      files.set(messageId, bytes)
+      Object.assign(message, { content: '[图片]', attachment: attachment(bytes), messageType: 'image',
+        replyTo: { available: true, messageId: 60, mine: false, preview: '[图片]' } })
+    } else {
+      expect(req.postDataJSON()).toEqual({ content: '文字草稿', replyToMessageId: 61 })
+      message.content = '文字草稿'
+      message.replyTo = { available: true, messageId: 61, mine: true, preview: '[图片]' }
+    }
+    history.push(message)
+    return ok(route, { message })
+  })
+  await page.goto('/messages/1')
+  const button = name => page.getByRole('button', { name, exact: true })
+  const row = id => page.locator(`[data-message-id="${id}"]`)
+  const input = page.locator('.composer textarea')
+  await row(60).locator('.thumbnail').click()
+  await button('关闭').click()
+  await input.fill('文字草稿')
+  await button('收藏表情').click()
+  await expect(page.getByText('已添加到我的表情')).toBeVisible()
+  await button('收藏表情').click()
+  await expect(page.getByText('该表情已添加')).toBeVisible()
+  await row(60).getByText('引用').click()
+  await button('表情包').click()
+  await expect(page.locator('.tiles img')).toHaveCount(20)
+  await expect.poll(() => page.locator('.tiles img').evaluateAll(images => images.every(img => img.naturalWidth > 0))).toBe(true)
+  await expect(page.locator('.stickers')).toBeInViewport({ ratio: 1 })
+  await page.screenshot({ path: info.outputPath('builtins.png') })
+  await button('赞').click()
+  await expect(page.locator('.chosen-file img')).toBeVisible()
+  await expect(page.locator('.pending-quote')).toContainText('测试会话：[图片]')
+  expect(history).toHaveLength(60)
+  await button('发附件').click()
+  await expect(row(61).locator('blockquote')).toHaveText('测试会话：[图片]')
+  await expect(input).toHaveValue('文字草稿')
+  await row(61).getByText('引用').click()
+  await input.press('Enter')
+  await expect(row(62).locator('blockquote')).toHaveText('我：[图片]')
+  await page.reload()
+  await expect(row(62).locator('blockquote')).toHaveText('我：[图片]')
+  await row(60).getByText('引用').click()
+  await button('表情包').click()
+  await button('我的').click()
+  await button('重新加载表情1').click()
+  await expect(page.locator('.tiles img')).toHaveCount(1)
+  await page.locator('.stickers input').setInputFiles({ name: '爱心.png', mimeType: 'image/png', buffer: local })
+  await expect(page.locator('.tiles img')).toHaveCount(2)
+  await page.screenshot({ path: info.outputPath('personal.png') })
+  const url = await page.locator('.tiles img').first().getAttribute('src')
+  await button('管理').click()
+  page.once('dialog', dialog => dialog.accept())
+  await button('移除表情1').click()
+  await expect(page.locator('.tiles img')).toHaveCount(1)
+  expect(await page.evaluate(src => fetch(src).then(() => true, () => false), url)).toBe(false)
+  await button('完成').click()
+  await button('选择表情1').click()
+  await button('发附件').click()
+  await expect(row(63).locator('blockquote')).toHaveText('测试会话：[图片]')
+  await expect(row(63).locator('.thumbnail img')).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await page.screenshot({ path: info.outputPath('sent.png') })
+  expect(unexpected).toEqual([])
+})

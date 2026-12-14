@@ -9,6 +9,7 @@ import com.skatehub.pojo.message.PrivateMessagePageResponse;
 import com.skatehub.pojo.message.PrivateMessageSendResponse;
 import com.skatehub.pojo.message.PrivateUnreadCountResponse;
 import com.skatehub.service.PrivateMessageService;
+import com.skatehub.service.PrivateStickerService;
 import com.skatehub.util.ApiResponse;
 import com.skatehub.util.CurrentUser;
 import com.skatehub.util.SecurityUtils;
@@ -36,6 +37,42 @@ import java.nio.charset.StandardCharsets;
 public class PrivateMessageController {
 
     private final PrivateMessageService privateMessageService;
+
+    private final PrivateStickerService stickers;
+
+    @GetMapping("/stickers")
+    public ApiResponse<PrivateStickerService.CollectionView> stickers() {
+        return ApiResponse.success(stickers.list(SecurityUtils.currentUser()));
+    }
+
+    @PostMapping(value = "/stickers", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ApiResponse<PrivateStickerService.Item> uploadSticker(MultipartHttpServletRequest request) {
+        if (request.getMultiFileMap().size() != 1 || request.getFiles("file").size() != 1) {
+            return new ApiResponse<>(400, "请选择一张图片", null);
+        }
+        return ApiResponse.success(stickers.upload(SecurityUtils.currentUser(), request.getFile("file")));
+    }
+
+    @PostMapping("/conversations/{conversationId}/messages/{messageId}/sticker")
+    public ApiResponse<PrivateStickerService.Item> collect(@PathVariable @Positive Long conversationId,
+                                                          @PathVariable @Positive Long messageId) {
+        return ApiResponse.success(stickers.collect(SecurityUtils.currentUser(), conversationId, messageId));
+    }
+
+    @GetMapping("/stickers/{stickerId}/image")
+    public ResponseEntity<Resource> stickerImage(@PathVariable @Positive Long stickerId) {
+        var image = stickers.image(SecurityUtils.currentUser(), stickerId);
+        if (image == null) return ResponseEntity.notFound().cacheControl(CacheControl.noStore()).build();
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore().cachePrivate())
+                .header("X-Content-Type-Options", "nosniff")
+                .contentType(MediaType.parseMediaType(image.type())).body(image.resource());
+    }
+
+    @DeleteMapping("/stickers/{stickerId}")
+    public ApiResponse<Void> removeSticker(@PathVariable @Positive Long stickerId) {
+        stickers.remove(SecurityUtils.currentUser(), stickerId);
+        return ApiResponse.success();
+    }
 
     @PostMapping("/conversations")
     public ApiResponse<PrivateConversation> createConversation(@RequestBody @Valid ConversationCreateRequest request) {
@@ -80,13 +117,14 @@ public class PrivateMessageController {
 
     @PostMapping(value = "/conversations/{conversationId}/send", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ApiResponse<PrivateMessageSendResponse> upload(@PathVariable @Positive Long conversationId,
-                                                          MultipartHttpServletRequest request) {
+                                                          MultipartHttpServletRequest request,
+                                                          @RequestParam(required = false) Long replyToMessageId) {
         var files = request.getMultiFileMap();
         if (files.size() != 1 || request.getFiles("file").size() != 1) {
             return new ApiResponse<>(400, "请选择一个文件", null);
         }
         return ApiResponse.success(privateMessageService.sendAttachment(
-                SecurityUtils.currentUser(), conversationId, request.getFile("file")));
+                SecurityUtils.currentUser(), conversationId, request.getFile("file"), replyToMessageId));
     }
 
     @GetMapping("/conversations/{conversationId}/messages/{messageId}/attachment")

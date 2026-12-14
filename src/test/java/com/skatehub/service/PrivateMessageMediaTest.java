@@ -201,7 +201,12 @@ class PrivateMessageMediaTest {
         var doc = new MockMultipartFile("file","reply.txt","text/plain","reply".getBytes());
         for (var sender : List.of(member,admin)) {
             var receiver = sender == member ? admin : member;
-            var reply = data(mvc.perform(multipart(path+"/send").file(doc).with(sender))).get("message");
+            var reply = data(mvc.perform(multipart(path+"/send").file(doc)
+                    .param("replyToMessageId", sent.get("messageId").asText()).with(sender))).get("message");
+            assertThat(reply.at("/replyTo/mine").booleanValue()).isEqualTo(sender == admin);
+            assertThat(reply.at("/replyTo/preview").asText()).isEqualTo("hello");
+            var latest = data(mvc.perform(get(path+"/messages").param("size","1").with(receiver)));
+            assertThat(latest.at("/list/0/replyTo/mine").booleanValue()).isEqualTo(receiver == admin);
             assertThat(reply.path("mine").booleanValue()).isTrue();
             String resource = path+"/messages/"+reply.get("messageId")+"/attachment";
             mvc.perform(get(resource).with(receiver)).andExpect(status().isOk()).andExpect(content().bytes(doc.getBytes()));
@@ -216,6 +221,145 @@ class PrivateMessageMediaTest {
     }
 
     @Test
+    void repliesAreOneLevelAndUnavailableTargetsNeverWriteFilesOrExposeContent() throws Exception {
+        var sender = actor(111, "USER");
+        var reader = actor(222, "USER");
+        String text = "a".repeat(79) + "😀hidden";
+        var original = data(mvc.perform(post(base+"/send").with(sender).contentType("application/json")
+                .content(json.writeValueAsBytes(java.util.Map.of("content", text))))).get("message");
+        assertThat(original.path("replyTo").isNull()).isTrue();
+        String mid = original.get("messageId").asText();
+        var out = new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(2, 2, BufferedImage.TYPE_INT_RGB), "png", out);
+        var png = new MockMultipartFile("file","sticker.png","image/png",out.toByteArray());
+        var sticker = data(mvc.perform(multipart(base+"/send").file(png)
+                .param("replyToMessageId",mid).with(reader))).get("message");
+        assertThat(sticker.at("/replyTo/preview").asText()).isEqualTo("a".repeat(79) + "😀…");
+        assertThat(sticker.at("/replyTo/mine").asBoolean()).isFalse();
+        var file = new MockMultipartFile("file","notes.txt","text/plain","notes".getBytes());
+        var doc = data(mvc.perform(multipart(base+"/send").file(file)
+                .param("replyToMessageId",sticker.get("messageId").asText()).with(sender))).get("message");
+        assertThat(doc.at("/replyTo/preview").asText()).isEqualTo("[图片]");
+        assertThat(doc.get("replyTo").size()).isEqualTo(5);
+        String body = "{\"content\":\"ok\",\"replyToMessageId\":" + doc.get("messageId") + "}";
+        var reply = data(mvc.perform(post(base+"/send").with(reader).contentType("application/json")
+                .content(body))).at("/message/replyTo");
+        assertThat(reply.path("preview").asText()).isEqualTo("[文件] notes.txt");
+        assertThat(reply.path("available").asBoolean()).isTrue();
+        assertThat(reply.toString()).doesNotContain("attachment", "replyTo", "hidden");
+        assertThat(data(mvc.perform(get(base+"/messages").param("size","1").with(reader)))
+                .at("/list/0/replyTo")).isEqualTo(reply);
+        var history = get(base).param("size","1").param("beforeMessageId",doc.get("messageId").asText());
+        assertThat(data(mvc.perform(history.with(sender))).at("/list/0/replyTo/mine").asBoolean()).isTrue();
+
+        var other = new PrivateConversation();
+        other.setUserAId(111L);
+        other.setUserBId(333L);
+        String otherPath = "/api/messages/conversations/" + chats.save(other).getConversationId();
+        jdbc.update("update tb_private_message set status='DELETED' where message_id=?", Long.valueOf(mid));
+        var page = data(mvc.perform(get(base+"/messages").with(reader)));
+        assertThat(page.toString()).doesNotContain("hidden");
+        var unavailable = data(mvc.perform(history.with(sender))).at("/list/0/replyTo");
+        assertThat(unavailable).isEqualTo(json.readTree("{\"available\":false}"));
+        long rows = messages.count(), filesBefore = fileCount();
+        for (String target : List.of(mid, "0", "-1", "999999999", doc.get("messageId").asText())) {
+            String path = target.equals(doc.get("messageId").asText()) ? otherPath : base;
+            mvc.perform(post(path+"/send").with(sender).contentType("application/json")
+                    .content("{\"content\":\"ok\",\"replyToMessageId\":" + target + "}"))
+                    .andExpect(jsonPath("$.code").value(500)).andExpect(jsonPath("$.message").value("引用的消息不可用"));
+            mvc.perform(multipart(path+"/send").file(png).param("replyToMessageId",target).with(sender))
+                    .andExpect(jsonPath("$.code").value(500)).andExpect(jsonPath("$.message").value("引用的消息不可用"));
+        }
+        assertThat(messages.count()).isEqualTo(rows);
+        assertThat(fileCount()).isEqualTo(filesBefore);
+    }
+
+    @Test
+    void privateStickersAreIndependentOfMessagesAndSeparatedByRole() throws Exception {
+        String root = "/api/messages/stickers";
+        var owner = actor(222, "USER");
+        var admin = actor(222, "ADMIN");
+        var out = new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(3, 4, BufferedImage.TYPE_INT_RGB), "jpeg", out);
+        var jpeg = new MockMultipartFile("file","face.jpg","image/jpeg",out.toByteArray());
+        var sent = data(mvc.perform(multipart(base+"/send").file(jpeg).with(actor(111,"USER")))).get("message");
+        String source = base+"/messages/"+sent.get("messageId");
+        long before = fileCount();
+        mvc.perform(post(source+"/sticker").with(admin)).andExpect(status().isForbidden());
+        mvc.perform(post(source+"/sticker").with(actor(333,"USER"))).andExpect(jsonPath("$.code").value(500));
+        var collected = data(mvc.perform(post(source+"/sticker").with(owner)));
+        String item = root+"/"+collected.get("stickerId");
+        assertThat(collected.size()).isEqualTo(3);
+        assertThat(collected.path("contentType").asText()).isEqualTo("image/jpeg");
+        assertThat(data(mvc.perform(get(root).with(owner))).at("/list/0")).isEqualTo(collected);
+        assertThat(data(mvc.perform(get(root).with(admin))).get("list").size()).isZero();
+        mvc.perform(get(root)).andExpect(status().isUnauthorized());
+        mvc.perform(get(item+"/image").with(admin)).andExpect(status().isNotFound());
+        mvc.perform(delete(item).with(admin)).andExpect(jsonPath("$.code").value(500));
+        mvc.perform(get(item+"/image").with(owner)).andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control",containsString("no-store")))
+                .andExpect(content().bytes(jpeg.getBytes()));
+        mvc.perform(multipart(root).file(jpeg).with(owner)).andExpect(jsonPath("$.message").value("该表情已添加"));
+        mvc.perform(post(source+"/sticker").with(owner)).andExpect(jsonPath("$.message").value("该表情已添加"));
+        var text = new MockMultipartFile("file","a.txt","text/plain","abc".getBytes());
+        mvc.perform(multipart(root).file(text).with(owner)).andExpect(jsonPath("$.code").value(500));
+        var doc = data(mvc.perform(multipart(base+"/send").file(text).with(owner))).at("/message/messageId");
+        mvc.perform(post(base+"/messages/"+doc+"/sticker").with(owner)).andExpect(jsonPath("$.code").value(500));
+        assertThat(fileCount()).isEqualTo(before + 2);
+        var local = data(mvc.perform(multipart(root).file(jpeg).with(admin)));
+        var resend = data(mvc.perform(multipart(base+"/send").file(jpeg).with(owner)
+                .param("replyToMessageId",sent.get("messageId").asText()))).get("message");
+        assertThat(resend.at("/replyTo/preview").asText()).isEqualTo("[图片]");
+        data(mvc.perform(delete(item).with(owner)));
+        mvc.perform(get(item+"/image").with(owner)).andExpect(status().isNotFound());
+        assertThat(fileCount()).isEqualTo(before + 3);
+        mvc.perform(get(root+"/"+local.get("stickerId")+"/image").with(admin)).andExpect(content().bytes(jpeg.getBytes()));
+        for (String path : List.of(source, base+"/messages/"+resend.get("messageId"))) {
+            mvc.perform(get(path+"/attachment").with(owner)).andExpect(content().bytes(jpeg.getBytes()));
+        }
+        jdbc.update("update tb_private_message set status='DELETED' where message_id=?",sent.get("messageId").asLong());
+        mvc.perform(post(source+"/sticker").with(owner)).andExpect(jsonPath("$.code").value(500));
+    }
+
+    @Test
+    void stickerCapacityCanBeReusedAfterRemoval() throws Exception {
+        String root = "/api/messages/stickers";
+        var owner = actor(567,"USER");
+        var image = new BufferedImage(2, 2, BufferedImage.TYPE_INT_RGB);
+        for (int i = 0; i <= 32; i++) {
+            image.setRGB(0, 0, i);
+            var out = new ByteArrayOutputStream();
+            ImageIO.write(image, "png", out);
+            var png = new MockMultipartFile("file","face.png","image/png",out.toByteArray());
+            if (i == 32) {
+                var list = data(mvc.perform(get(root).with(owner)));
+                assertThat(list.path("limit").asInt()).isEqualTo(32);
+                assertThat(list.path("list").size()).isEqualTo(32);
+                mvc.perform(multipart(root).file(png).with(owner)).andExpect(jsonPath("$.message").value("常用表情已满"));
+                data(mvc.perform(delete(root+"/"+list.at("/list/8/stickerId")).with(owner)));
+            }
+            data(mvc.perform(multipart(root).file(png).with(owner)));
+        }
+        assertThat(data(mvc.perform(get(root).with(owner))).path("list").size()).isEqualTo(32);
+    }
+
+    @Test
+    void replyAndStickerMigrationsPreserveLegacyRows() {
+        var ds = new org.springframework.jdbc.datasource.DriverManagerDataSource(
+                "jdbc:h2:mem:pmUpgrade;MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE", "sa", "");
+        var db = new JdbcTemplate(ds);
+        db.execute("create table tb_private_message (message_id bigint primary key, content varchar(1000))");
+        db.update("insert into tb_private_message values (10,'legacy')");
+        var flyway = org.flywaydb.core.Flyway.configure().dataSource(ds)
+                .baselineOnMigrate(true).baselineVersion("16").target("18").load();
+        assertThat(flyway.migrate().migrationsExecuted).isEqualTo(2);
+        assertThat(db.queryForObject("select content from tb_private_message where reply_to_message_id is null",
+                String.class)).isEqualTo("legacy");
+        assertThat(db.queryForObject("select count(*) from tb_private_sticker", Long.class)).isZero();
+        assertThat(flyway.migrate().migrationsExecuted).isZero();
+    }
+
+    @Test
     void documentDownloadAndRollback() throws Exception {
         var file = new MockMultipartFile("file","训练.txt","text/plain","notes".getBytes());
         var sent = data(mvc.perform(multipart(base+"/send").file(file).with(actor(222,"USER")))).get("message");
@@ -226,7 +370,7 @@ class PrivateMessageMediaTest {
         long count = messages.count();
         long stored = fileCount();
         tx.executeWithoutResult(status -> {
-            service.sendAttachment(new CurrentUser(111L,"USER","test"),id,file);
+            service.sendAttachment(new CurrentUser(111L,"USER","test"),id,file,null);
             status.setRollbackOnly();
         });
         for (var bad : List.of(new MockMultipartFile("file","../notes.txt","text/plain",file.getBytes()),
@@ -274,7 +418,7 @@ class PrivateMessageMediaTest {
         var broken = new PrivateMessageService(chats, messages, users, new PrivateAttachmentStorage(blocked.toString()));
         var small = new MockMultipartFile("file","a.txt","text/plain","a".getBytes());
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> tx.executeWithoutResult(status ->
-                broken.sendAttachment(new CurrentUser(111L,"USER","test"),id,small)))
+                broken.sendAttachment(new CurrentUser(111L,"USER","test"),id,small,null)))
                 .isInstanceOf(com.skatehub.util.BizException.class).hasMessageContaining("保存失败");
         var oversized = new MockMultipartFile("file","big.txt","text/plain",new byte[]{1}) {
             @Override public long getSize() { return 20L * 1024 * 1024 + 1; }

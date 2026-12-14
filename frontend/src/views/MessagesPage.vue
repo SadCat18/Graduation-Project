@@ -140,6 +140,7 @@
                   <img v-if="!isMine(message)" class="message-avatar" :src="avatarFor(activeConversation)" alt="" />
                   <div class="message-stack">
                     <div class="message-bubble">
+                      <blockquote v-if="message.replyTo" class="quote">{{ quoteText(message.replyTo) }}</blockquote>
                       <MessageAttachment v-if="message.attachment" :message="message" />
                       <p v-else>{{ message.content }}</p>
                     </div>
@@ -148,7 +149,12 @@
                       <em v-if="message.deliveryStatus === 'sending'">发送中...</em>
                       <em v-else-if="message.deliveryStatus === 'failed'">发送失败</em>
                       <em v-else-if="isMine(message)">{{ message.readStatus === '1' ? '已读' : '已发送' }}</em>
+                      <button v-if="message.messageId" class="message-action" type="button" @click="reply(message)">引用</button>
+                      <button v-if="message.messageId && message.messageType === 'image' && !isMine(message)"
+                        type="button" class="message-action" :disabled="savingSticker" @click="saveSticker(message)">收藏表情</button>
                     </span>
+                    <button v-if="message.deliveryStatus === 'failed' && message.replyTo" class="message-action"
+                      type="button" :disabled="sendingMessage" @click="message.replyTo = null">取消引用</button>
                     <button
                       v-if="message.deliveryStatus === 'failed'"
                       class="retry-link"
@@ -169,6 +175,14 @@
 
           <p v-if="sendError" role="alert" class="composer-error">{{ sendError }}</p>
           <form class="composer" @submit.prevent="sendMessage">
+            <StickerPicker v-if="stickersOpen" @select="selectSticker" @close="stickersOpen = false" />
+            <button class="icon-button sticker-toggle" type="button" aria-label="表情包" :aria-expanded="stickersOpen"
+              :disabled="sendingMessage || loadingMessages" @click="stickersOpen = !stickersOpen">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <circle cx="12" cy="12" r="9" />
+                <path stroke-linecap="round" d="M9 10v.4m6-.4v.4M8 14a5 5 0 0 0 8 0" />
+              </svg>
+            </button>
             <input :key="selectedConversationId" ref="picker" hidden type="file" accept=".jpg,.jpeg,.png,.pdf,.docx,.xlsx,.pptx,.zip,.txt,.md" @change="pickFile" />
             <button type="button" class="icon-button attach" aria-label="选择图片或文件" :title="fileHint"
               :disabled="sendingMessage || loadingMessages" @click="picker.click()">
@@ -177,6 +191,10 @@
               </svg>
             </button>
             <div class="composer-input">
+              <div v-if="replyTo" class="quote pending-quote">
+                <span>{{ quoteText(replyTo) }}</span>
+                <button type="button" aria-label="取消引用" @click="cancelReply">×</button>
+              </div>
               <div v-if="pendingFile" class="chosen-file">
                 <img v-if="previewUrl" :src="previewUrl" alt="待发送图片" />
                 <span :title="pendingFile.name">{{ pendingFile.name }}</span>
@@ -213,7 +231,9 @@ import { useRoute, useRouter } from 'vue-router'
 import MessageAttachment from '../components/MessageAttachment.vue'
 import AppIcon from '../components/AppIcon.vue'
 import { api } from '../api'
-import { getRole } from '../utils/auth'
+import { getRole, getToken, getAuthChangedEventName } from '../utils/auth'
+import { notify } from '../utils/toast'
+import StickerPicker from '../components/StickerPicker.vue'
 import { normalizeMediaUrl } from '../utils/url'
 
 const route = useRoute()
@@ -237,6 +257,10 @@ const olderError = ref('')
 const sendError = ref('')
 const editor = ref(null)
 const drafts = new Map()
+const replyTo = ref(null)
+const stickersOpen = ref(false)
+const savingSticker = ref(false)
+let ownerToken = getToken()
 const previewUrl = ref('')
 const picker = ref(null)
 const pendingFile = ref(null)
@@ -276,6 +300,9 @@ function changeThread(id) {
   messageInput.value = drafts.get(id) || ''
   drafts.delete(id)
   clearAttachment()
+  replyTo.value = null
+  stickersOpen.value = false
+  savingSticker.value = false
   ++threadEpoch
   ++messageLoadSequence
   syncedThrough = confirmedReadId = readingThrough = 0
@@ -300,6 +327,48 @@ const activeConversation = computed(() => {
 const remainingChars = computed(() => messageInput.value.length)
 const sendDisabled = computed(() => sendingMessage.value || loadingMessages.value ||
   (!pendingFile.value && (!messageInput.value.trim() || messageInput.value.length > 1000)))
+
+function quoteText(quote) {
+  if (quote.available === false) return '原消息不可用'
+  const author = quote.mine ? '我' : activeConversation.value?.otherUsername || '对方'
+  return `${author}：${quote.preview}`
+}
+
+function reply(message) {
+  const follow = isNearBottom()
+  const chars = Array.from(message.content || '')
+  const preview = message.messageType === 'image' ? '[图片]'
+    : message.messageType === 'file' ? '[文件] ' + message.attachment.fileName
+      : chars.slice(0, 80).join('') + (chars.length > 80 ? '…' : '')
+  replyTo.value = { messageId: message.messageId, mine: isMine(message), preview }
+  editor.value.focus({ preventScroll: true })
+  if (follow) scrollToBottom()
+}
+
+function cancelReply() {
+  replyTo.value = null
+  sendError.value = ''
+  editor.value.focus()
+}
+
+function selectSticker(file) {
+  stickersOpen.value = false
+  stageAttachment([file])
+}
+
+async function saveSticker(message) {
+  if (savingSticker.value) return
+  const context = captureThread()
+  savingSticker.value = true
+  try {
+    await api.saveMessageSticker(context.id, message.messageId)
+    if (isCurrentThread(context)) notify('已添加到我的表情', 'success')
+  } catch (error) {
+    if (isCurrentThread(context)) notify(error.message || '收藏失败，请重试', 'error')
+  } finally {
+    if (isCurrentThread(context)) savingSticker.value = false
+  }
+}
 
 function clearAttachment() {
   if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
@@ -528,11 +597,13 @@ function applyReceipts(incoming) {
 }
 
 function mergeMessages(incoming) {
-  const existing = new Set(messages.value.map(item => String(item.messageId)))
+  const existing = new Map(messages.value.map(item => [String(item.messageId), item]))
   const fresh = incoming.filter(item => {
     const id = String(item.messageId)
-    if (Number(item.messageId) <= syncedThrough || existing.has(id)) return false
-    existing.add(id)
+    const row = existing.get(id)
+    if (row && item.replyTo?.available === false) row.replyTo = item.replyTo
+    if (Number(item.messageId) <= syncedThrough || row) return false
+    existing.set(id, item)
     return true
   })
   if (fresh.length) {
@@ -757,6 +828,7 @@ function buildOptimisticMessage(content, existingMessage = null) {
     messageId: existingMessage?.messageId || null,
     conversationId: selectedConversationId.value,
     mine: true,
+    replyTo: existingMessage ? existingMessage.replyTo : replyTo.value,
     senderId: currentUserId.value,
     receiverId: activeConversation.value?.otherUserId,
     content,
@@ -772,6 +844,8 @@ async function sendOptimistic(content, existingMessage = null, file = existingMe
   const current = () => isCurrentThread(context)
   editor.value?.focus()
   const optimistic = buildOptimisticMessage(content, existingMessage), clientKey = optimistic.clientId
+  if (!existingMessage) replyTo.value = null
+  const replyToMessageId = optimistic.replyTo?.messageId
   if (file) {
     optimistic.file = file
     optimistic.attachment = { fileName: file.name, size: file.size }
@@ -785,14 +859,23 @@ async function sendOptimistic(content, existingMessage = null, file = existingMe
   try {
     animateSendPress()
     const result = file
-      ? await api.sendPrivateAttachment(context.id, file)
-      : await api.sendPrivateMessage(context.id, { content })
+      ? await api.sendPrivateAttachment(context.id, file, replyToMessageId)
+      : await api.sendPrivateMessage(context.id, replyToMessageId ? { content, replyToMessageId } : { content })
     if (!current()) return
     sentMessage = { ...(result?.message || result), deliveryStatus: 'sent' }
   } catch (error) {
     if (!current()) return
-    messages.value = messages.value.map(item => item.clientId === clientKey ? { ...item, deliveryStatus: 'failed' } : item)
-    sendError.value = error?.message || '发送失败，请重试'
+    sendingMessage.value = false
+    const reason = error?.message || '发送失败，请重试'
+    if (replyToMessageId && reason === '引用的消息不可用' && !replyTo.value && (file ? !pendingFile.value : !messageInput.value)) {
+      messages.value = messages.value.filter(item => item.clientId !== clientKey)
+      replyTo.value = { ...optimistic.replyTo, available: false }
+      if (file) stageAttachment([file])
+      else messageInput.value = content
+    } else {
+      messages.value = messages.value.map(item => item.clientId === clientKey ? { ...item, deliveryStatus: 'failed' } : item)
+    }
+    sendError.value = reason
     return
   } finally {
     if (current()) sendingMessage.value = false
@@ -903,7 +986,22 @@ watch(
   }
 )
 
+function resetOnAccountChange() {
+  if (ownerToken === getToken()) return
+  ownerToken = getToken()
+  ++conversationLoadSequence
+  ++conversationRequestSequence
+  changeThread(null)
+  drafts.clear()
+  conversations.value = []
+  currentUserId.value = null
+  loadingConversations.value = false
+  if (ownerToken) router.replace('/messages')
+}
+
 onMounted(async () => {
+  window.addEventListener('storage', resetOnAccountChange)
+  window.addEventListener(getAuthChangedEventName(), resetOnAccountChange)
   await loadCurrentUser()
   if (disposed) return
   await loadConversations()
@@ -915,6 +1013,8 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('storage', resetOnAccountChange)
+  window.removeEventListener(getAuthChangedEventName(), resetOnAccountChange)
   clearAttachment()
   disposed = true
   ++threadEpoch
@@ -1432,10 +1532,43 @@ onBeforeUnmount(() => {
 .chosen-file img { width: 44px; height: 44px; object-fit: contain; border-radius: 6px; }
 .chosen-file span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .chosen-file button { margin-left: auto; min-width: 36px; min-height: 36px; font-size: 20px; border: none; background: transparent; cursor: pointer; }
-.composer .attach { align-self: center; }
+.message-action {
+  padding: 0 4px;
+  min-height: 24px;
+  font-size: 12px;
+  color: var(--text-soft);
+  background: transparent;
+  box-shadow: none;
+  border: 0;
+}
+.message-action:hover { color: var(--accent); background: var(--surface-muted); }
+.quote {
+  display: block;
+  margin: 0 0 6px;
+  padding: 5px 9px;
+  border-left: 3px solid currentColor;
+  border-radius: 3px;
+  background: rgb(0 0 0 / 10%);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.pending-quote {
+  display: flex;
+  align-items: center;
+  margin: 0;
+  padding: 0 4px 0 9px;
+  color: var(--text);
+  border-color: var(--accent);
+  background: var(--night-surface-muted, #f1f3f0);
+}
+.pending-quote span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pending-quote button { margin-left: auto; flex: none; width: 36px; height: 36px; padding: 0; font-size: 20px; }
+.composer .icon-button { align-self: center; }
 .composer {
+  position: relative;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
   align-items: end;
   gap: 12px;
   padding: 16px 30px 18px;
@@ -1642,8 +1775,10 @@ onBeforeUnmount(() => {
     max-width: 84%;
   }
 
+  .message-action { min-height: 32px; }
+  .composer .icon-button { width: 34px; }
   .composer {
-    gap: 8px;
+    gap: 6px;
     padding: 12px;
   }
 

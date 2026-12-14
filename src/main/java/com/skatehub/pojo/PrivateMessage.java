@@ -24,6 +24,8 @@ public class PrivateMessage {
     @Column(nullable = false)
     private Long conversationId;
 
+    private Long replyToMessageId;
+
     @Column(nullable = false)
     private Long senderId;
 

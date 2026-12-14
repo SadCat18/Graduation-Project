@@ -5,6 +5,7 @@ import com.skatehub.util.BizException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.FileSystemResource;
+import org.springframework.core.io.InputStreamSource;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -41,6 +42,10 @@ public class PrivateAttachmentStorage {
     }
 
     void store(MultipartFile file, PrivateMessage message) {
+        store(file, message, false);
+    }
+
+    void store(MultipartFile file, PrivateMessage message, boolean imagesOnly) {
         String name = file.getOriginalFilename();
         if (name == null || name.isBlank() || name.length() > 150 || !name.equals(name.strip())
                 || name.startsWith(".") || name.matches("(?s).*[\\\\/:*?\"<>|\\p{Cc}\\p{Cf}].*")) {
@@ -52,6 +57,7 @@ public class PrivateAttachmentStorage {
             throw new BizException("不支持此文件格式");
         }
         boolean image = type.startsWith("image/");
+        if (imagesOnly && !image) throw new BizException("仅支持 PNG 或 JPEG 图片");
         if (file.isEmpty() || file.getSize() > (image ? FileStorageService.MAX_IMAGE_SIZE : 20L * 1024 * 1024)) {
             throw new BizException(image ? "图片不能为空且不能超过 10 MiB" : "文件不能为空且不能超过 20 MiB");
         }
@@ -63,6 +69,16 @@ public class PrivateAttachmentStorage {
             throw new BizException("文件类型与扩展名不匹配");
         }
 
+        String key = save(file, file.getSize(), type, ext);
+        message.setAttachmentKey(key);
+        message.setAttachmentName(name);
+        message.setAttachmentType(type);
+        message.setAttachmentSize(file.getSize());
+        message.setMessageType(image ? "image" : "file");
+        message.setContent(image ? "[图片]" : "[文件] " + name);
+    }
+
+    String save(InputStreamSource file, long expectedSize, String type, String ext) {
         String key = UUID.randomUUID().toString();
         try {
             Path path = root().resolve(key);
@@ -74,7 +90,7 @@ public class PrivateAttachmentStorage {
                         try {
                             Files.deleteIfExists(path);
                         } catch (IOException e) {
-                            log.error("私信附件回滚清理失败 {}", key, e);
+                            log.error("私信附件回滚清理失败");
                         }
                     }
                 }
@@ -82,29 +98,41 @@ public class PrivateAttachmentStorage {
             try (InputStream in = file.getInputStream()) {
                 Files.copy(in, path);
             }
-            if (Files.size(path) != file.getSize()) {
+            if (Files.size(path) != expectedSize) {
                 throw new IOException("Incomplete transfer");
             }
             validate(path, type, ext);
         } catch (IOException e) {
             throw new BizException("附件保存失败，请重试");
         }
-        message.setAttachmentKey(key);
-        message.setAttachmentName(name);
-        message.setAttachmentType(type);
-        message.setAttachmentSize(file.getSize());
-        message.setMessageType(image ? "image" : "file");
-        message.setContent(image ? "[图片]" : "[文件] " + name);
+        return key;
+    }
+
+    void removeAfterCommit(String key) {
+        if (key == null || !key.matches("[a-f0-9-]{36}")) throw new BizException("无效表情");
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                try {
+                    Files.deleteIfExists(root().resolve(key));
+                } catch (IOException ex) {
+                    log.error("私有表情文件清理失败");
+                }
+            }
+        });
     }
 
     FileSystemResource open(PrivateMessage message) {
-        String key = message.getAttachmentKey();
-        if (key == null || !key.matches("[a-f0-9-]{36}") || !TYPES.containsValue(message.getAttachmentType())) {
+        return open(message.getAttachmentKey(), message.getAttachmentType(), message.getAttachmentSize());
+    }
+
+    FileSystemResource open(String key, String type, Long size) {
+        if (key == null || !key.matches("[a-f0-9-]{36}") || type == null || size == null || !TYPES.containsValue(type)) {
             return null;
         }
         try {
             Path path = root().resolve(key);
-            return Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) && Files.size(path) == message.getAttachmentSize()
+            return Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) && Files.size(path) == size
                     ? new FileSystemResource(path) : null;
         } catch (IOException e) {
             return null;
