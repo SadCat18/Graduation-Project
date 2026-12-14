@@ -15,10 +15,13 @@ import javax.imageio.ImageIO;
 import javax.imageio.stream.MemoryCacheImageInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
@@ -28,11 +31,18 @@ import java.util.regex.Pattern;
 @Slf4j
 public class PrivateAttachmentStorage {
     private static final String OFFICE = "application/vnd.openxmlformats-officedocument.";
-    private static final Map<String, String> TYPES = Map.of(
-            "jpg", "image/jpeg", "jpeg", "image/jpeg", "png", "image/png",
-            "txt", "text/plain", "md", "text/plain", "pdf", "application/pdf", "docx", OFFICE + "wordprocessingml.document",
-            "xlsx", OFFICE + "spreadsheetml.sheet", "pptx", OFFICE + "presentationml.presentation",
-            "zip", "application/zip");
+    private static final Map<String, String> TYPES = Map.ofEntries(
+            Map.entry("jpg", "image/jpeg"),
+            Map.entry("jpeg", "image/jpeg"),
+            Map.entry("png", "image/png"),
+            Map.entry("txt", "text/plain"),
+            Map.entry("md", "text/plain"),
+            Map.entry("pdf", "application/pdf"),
+            Map.entry("docx", OFFICE + "wordprocessingml.document"),
+            Map.entry("xlsx", OFFICE + "spreadsheetml.sheet"),
+            Map.entry("pptx", OFFICE + "presentationml.presentation"),
+            Map.entry("zip", "application/zip"),
+            Map.entry("wav", "audio/wav"));
     private static final Pattern ACTIVE_PDF = Pattern.compile(
             "/(?:JS|JavaScript|Launch|EmbeddedFile|RichMedia|XFA|Encrypt)\\b");
     private final Path directory;
@@ -58,6 +68,14 @@ public class PrivateAttachmentStorage {
         }
         boolean image = type.startsWith("image/");
         if (imagesOnly && !image) throw new BizException("仅支持 PNG 或 JPEG 图片");
+        boolean voice = "wav".equals(ext);
+        if (voice) {
+            long bytes = file.getSize() - 44;
+            if (!type.equalsIgnoreCase(file.getContentType())) throw new BizException("语音必须使用 audio/wav");
+            if (bytes < 16_000 || bytes > 1_920_000 || bytes % 2 != 0) {
+                throw new BizException("语音必须为 0.5 至 60 秒的完整 PCM 录音");
+            }
+        }
         if (file.isEmpty() || file.getSize() > (image ? FileStorageService.MAX_IMAGE_SIZE : 20L * 1024 * 1024)) {
             throw new BizException(image ? "图片不能为空且不能超过 10 MiB" : "文件不能为空且不能超过 20 MiB");
         }
@@ -74,8 +92,8 @@ public class PrivateAttachmentStorage {
         message.setAttachmentName(name);
         message.setAttachmentType(type);
         message.setAttachmentSize(file.getSize());
-        message.setMessageType(image ? "image" : "file");
-        message.setContent(image ? "[图片]" : "[文件] " + name);
+        message.setMessageType(voice ? "voice" : image ? "image" : "file");
+        message.setContent(voice ? "[语音]" : image ? "[图片]" : "[文件] " + name);
     }
 
     String save(InputStreamSource file, long expectedSize, String type, String ext) {
@@ -151,9 +169,26 @@ public class PrivateAttachmentStorage {
         return root;
     }
 
+    // The recorder emits canonical PCM with no extra RIFF chunks. Compare all 44 bytes.
+    private static boolean validVoice(Path path) throws IOException {
+        int size = Math.toIntExact(Files.size(path));
+        byte[] expected = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
+                .put("RIFF".getBytes(StandardCharsets.US_ASCII)).putInt(size - 8)
+                .put("WAVEfmt ".getBytes(StandardCharsets.US_ASCII)).putInt(16)
+                .putShort((short) 1).putShort((short) 1).putInt(16_000).putInt(32_000)
+                .putShort((short) 2).putShort((short) 16)
+                .put("data".getBytes(StandardCharsets.US_ASCII)).putInt(size - 44).array();
+        try (var in = Files.newInputStream(path)) {
+            return Arrays.equals(expected, in.readNBytes(44));
+        }
+    }
+
     private static void validate(Path path, String type, String ext) {
         try {
-            if (type.startsWith("image/")) {
+            if ("audio/wav".equals(type)) {
+                if (validVoice(path)) return;
+                throw new BizException("语音格式不正确，请重新录制");
+            } else if (type.startsWith("image/")) {
                 try (var raw = Files.newInputStream(path); var in = new MemoryCacheImageInputStream(raw)) {
                     var readers = ImageIO.getImageReaders(in);
                     if (readers.hasNext()) {

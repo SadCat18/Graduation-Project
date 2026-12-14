@@ -255,6 +255,7 @@ public class PrivateMessageService {
         String type = Objects.requireNonNullElse(original.getMessageType(), "text");
         String preview = switch (type) {
             case "image" -> "[图片]";
+            case "voice" -> "[语音]";
             case "file" -> "[文件] " + Objects.requireNonNullElse(original.getAttachmentName(), "");
             default -> {
                 String text = original.getContent();

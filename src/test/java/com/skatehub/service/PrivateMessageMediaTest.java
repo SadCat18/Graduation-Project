@@ -28,6 +28,11 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
+import javax.sound.sampled.AudioFileFormat;
+import javax.sound.sampled.AudioFormat;
+import javax.sound.sampled.AudioInputStream;
+import javax.sound.sampled.AudioSystem;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -119,6 +124,88 @@ class PrivateMessageMediaTest {
         }
     }
 
+    private byte[] wav(int samples) throws Exception {
+        var out = new ByteArrayOutputStream();
+        var format = new AudioFormat(16_000, 16, 1, true, false);
+        var pcm = new ByteArrayInputStream(new byte[samples * 2]);
+        try (var audio = new AudioInputStream(pcm, format, samples)) {
+            AudioSystem.write(audio, AudioFileFormat.Type.WAVE, out);
+        }
+        return out.toByteArray();
+    }
+
+    @Test
+    void privateVoiceRoundTripsWithDurationRepliesAndMemberOnlyPlayback() throws Exception {
+        var sender = actor(111,"USER");
+        var receiver = actor(222,"USER");
+        var text = data(mvc.perform(post(base+"/send").with(receiver).contentType("application/json")
+                .content("{\"content\":\"question\"}"))).at("/message/messageId");
+        for (int samples : List.of(8000, 16001, 960000)) {
+            byte[] bytes = wav(samples);
+            var file = new MockMultipartFile("file","voice.wav","audio/wav",bytes);
+            var voice = data(mvc.perform(multipart(base+"/send").file(file).with(sender)
+                    .param("replyToMessageId",text.asText()).param("durationMs","1"))).get("message");
+            assertThat(voice.path("messageType").asText()).isEqualTo("voice");
+            assertThat(voice.path("content").asText()).isEqualTo("[语音]");
+            assertThat(voice.at("/replyTo/preview").asText()).isEqualTo("question");
+            assertThat(voice.at("/attachment/durationMs").asLong()).isEqualTo((samples + 15) / 16);
+            assertThat(voice.at("/attachment/size").asLong()).isEqualTo(bytes.length);
+            assertThat(voice.at("/attachment/contentType").asText()).isEqualTo("audio/wav");
+            assertThat(voice.toString()).doesNotContain("attachmentKey");
+            var latest = data(mvc.perform(get(base+"/messages").param("size","1").with(receiver))).at("/list/0");
+            assertThat(latest.get("attachment")).isEqualTo(voice.get("attachment"));
+            assertThat(chats.findById(id).orElseThrow().getLastMessageContent()).isEqualTo("[语音]");
+            String path = base+"/messages/"+voice.get("messageId");
+            for (var member : List.of(sender, receiver)) {
+                mvc.perform(get(path+"/attachment").with(member)).andExpect(status().isOk())
+                        .andExpect(header().string("Cache-Control",containsString("no-store")))
+                        .andExpect(header().string("Content-Disposition",containsString("inline")))
+                        .andExpect(header().string("X-Content-Type-Options","nosniff"))
+                        .andExpect(content().contentType("audio/wav")).andExpect(content().bytes(bytes));
+            }
+            mvc.perform(get(path+"/attachment")).andExpect(status().isUnauthorized());
+            mvc.perform(get(path+"/attachment").with(actor(333,"USER"))).andExpect(status().isNotFound());
+            mvc.perform(get(path+"/attachment").with(actor(111,"ADMIN"))).andExpect(status().isForbidden());
+            mvc.perform(post(path+"/sticker").with(receiver)).andExpect(jsonPath("$.code").value(500));
+            mvc.perform(multipart("/api/messages/stickers").file(file).with(sender))
+                    .andExpect(jsonPath("$.code").value(500));
+            var quoted = data(mvc.perform(post(base+"/send").with(receiver).contentType("application/json")
+                    .content("{\"content\":\"ok\",\"replyToMessageId\":"+voice.get("messageId")+"}")))
+                    .at("/message/replyTo");
+            assertThat(quoted.path("preview").asText()).isEqualTo("[语音]");
+            assertThat(quoted.path("messageType").asText()).isEqualTo("voice");
+        }
+    }
+
+    @Test
+    void rejectsNonCanonicalVoiceWithoutLeavingFilesOrMessages() throws Exception {
+        Files.createDirectories(files.resolve("store"));
+        long rows = messages.count(), stored = fileCount();
+        var sender = actor(111,"USER");
+        byte[] good = wav(16000);
+        for (int offset : List.of(0, 4, 8, 12, 16, 20, 22, 24, 28, 32, 34, 36, 40)) {
+            byte[] bad = good.clone();
+            bad[offset] ^= 1;
+            mvc.perform(multipart(base+"/send").file(new MockMultipartFile("file","bad.wav","audio/wav",bad))
+                    .with(sender)).andExpect(jsonPath("$.code").value(500));
+        }
+        for (var bad : List.of(wav(7999), wav(960001), new byte[43],
+                java.util.Arrays.copyOf(good, good.length - 1), java.util.Arrays.copyOf(good, good.length + 2))) {
+            mvc.perform(multipart(base+"/send").file(new MockMultipartFile("file","bad.wav","audio/wav",bad))
+                    .with(sender)).andExpect(jsonPath("$.code").value(500));
+        }
+        for (String type : List.of("audio/mpeg","application/octet-stream","")) {
+            mvc.perform(multipart(base+"/send").file(new MockMultipartFile("file","bad.wav",type,good))
+                    .with(sender)).andExpect(jsonPath("$.code").value(500));
+        }
+        mvc.perform(multipart(base+"/send").file(new MockMultipartFile("file","bad.mp3","audio/wav",good))
+                .with(sender)).andExpect(jsonPath("$.code").value(500));
+        mvc.perform(multipart(base+"/send").file(new MockMultipartFile("file","ok.wav","audio/wav",good))
+                .with(actor(111,"ADMIN"))).andExpect(status().isForbidden());
+        assertThat(messages.count()).isEqualTo(rows);
+        assertThat(fileCount()).isEqualTo(stored);
+    }
+
     @Test
     void imageOnlyForMembersAndNeverViaPublicUpload() throws Exception {
         var out = new ByteArrayOutputStream();
@@ -126,6 +213,7 @@ class PrivateMessageMediaTest {
         var file = new MockMultipartFile("file","练习.png","image/png",out.toByteArray());
         var msg = data(mvc.perform(multipart(base+"/send").file(file).with(actor(111,"USER")))).get("message");
         assertThat(msg.path("messageType").asText()).isEqualTo("image");
+        assertThat(msg.get("attachment").has("durationMs")).isFalse();
         assertThat(msg.at("/attachment/fileName").asText()).isEqualTo("练习.png");
         assertThat(msg.toString()).doesNotContain("attachmentKey");
         String path = base + "/messages/" + msg.get("messageId") + "/attachment";

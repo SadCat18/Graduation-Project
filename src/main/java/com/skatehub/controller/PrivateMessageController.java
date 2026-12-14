@@ -134,13 +134,13 @@ public class PrivateMessageController {
         if (file == null) {
             return ResponseEntity.notFound().cacheControl(CacheControl.noStore()).build();
         }
-        boolean image = file.type().startsWith("image/");
-        var disposition = image ? ContentDisposition.inline() : ContentDisposition.attachment();
+        boolean inline = file.type().startsWith("image/") || "audio/wav".equals(file.type());
+        var disposition = inline ? ContentDisposition.inline() : ContentDisposition.attachment();
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore().cachePrivate())
                 .header("X-Content-Type-Options", "nosniff")
                 .header(HttpHeaders.CONTENT_DISPOSITION, disposition.filename(file.name(), StandardCharsets.UTF_8).build().toString())
-                .contentType(image ? MediaType.parseMediaType(file.type()) : MediaType.APPLICATION_OCTET_STREAM)
+                .contentType(inline ? MediaType.parseMediaType(file.type()) : MediaType.APPLICATION_OCTET_STREAM)
                 .body(file.resource());
     }
 

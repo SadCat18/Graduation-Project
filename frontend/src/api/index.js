@@ -3,10 +3,10 @@ import { getToken } from '../utils/auth'
 
 const AI_REQUEST_TIMEOUT = 60000
 
-async function privateBlob(path, { contentType, size }, image, signal) {
-  const type = image ? contentType : 'application/octet-stream'
+async function privateBlob(path, { contentType, size }, kind, signal) {
+  const type = kind === 'voice' ? 'audio/wav' : kind === 'image' ? contentType : 'application/octet-stream'
   const token = getToken()
-  if (!token || (image && !['image/jpeg', 'image/png'].includes(type))) {
+  if (!token || (kind === 'image' && !['image/jpeg', 'image/png'].includes(type))) {
     throw new Error('无法获取附件')
   }
   const response = await fetch(path, {
@@ -145,10 +145,10 @@ export const api = {
   },
   privateAttachment({ conversationId, messageId, messageType, attachment }, signal) {
     return privateBlob(`/api/messages/conversations/${conversationId}/messages/${messageId}/attachment`,
-      attachment, messageType === 'image', signal)
+      attachment, messageType, signal)
   },
   privateStickers: () => http.get('/api/messages/stickers'),
-  stickerImage: (item, signal) => privateBlob(`/api/messages/stickers/${item.stickerId}/image`, item, true, signal),
+  stickerImage: (item, signal) => privateBlob(`/api/messages/stickers/${item.stickerId}/image`, item, 'image', signal),
   addSticker(file) {
     const body = new FormData()
     body.append('file', file)
