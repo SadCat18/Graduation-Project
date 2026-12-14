@@ -41,6 +41,11 @@ final class PrivateArchive {
             byte[] buffer = new byte[8192];
             for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
                 String name = entry.getName().toLowerCase(Locale.ROOT);
+                // Some Office writers mix separators in explicit directory entries only.
+                if (office && entry.isDirectory()) {
+                    name = name.replace('\\', '/');
+                    if (name.contains("//") || ("/" + name).contains("/./")) return false;
+                }
                 if (--entries < 0 || !safeName(name) || !names.add(name)
                         || (central != null && central.getEntry(entry.getName()) == null)) {
                     return false;
