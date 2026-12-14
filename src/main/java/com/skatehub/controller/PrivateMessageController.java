@@ -134,7 +134,8 @@ public class PrivateMessageController {
         if (file == null) {
             return ResponseEntity.notFound().cacheControl(CacheControl.noStore()).build();
         }
-        boolean inline = file.type().startsWith("image/") || "audio/wav".equals(file.type());
+        boolean inline = file.type().startsWith("image/") || file.type().startsWith("video/")
+                || "audio/wav".equals(file.type());
         var disposition = inline ? ContentDisposition.inline() : ContentDisposition.attachment();
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore().cachePrivate())

@@ -596,6 +596,41 @@ describe('private attachments and Shanghai dates', () => {
   })
   afterEach(() => vi.unstubAllGlobals())
 
+  it('validates dropped video MIME and size before staging and never changes conflicting MIME', async () => {
+    const wrapper = await mountPage()
+    for (const [name, type, size, error] of [
+      ['bad.mp4', 'video/webm', 10, '不匹配'], ['bad.mov', 'application/octet-stream', 10, '不匹配'],
+      ['photo.heic', 'image/heic', 10, 'HEIC'], ['big.webm', 'video/webm', 52428801, '50 MiB']
+    ]) {
+      const file = new File(['a'], name, { type })
+      Object.defineProperty(file, 'size', { value: size })
+      await wrapper.get('.thread-header').trigger('drop', { dataTransfer: { files: [file] } })
+      expect(wrapper.get('.composer-error').text()).toContain(error)
+      expect(wrapper.find('.chosen-file').exists()).toBe(false)
+    }
+    const file = new File(['a'], 'edge.m4v', { type: 'video/x-m4v' })
+    Object.defineProperty(file, 'size', { value: 52428800 })
+    await wrapper.get('.thread-header').trigger('drop', { dataTransfer: { files: [file] } })
+    expect(wrapper.get('.chosen-file').text()).toContain('edge.m4v')
+    await wrapper.vm.selectConversation(2)
+    expect(wrapper.find('.chosen-file').exists()).toBe(false)
+  })
+
+  it.each([['mp4', 'video/mp4'], ['MOV', 'video/quicktime'], ['m4v', 'video/mp4'], ['webm', 'video/webm']])(
+    'fills missing MIME on %s and keeps a failed video for retry', async (ext, type) => {
+      const wrapper = await mountPage()
+      await choose(wrapper, new File(['sample'], 'test.' + ext))
+      expect(api.sendPrivateAttachment).not.toHaveBeenCalled()
+      api.sendPrivateAttachment.mockRejectedValue(new Error('上传失败'))
+      await wrapper.get('form').trigger('submit')
+      await flushPromises()
+      const sent = api.sendPrivateAttachment.mock.calls[0][1]
+      expect(sent.type).toBe(type)
+      expect(wrapper.get('.mine .video-open').text()).toContain('test.' + ext)
+      await wrapper.get('.retry-link').trigger('click')
+      expect(api.sendPrivateAttachment.mock.calls[1][1]).toBe(sent)
+    })
+
   it('keeps a single pending paste, rejects replacement, isolates drafts and releases previews', async () => {
     const wrapper = await mountPage()
     const input = wrapper.get('textarea')

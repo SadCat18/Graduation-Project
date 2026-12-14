@@ -251,6 +251,7 @@ test.describe('private media', () => {
       await expect(attach).toBeInViewport({ ratio: 1 })
       const chooser = page.waitForEvent('filechooser')
       await attach.click()
+      if (width === 390) await page.getByRole('button', { name: '文件', exact: true }).click()
       await (await chooser).setFiles({ name, mimeType, buffer })
       await expect(page.locator('.chosen-file')).toContainText(name)
       await page.locator('.composer .btn-primary').click()
@@ -763,4 +764,116 @@ for (const width of [320, 390, 430]) test('mobile voice chat at ' + width, async
   await expect(page.locator('.topbar')).toBeVisible()
   await expect(page.locator('.site-footer')).toBeVisible()
   await expect(page.locator('.site-navigation-mobile')).toBeVisible()
+})
+
+for (const width of [390, 1440]) test('private video capture and playback at ' + width, async ({ page }, info) => {
+  const { history, thread } = await mockThread(page, { width, height: 844 })
+  if (width === 390) await page.addInitScript(() => localStorage.setItem('skatehub.color-mode', 'dark'))
+  const button = name => page.getByRole('button', { name, exact: true })
+  const bytes = Buffer.from(await page.evaluate(async () => {
+    const canvas = document.createElement('canvas')
+    const ctx = canvas.getContext('2d')
+    const stream = canvas.captureStream(15)
+    const recorder = new MediaRecorder(stream, { mimeType: 'video/webm' })
+    const data = new Promise(resolve => { recorder.ondataavailable = event => resolve(event.data) })
+    recorder.start()
+    for (let i = 0; i < 20; i++) {
+      ctx.fillStyle = '#087a6d'
+      ctx.fillRect(i * 12, 40, 60, 60)
+      await new Promise(requestAnimationFrame)
+    }
+    recorder.stop()
+    const blob = await data
+    stream.getTracks().forEach(track => track.stop())
+    return Array.from(new Uint8Array(await blob.arrayBuffer()))
+  }))
+  let sends = 0, loads = 0
+  const attachment = { fileName: 'clip.webm', contentType: 'video/webm', size: bytes.length }
+  Object.assign(history[58], { messageType: 'video', content: '[视频]', attachment })
+  await page.route('**' + thread + '/messages/59/attachment', route => {
+    expect(route.request().headers().authorization).toBe('Bearer mock-token')
+    loads++
+    if (loads === 1) return route.fulfill({ contentType: 'application/json', body: '{}' })
+    return route.fulfill({ contentType: 'video/webm', body: loads === 2 ? bytes : Buffer.alloc(bytes.length) })
+  })
+  await page.route('**' + thread + '/send', route => {
+    sends++
+    const body = route.request().postDataBuffer()
+    expect(body.includes(bytes)).toBe(true)
+    expect(body.toString('latin1')).toContain('name="replyToMessageId"\r\n\r\n59\r\n')
+    const message = { ...history[59], messageId: 61, content: '[视频]', messageType: 'video', attachment,
+      replyTo: { available: true, mine: false, preview: '[视频]' } }
+    history.push(message)
+    return route.fulfill({ json: { code: 200, data: { message } } })
+  })
+  await page.goto('/messages/1')
+  const received = page.locator('[data-message-id="59"]')
+  const input = page.locator('.composer textarea')
+  await input.fill('保留文字草稿')
+  await received.getByText('引用').click()
+  await expect(page.locator('.pending-quote')).toContainText('[视频]')
+  const attach = button('选择图片或文件')
+  const choose = async source => {
+    const chooser = page.waitForEvent('filechooser')
+    await attach.click()
+    if (width === 390) await button(source).click()
+    return chooser
+  }
+  if (width === 390) {
+    await attach.click()
+    await page.screenshot({ path: info.outputPath('sources.png') })
+    await button('取消').click()
+    for (const [source, accept] of [['拍照', 'image/*'], ['录像', 'video/*'], ['相册', 'image/*,video/*']]) {
+      const chooser = await choose(source)
+      expect(await chooser.element().getAttribute('capture')).toBe(source === '相册' ? null : 'environment')
+      expect(await chooser.element().getAttribute('accept')).toBe(accept)
+      await chooser.setFiles([])
+    }
+  }
+  const file = { name: 'clip.webm', mimeType: 'video/webm', buffer: bytes }
+  await (await choose('录像')).setFiles(file)
+  await expect(button('录制语音')).toBeDisabled()
+  await page.locator('.chosen-file .video-open').click()
+  const player = page.locator('dialog[open] video')
+  await expect(player).toHaveAttribute('playsinline', '')
+  await expect(player).toHaveAttribute('controls', '')
+  await player.evaluate(el => el.play())
+  await button('关闭').click()
+  await button('移除附件').click()
+  await expect(button('录制语音')).toBeEnabled()
+  expect(sends).toBe(0)
+  await (await choose('文件')).setFiles(file)
+  await expect(button('发视频')).toBeInViewport({ ratio: 1 })
+  await page.screenshot({ path: info.outputPath('preview.png') })
+  await button('发视频').click()
+  await expect(page.locator('[data-message-id="61"] blockquote')).toContainText('[视频]')
+  await expect(input).toHaveValue('保留文字草稿')
+  expect(sends).toBe(1)
+  expect(loads).toBe(0)
+  const open = received.locator('.video-open')
+  await open.click()
+  await expect(page.getByText('视频加载失败', { exact: false })).toBeVisible()
+  await expect(page.locator('dialog[open] a')).toHaveCount(0)
+  await button('关闭').click()
+  await open.click()
+  await player.evaluate(el => el.play())
+  await expect.poll(() => player.evaluate(el => el.currentTime)).toBeGreaterThan(0)
+  const running = await player.elementHandle()
+  const url = await player.getAttribute('src')
+  await page.screenshot({ path: info.outputPath('playing.png') })
+  await button('关闭').click()
+  await expect.poll(() => page.evaluate(src => fetch(src).then(() => true, () => false), url)).toBe(false)
+  expect(await running.evaluate(el => el.paused && !el.hasAttribute('src'))).toBe(true)
+  await open.click()
+  await expect(page.getByText('浏览器无法播放此视频，可下载后查看')).toBeVisible()
+  const download = page.waitForEvent('download')
+  await page.getByText('下载视频').click()
+  expect((await download).suggestedFilename()).toBe('clip.webm')
+  const lastUrl = await page.locator('dialog[open] a').getAttribute('href')
+  await page.evaluate(() => {
+    localStorage.setItem('skate_token', 'other-fixture')
+    window.dispatchEvent(new StorageEvent('storage', { key: 'skate_token' }))
+  })
+  await expect(page.locator('dialog[open]')).toHaveCount(0)
+  expect(await page.evaluate(src => fetch(src).then(() => true, () => false), lastUrl)).toBe(false)
 })
