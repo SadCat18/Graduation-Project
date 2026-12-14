@@ -247,6 +247,7 @@ test.describe('private media', () => {
     await expect(page.locator('.conversation-topline small')).toHaveText('00:00')
     await expect(page.locator('.thread-header')).toContainText('最近消息 00:00')
     const send = async (name, mimeType, buffer) => {
+      if (width === 390 && await editor.inputValue()) await page.getByRole('button', { name: '录制语音' }).click()
       const attach = page.getByRole('button', { name: '选择图片或文件' })
       await expect(attach).toBeInViewport({ ratio: 1 })
       const chooser = page.waitForEvent('filechooser')
@@ -649,7 +650,7 @@ for (const width of [390, 1440]) test(`quoted replies and private stickers at ${
   expect(unexpected).toEqual([])
 })
 
-for (const width of [320, 390, 430]) test('mobile voice chat at ' + width, async ({ page }, info) => {
+for (const width of [320, 390, 430, 1440]) test('voice chat at ' + width, async ({ page }, info) => {
   const { history, thread } = await mockThread(page, { width, height: 800 })
   if (width === 390) await page.addInitScript(() => localStorage.setItem('skatehub.color-mode', 'dark'))
   await page.addInitScript(() => {
@@ -658,7 +659,9 @@ for (const width of [320, 390, 430]) test('mobile voice chat at ' + width, async
       const ctx = new AudioContext()
       const output = ctx.createMediaStreamDestination()
       const tone = ctx.createOscillator()
-      tone.connect(output)
+      const gain = ctx.createGain()
+      gain.gain.setValueCurveAtTime([0.03, 0.45, 0.1, 0.9, 0.2, 0.03, 0.8, 0.1, 0.75, 0.2, 0.4], ctx.currentTime, 1.4)
+      tone.connect(gain).connect(output)
       tone.start()
       window.track = output.stream.getAudioTracks()[0]
       return output.stream
@@ -675,7 +678,7 @@ for (const width of [320, 390, 430]) test('mobile voice chat at ' + width, async
     expect([16, 20, 22, 24, 28, 32, 34].map(i => [16, 24, 28].includes(i) ? bytes.readUInt32LE(i) : bytes.readUInt16LE(i)))
       .toEqual([16, 1, 1, 16000, 32000, 2, 16])
     expect(bytes.readUInt32LE(40)).toBe(bytes.length - 44)
-    expect(bytes.length).toBeGreaterThanOrEqual(16044)
+    expect(bytes.length).toBeGreaterThanOrEqual(32044)
     if (!sends++) {
       wav = bytes
       return route.fulfill({ json: { code: 400, message: '稍后重试' } })
@@ -697,28 +700,58 @@ for (const width of [320, 390, 430]) test('mobile voice chat at ' + width, async
   const mic = btn('录制语音')
   const shell = page.locator('.topbar, .site-footer, .site-navigation-mobile')
   await expect(mic).toBeVisible()
-  await expect(shell.filter({ visible: true })).toHaveCount(0)
+  if (width < 760) await expect(shell.filter({ visible: true })).toHaveCount(0)
   await expect(page.locator('.thread-header')).toBeInViewport({ ratio: 1 })
   await expect(page.locator('.message-avatar').last()).toBeInViewport({ ratio: 1 })
   const input = page.locator('.composer textarea')
-  await expect(input).toHaveCSS('font-size', '16px')
+  if (width < 760) await expect(input).toHaveCSS('font-size', '16px')
   await input.fill('保留草稿')
+  const hold = page.locator('.hold-button')
+  const press = async () => {
+    await hold.hover()
+    await page.mouse.down()
+  }
   await mic.click()
+  if (width < 760) await press()
   await expect(page.locator('.composer-error')).toContainText('麦克风权限')
+  if (width < 760) await page.mouse.up()
   await page.evaluate(() => { window.allowMic = true })
   await page.locator('[data-message-id="59"] .message-action').click()
-  await mic.click()
-  await expect(btn('停止')).toBeVisible()
-  await expect.poll(() => page.evaluate(() => window.track.readyState)).toBe('live')
-  await expect(page.locator('.voice-controls')).toContainText('1s /')
-  await btn('停止').click()
+  if (width < 760) {
+    await press()
+    await expect(page.locator('.hold-meter i')).toHaveCount(21)
+    await page.mouse.up()
+    await expect(page.locator('.composer-error')).toContainText('1 秒')
+    await press()
+    const box = await hold.boundingBox()
+    const x = box.x + box.width / 2
+    await page.mouse.move(x, box.y - 90)
+    await expect(page.locator('.hold-meter.cancelling')).toBeVisible()
+    if (width === 390) await page.screenshot({ path: info.outputPath('cancel.png') })
+    await page.mouse.up()
+    expect(sends).toBe(0)
+    await press()
+    await page.mouse.move(x, box.y - 90)
+    await page.mouse.move(x, box.y + 10)
+    await expect(page.locator('.hold-meter:not(.cancelling)')).toContainText('59 秒')
+    await expect.poll(() => page.locator('.hold-meter i').evaluateAll(bars => bars.some(bar => bar.offsetHeight > 4))).toBe(true)
+    await page.screenshot({ path: info.outputPath('holding.png') })
+    await page.mouse.up()
+    await btn('切换键盘').click()
+  } else {
+    await mic.click()
+    await expect(btn('停止')).toBeVisible()
+    await expect.poll(() => page.evaluate(() => window.track.readyState)).toBe('live')
+    await expect(page.locator('.voice-controls')).toContainText('1s /')
+    await btn('停止').click()
+    const preview = page.locator('.chosen-file .voice-play')
+    await expect(preview).toContainText('试听')
+    await preview.click()
+    await expect(preview).toContainText('暂停')
+    expect(sends).toBe(0)
+    await btn('发语音').click()
+  }
   expect(await page.evaluate(() => window.track.readyState)).toBe('ended')
-  const preview = page.locator('.chosen-file .voice-play')
-  await expect(preview).toContainText('试听')
-  await preview.click()
-  await expect(preview).toContainText('暂停')
-  expect(sends).toBe(0)
-  await btn('发语音').click()
   await page.locator('.retry-link').click()
   const row = page.locator('[data-message-id="61"]')
   await expect(row.locator('blockquote')).toContainText('历史消息 59')
@@ -741,6 +774,34 @@ for (const width of [320, 390, 430]) test('mobile voice chat at ' + width, async
   expect(loads).toBe(1)
   await row.locator('.message-action').click()
   await expect(page.locator('.pending-quote')).toContainText('[语音]')
+  if (width === 1440) {
+    const listened = []
+    for (const id of [62, 63]) {
+      history.push({ ...history[60], messageId: id, mine: false, voiceListened: false, senderId: 9, receiverId: 7 })
+      await page.route('**' + thread + '/messages/' + id + '/attachment', route =>
+        route.fulfill({ contentType: 'audio/wav', body: wav }))
+      await page.route('**' + thread + '/messages/' + id + '/listened', route => {
+        expect(route.request().method()).toBe('POST')
+        expect(route.request().postData()).toBeNull()
+        listened.push(id)
+        return route.fulfill({ json: { code: 200, data: null } })
+      })
+    }
+    await page.reload()
+    await expect(page.locator('.unheard')).toHaveCount(2)
+    expect(listened).toEqual([])
+    await page.locator('[data-message-id="62"] .voice-play').click()
+    await expect(page.locator('[data-message-id="62"] .sounding')).toBeVisible()
+    await expect(page.locator('.unheard')).toHaveCount(1)
+    await expect.poll(() => page.locator('.unheard').evaluate(dot => {
+      const rect = dot.getBoundingClientRect()
+      return document.elementFromPoint(rect.x + 4, rect.y + 4) === dot
+    })).toBe(true)
+    await page.screenshot({ path: info.outputPath('listening.png') })
+    await expect.poll(() => listened).toEqual([62, 63])
+    await expect(page.locator('.unheard')).toHaveCount(0)
+    return
+  }
   for (const height of [800, 410]) {
     await page.setViewportSize({ width, height })
     await expect.poll(() => page.locator('.composer').evaluate(el => el.getBoundingClientRect().bottom)).toBe(height)
@@ -757,7 +818,11 @@ for (const width of [320, 390, 430]) test('mobile voice chat at ' + width, async
   await expect.poll(() => page.locator('.composer').evaluate(el => el.getBoundingClientRect().bottom)).toBe(520)
   expect(await scroll.evaluate(el => el.scrollTop)).toBe(180)
   await mic.click()
-  await expect(btn('停止')).toBeVisible()
+  await press()
+  await expect(page.locator('.hold-meter i')).toHaveCount(21)
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')))
+  await page.mouse.up()
+  expect(sends).toBe(2)
   await btn('返回会话列表').click()
   await expect(page.getByPlaceholder('搜索会话')).toBeVisible()
   expect(await page.evaluate(() => window.track.readyState)).toBe('ended')
@@ -788,6 +853,15 @@ for (const width of [390, 1440]) test('private video capture and playback at ' +
     return Array.from(new Uint8Array(await blob.arrayBuffer()))
   }))
   let sends = 0, loads = 0
+  let jpeg, releaseOlder
+  const waitForOlder = new Promise(resolve => { releaseOlder = resolve })
+  await page.route('**' + thread + '/messages/*/thumbnail', route => {
+    expect(route.request().headers().authorization).toBe('Bearer mock-token')
+    if (route.request().url().includes('/messages/42/')) {
+      return waitForOlder.then(() => route.fulfill({ contentType: 'image/jpeg', body: jpeg }))
+    }
+    return route.fulfill({ contentType: 'image/jpeg', body: jpeg })
+  })
   const attachment = { fileName: 'clip.webm', contentType: 'video/webm', size: bytes.length }
   Object.assign(history[58], { messageType: 'video', content: '[视频]', attachment })
   await page.route('**' + thread + '/messages/59/attachment', route => {
@@ -800,8 +874,13 @@ for (const width of [390, 1440]) test('private video capture and playback at ' +
     sends++
     const body = route.request().postDataBuffer()
     expect(body.includes(bytes)).toBe(true)
+    expect(body.toString('latin1')).toContain('name="thumbnail"; filename="thumbnail.jpg"')
+    const start = body.indexOf('Content-Type: image/jpeg\r\n\r\n') + 28
+    jpeg = body.subarray(start, body.indexOf('\r\n--', start))
+    expect(jpeg.length).toBeLessThanOrEqual(262144)
+    expect(jpeg.readUInt16BE(0)).toBe(0xffd8)
     expect(body.toString('latin1')).toContain('name="replyToMessageId"\r\n\r\n59\r\n')
-    const message = { ...history[59], messageId: 61, content: '[视频]', messageType: 'video', attachment,
+    const message = { ...history[59], messageId: 61, content: '[视频]', messageType: 'video', attachment, hasThumbnail: true,
       replyTo: { available: true, mine: false, preview: '[视频]' } }
     history.push(message)
     return route.fulfill({ json: { code: 200, data: { message } } })
@@ -812,6 +891,7 @@ for (const width of [390, 1440]) test('private video capture and playback at ' +
   await input.fill('保留文字草稿')
   await received.getByText('引用').click()
   await expect(page.locator('.pending-quote')).toContainText('[视频]')
+  if (width === 390) await button('录制语音').click()
   const attach = button('选择图片或文件')
   const choose = async source => {
     const chooser = page.waitForEvent('filechooser')
@@ -842,14 +922,36 @@ for (const width of [390, 1440]) test('private video capture and playback at ' +
   await button('移除附件').click()
   await expect(button('录制语音')).toBeEnabled()
   expect(sends).toBe(0)
+  if (width === 390) await button('录制语音').click()
   await (await choose('文件')).setFiles(file)
   await expect(button('发视频')).toBeInViewport({ ratio: 1 })
+  await expect(page.locator('.chosen-file .video-open img')).toBeVisible()
   await page.screenshot({ path: info.outputPath('preview.png') })
   await button('发视频').click()
   await expect(page.locator('[data-message-id="61"] blockquote')).toContainText('[视频]')
   await expect(input).toHaveValue('保留文字草稿')
   expect(sends).toBe(1)
   expect(loads).toBe(0)
+  const sentCover = page.locator('[data-message-id="61"] .video-open img')
+  await expect.poll(() => sentCover.evaluate(img => Math.max(img.naturalWidth, img.naturalHeight))).toBeGreaterThan(0)
+  expect(await sentCover.evaluate(img => Math.max(img.naturalWidth, img.naturalHeight))).toBeLessThanOrEqual(480)
+  await expect(sentCover).toBeInViewport({ ratio: 1 })
+  await page.screenshot({ path: info.outputPath('covers.png') })
+  history[58].hasThumbnail = true
+  Object.assign(history[41], { messageType: 'video', content: '[视频]', attachment, hasThumbnail: true })
+  await page.reload()
+  await expect(received.locator('.video-open img')).toBeVisible()
+  await expect(sentCover).toBeInViewport({ ratio: 1 })
+  expect(loads).toBe(0)
+  await page.screenshot({ path: info.outputPath('received.png') })
+  const older = page.locator('[data-message-id="42"] .video-open')
+  const scroll = page.locator('.message-scroll')
+  await older.evaluate(el => el.scrollIntoView({ block: 'center' }))
+  const top = await scroll.evaluate(el => el.scrollTop)
+  releaseOlder()
+  await expect(older.locator('img')).toBeVisible()
+  expect(await scroll.evaluate(el => el.scrollTop)).toBe(top)
+  await scroll.evaluate(el => { el.scrollTop = el.scrollHeight })
   const open = received.locator('.video-open')
   await open.click()
   await expect(page.getByText('视频加载失败', { exact: false })).toBeVisible()

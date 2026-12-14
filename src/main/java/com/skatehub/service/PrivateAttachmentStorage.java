@@ -13,6 +13,10 @@ import org.springframework.web.multipart.MultipartFile;
 
 import javax.imageio.ImageIO;
 import javax.imageio.stream.MemoryCacheImageInputStream;
+import javax.imageio.stream.MemoryCacheImageOutputStream;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
@@ -111,6 +115,46 @@ public class PrivateAttachmentStorage {
         } else {
             message.setMessageType(voice ? "voice" : image ? "image" : "file");
             message.setContent(voice ? "[语音]" : image ? "[图片]" : "[文件] " + name);
+        }
+    }
+
+    void storeThumbnail(MultipartFile file, PrivateMessage message) {
+        String name = file.getOriginalFilename();
+        if (!"video".equals(message.getMessageType()) || !"image/jpeg".equalsIgnoreCase(file.getContentType())
+                || name == null || !name.matches("(?i)[^/\\\\\\p{Cc}]+\\.jpe?g") || file.isEmpty()
+                || file.getSize() > 256 * 1024) {
+            throw new BizException("仅视频可附带不超过 256 KiB 的 JPEG 缩略图");
+        }
+        byte[] jpeg = encodeThumbnail(file);
+        message.setThumbnailKey(save(() -> new ByteArrayInputStream(jpeg), jpeg.length, "image/jpeg", "jpg"));
+        message.setThumbnailSize((long) jpeg.length);
+    }
+
+    private static byte[] encodeThumbnail(MultipartFile file) {
+        var reader = ImageIO.getImageReadersByFormatName("JPEG").next();
+        try (var raw = file.getInputStream(); var in = new MemoryCacheImageInputStream(raw)) {
+            reader.setInput(in, true, true);
+            reader.addIIOReadWarningListener((source, warning) -> {
+                throw new BizException("缩略图数据不完整");
+            });
+            int width = reader.getWidth(0), height = reader.getHeight(0);
+            if (width < 1 || width > 640 || height < 1 || height > 640) {
+                throw new BizException("缩略图宽高均不能超过 640 像素");
+            }
+            // Encode only pixels, discarding metadata, profiles and trailing input bytes.
+            BufferedImage decoded = reader.read(0);
+            var rgb = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+            rgb.setRGB(0, 0, width, height, decoded.getRGB(0, 0, width, height, null, 0, width), 0, width);
+            var bytes = new ByteArrayOutputStream();
+            try (var out = new MemoryCacheImageOutputStream(bytes)) {
+                if (!ImageIO.write(rgb, "jpeg", out)) throw new IOException();
+            }
+            if (bytes.size() > 256 * 1024) throw new BizException("请降低缩略图尺寸");
+            return bytes.toByteArray();
+        } catch (IOException | IllegalArgumentException ex) {
+            throw new BizException("缩略图格式不正确");
+        } finally {
+            reader.dispose();
         }
     }
 

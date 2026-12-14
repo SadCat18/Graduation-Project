@@ -1,6 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { voiceFile } from '../utils/messageVoice'
+import { voiceFile, useMessageVoice } from '../utils/messageVoice'
 import MessagesPage from './MessagesPage.vue'
 
 const { route, router, api } = vi.hoisted(() => ({
@@ -13,6 +13,7 @@ const { route, router, api } = vi.hoisted(() => ({
     readPrivateConversation: vi.fn(),
     sendPrivateAttachment: vi.fn(),
     privateAttachment: vi.fn(),
+    listenPrivateVoice: vi.fn(),
     sendPrivateMessage: vi.fn()
   }
 }))
@@ -843,8 +844,8 @@ describe('private replies', () => {
 })
 
 it('bounds recorded PCM by sample count and keeps manual WAV uploads disabled', async () => {
-  expect(() => voiceFile(new Float32Array(7999))).toThrow('0.5 秒')
-  expect(voiceFile(new Float32Array(8000)).size).toBe(16044)
+  expect(() => voiceFile(new Float32Array(15999))).toThrow('1 秒')
+  expect(voiceFile(new Float32Array(16000)).size).toBe(32044)
   expect(voiceFile(new Float32Array(960001)).size).toBe(1920044)
   const wrapper = await mountPage()
   expect(wrapper.get('input[type=file]').attributes('accept')).not.toContain('.wav')
@@ -871,10 +872,10 @@ it('stops the microphone at 60 seconds without sending', async () => {
   const wrapper = await mountPage()
   const stop = vi.fn()
   const end = vi.fn()
-  vi.useFakeTimers()
-  vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop }] }) } })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance'] })
+  vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: async () => ({ getAudioTracks: () => [], getTracks: () => [{ stop }] }) } })
   vi.stubGlobal('MediaRecorder', class {
-    start() {}
+    start() { this.state = 'recording' }
     stop() { end() }
   })
   try {
@@ -886,6 +887,106 @@ it('stops the microphone at 60 seconds without sending', async () => {
     expect(stop).toHaveBeenCalledOnce()
     expect(api.sendPrivateAttachment).not.toHaveBeenCalled()
   } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it('marks only playing incoming audio and chains later unheard messages until paused', async () => {
+  const rows = [1, 2, 3, 4].map(messageId => ({ ...initialMessage, messageId, messageType: 'voice',
+    mine: messageId === 2, voiceListened: false, attachment: { durationMs: 2000 } }))
+  const sounds = []
+  vi.stubGlobal('Audio', class {
+    constructor() { sounds.push(this) }
+    play() {}
+    pause() {}
+  })
+  vi.stubGlobal('URL', class extends URL {
+    static createObjectURL = () => 'blob:test'
+    static revokeObjectURL = vi.fn()
+  })
+  const voice = useMessageVoice({}, {}, { value: rows })
+  try {
+    await voice.playVoice(rows[0])
+    expect(api.listenPrivateVoice).not.toHaveBeenCalled()
+    await sounds[0].onplaying()
+    await sounds[0].onplaying()
+    expect(api.listenPrivateVoice).toHaveBeenCalledTimes(1)
+    expect(rows[0].voiceListened).toBe(true)
+    sounds[0].onended()
+    await flushPromises()
+    expect(api.privateAttachment.mock.calls[1][0]).toBe(rows[2])
+    await voice.playVoice(rows[2])
+    sounds[1].onended()
+    expect(sounds).toHaveLength(2)
+    expect(rows[2].voiceListened).toBe(false)
+    api.listenPrivateVoice.mockRejectedValueOnce(new Error('断线'))
+    await voice.playVoice(rows[2])
+    await sounds[1].onplaying()
+    expect(rows[2].voiceListened).toBe(false)
+    await voice.playVoice(rows[3])
+    sounds[1].onended()
+    expect(voice.playing.value).toBe(4)
+    await sounds[2].onplaying()
+    expect(rows[3].voiceListened).toBe(true)
+  } finally {
+    voice.cancelVoice()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('shows the unheard dot only for explicit incoming false and merges a listened poll', async () => {
+  const list = [false, true, undefined, false].map((voiceListened, i) => ({ ...initialMessage, messageId: i + 1,
+    messageType: 'voice', mine: i === 3, voiceListened, attachment: { durationMs: 3000 } }))
+  api.privateMessages.mockResolvedValue(messagePage({ list }))
+  const wrapper = await mountPage()
+  expect(wrapper.findAll('.unheard')).toHaveLength(1)
+  api.privateMessages.mockResolvedValue(messagePage({ list: list.map(row => ({ ...row, voiceListened: true })) }))
+  await wrapper.vm.pollForUpdates()
+  expect(wrapper.findAll('.unheard')).toHaveLength(0)
+  expect(api.listenPrivateVoice).not.toHaveBeenCalled()
+})
+
+it('sends once at 60 seconds, never sends on timeout in cancel zone, capture loss or recorder interruption', async () => {
+  const send = vi.fn()
+  const voice = useMessageVoice({}, {}, { value: [] }, send)
+  const down = { currentTarget: { setPointerCapture: vi.fn() }, pointerId: 1, clientY: 200, isPrimary: true, button: 0 }
+  const stop = vi.fn()
+  let recorder
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance'] })
+  vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: async () => ({ getAudioTracks: () => [], getTracks: () => [{ stop }] }) } })
+  vi.stubGlobal('AudioContext', class {
+    async resume() {}
+    async close() {}
+    createAnalyser() { return { getFloatTimeDomainData() {} } }
+    createMediaStreamSource() { return { connect() {} } }
+  })
+  vi.stubGlobal('MediaRecorder', class {
+    start() { this.state = 'recording'; recorder = this }
+    stop() { this.onstop() }
+  })
+  vi.stubGlobal('Blob', class { async arrayBuffer() { return new ArrayBuffer(0) } })
+  vi.stubGlobal('OfflineAudioContext', class {
+    async decodeAudioData() { return { getChannelData: () => new Float32Array(960001) } }
+  })
+  try {
+    for (const abort of ['slide', 'lost', 'interrupted', 'timeout']) {
+      voice.beginHold(down)
+      await flushPromises()
+      expect(voice.recording.value).toBe('录音中')
+      vi.advanceTimersByTime(59999)
+      if (abort === 'slide') voice.moveHold({ ...down, clientY: 100 })
+      if (abort === 'lost') voice.lostHold(down)
+      if (abort === 'interrupted') recorder.onstop()
+      expect(send).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(1)
+      voice.endHold(down)
+      await flushPromises()
+      expect(send).toHaveBeenCalledTimes(abort === 'timeout' ? 1 : 0)
+      expect(voice.recording.value).toBe('')
+    }
+    expect(stop).toHaveBeenCalledTimes(4)
+  } finally {
+    voice.cancelVoice()
     vi.unstubAllGlobals()
   }
 })

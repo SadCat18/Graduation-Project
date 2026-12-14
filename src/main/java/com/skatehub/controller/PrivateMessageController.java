@@ -120,17 +120,35 @@ public class PrivateMessageController {
                                                           MultipartHttpServletRequest request,
                                                           @RequestParam(required = false) Long replyToMessageId) {
         var files = request.getMultiFileMap();
-        if (files.size() != 1 || request.getFiles("file").size() != 1) {
+        if (request.getFiles("file").size() != 1 || request.getFiles("thumbnail").size() > 1
+                || files.size() != (files.containsKey("thumbnail") ? 2 : 1)) {
             return new ApiResponse<>(400, "请选择一个文件", null);
         }
         return ApiResponse.success(privateMessageService.sendAttachment(
-                SecurityUtils.currentUser(), conversationId, request.getFile("file"), replyToMessageId));
+                SecurityUtils.currentUser(), conversationId, request.getFile("file"), request.getFile("thumbnail"), replyToMessageId));
     }
 
     @GetMapping("/conversations/{conversationId}/messages/{messageId}/attachment")
     public ResponseEntity<Resource> attachment(@PathVariable @Positive Long conversationId,
                                                @PathVariable @Positive Long messageId) {
-        var file = privateMessageService.attachment(SecurityUtils.currentUser(), conversationId, messageId);
+        return media(conversationId, messageId, false);
+    }
+
+    @GetMapping("/conversations/{conversationId}/messages/{messageId}/thumbnail")
+    public ResponseEntity<Resource> thumbnail(@PathVariable @Positive Long conversationId,
+                                              @PathVariable @Positive Long messageId) {
+        return media(conversationId, messageId, true);
+    }
+
+    @PostMapping("/conversations/{conversationId}/messages/{messageId}/listened")
+    public ApiResponse<Void> listened(@PathVariable @Positive Long conversationId,
+                                     @PathVariable @Positive Long messageId) {
+        privateMessageService.markListened(SecurityUtils.currentUser(), conversationId, messageId);
+        return ApiResponse.success();
+    }
+
+    private ResponseEntity<Resource> media(Long conversationId, Long messageId, boolean thumbnail) {
+        var file = privateMessageService.attachment(SecurityUtils.currentUser(), conversationId, messageId, thumbnail);
         if (file == null) {
             return ResponseEntity.notFound().cacheControl(CacheControl.noStore()).build();
         }

@@ -142,14 +142,21 @@
                     <div class="message-bubble">
                       <blockquote v-if="message.replyTo" class="quote">{{ quoteText(message.replyTo) }}</blockquote>
                       <button v-if="message.messageType === 'voice'" type="button" class="voice-play"
+                        :style="{ width: 76 + Math.min(60, message.attachment.durationMs / 1000) * 2 + 'px' }"
+                        :class="{ sounding: audible === (message.messageId || message.clientId) }"
                         :disabled="!!recording" @click="playVoice(message)">
-                        {{ playing === (message.messageId || message.clientId) ? '暂停' : '播放语音' }}
+                        <svg width="21" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                          <path d="M3 10h3l5-4v12l-5-4H3Z" fill="currentColor" />
+                          <path d="M15 9q3 3 0 6" /><path d="M18 5q7 7 0 14" />
+                        </svg>
+                        <span class="voice-label">{{ playing === (message.messageId || message.clientId) ? '暂停' : '播放语音' }}</span>
                         {{ Math.ceil(message.attachment.durationMs / 1000) }}″
                       </button>
-                      <MessageVideo v-else-if="message.messageType === 'video'" :message="message"
+                      <MessageVideo v-else-if="message.messageType === 'video'" :message="message" :signal="media.signal" @resize="isNearBottom() && scrollToBottom()"
                         :disabled="!!recording" @open="stopAudio" />
                       <MessageAttachment v-else-if="message.attachment" :message="message" />
                       <p v-else>{{ message.content }}</p>
+                      <i v-if="unheard(message)" class="unheard" aria-label="未听"></i>
                     </div>
                     <span class="message-meta">
                       {{ times[index].time }}
@@ -182,21 +189,32 @@
 
           <p v-if="sendError" role="alert" class="composer-error">{{ sendError }}</p>
           <form class="composer" @submit.prevent="sendMessage">
-            <div v-if="recording" class="voice-controls">
+            <div v-if="holding" class="hold-meter" :class="{ cancelling }" role="status">
+              <strong>{{ cancelling ? '松开取消' : recording === '录音中' ? '松开发送 · 上滑取消' : recording }}</strong>
+              <template v-if="recording === '录音中'">
+                <div><i v-for="(level, index) in levels" :key="index" :style="{ height: level + 'px' }" /></div>
+                {{ 60 - seconds }} 秒
+              </template>
+            </div>
+            <div v-else-if="recording" class="voice-controls">
               <span role="status">{{ recording }}{{ recording === '录音中' ? ' ' + seconds + 's / 60s' : '' }}</span>
               <button type="button" @click="cancelVoice">取消</button>
               <button v-if="recording === '录音中'" type="button" class="btn-primary" @click="stopRecording">停止</button>
             </div>
-            <button v-show="!recording" class="icon-button" type="button" aria-label="录制语音"
-              :disabled="!!pendingFile || sendingMessage || loadingMessages" @click="startRecording">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <button v-show="!recording || holding" class="icon-button" type="button" :aria-label="voiceMode ? '切换键盘' : '录制语音'"
+              :disabled="!!recording || !!pendingFile || sendingMessage || loadingMessages" @click="switchVoice">
+              <svg v-if="voiceMode" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+                <rect x="2" y="5" width="20" height="14" rx="2" />
+                <path d="M5 9h2m2 0h2m2 0h2m2 0h2M5 12h2m2 0h2m2 0h2m2 0h2M8 15h8" />
+              </svg>
+              <svg v-else width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
                 <rect x="9" y="2" width="6" height="13" rx="3" />
                 <path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M9 22h6" />
               </svg>
             </button>
             <StickerPicker v-if="stickersOpen" @select="selectSticker" @close="stickersOpen = false" />
-            <button v-show="!recording" class="icon-button sticker-toggle" type="button" aria-label="表情包" :aria-expanded="stickersOpen"
-              :disabled="sendingMessage || loadingMessages" @click="stickersOpen = !stickersOpen">
+            <button v-show="!recording || holding" class="icon-button sticker-toggle" type="button" aria-label="表情包" :aria-expanded="stickersOpen"
+              :disabled="!!recording || sendingMessage || loadingMessages" @click="toggleStickers">
               <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
                 <circle cx="12" cy="12" r="9" />
                 <path stroke-linecap="round" d="M9 10v.4m6-.4v.4M8 14a5 5 0 0 0 8 0" />
@@ -217,19 +235,22 @@
                 <button type="button" @click="attachmentMenu.close()">取消</button>
               </div>
             </dialog>
-            <button v-show="!recording" type="button" class="icon-button attach" aria-label="选择图片或文件" :title="fileHint"
-              :disabled="sendingMessage || loadingMessages" @click="openAttachments">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <button v-show="(!recording || holding) && (!mobile || !showSend)" type="button" class="icon-button attach" aria-label="选择图片或文件" :title="fileHint"
+              :disabled="!!recording || sendingMessage || loadingMessages" @click="openAttachments">
+              <svg v-if="mobile" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+                <circle cx="12" cy="12" r="9" /><path d="M7 12h10M12 7v10" />
+              </svg>
+              <svg v-else width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                 <path d="M21 11 12 20a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-9 9a2 2 0 0 1-2.8-2.8l8.5-8.5" />
               </svg>
             </button>
-            <div v-show="!recording" class="composer-input">
+            <div v-show="!recording || holding" class="composer-input">
               <div v-if="replyTo" class="quote pending-quote">
                 <span>{{ quoteText(replyTo) }}</span>
                 <button type="button" aria-label="取消引用" @click="cancelReply">×</button>
               </div>
               <div v-if="pendingFile" class="chosen-file">
-                <MessageVideo v-if="pendingVideo" :file="pendingFile" @open="stopAudio" />
+                <MessageVideo v-if="pendingVideo" :file="pendingFile" :signal="media.signal" @open="stopAudio" />
                 <img v-else-if="previewUrl" :src="previewUrl" alt="待发送图片" />
                 <button v-if="isVoice(pendingFile)" class="voice-play" type="button" @click="playVoice(pendingFile)">
                   {{ playing === 'preview' ? '暂停' : '试听' }} {{ voiceSeconds(pendingFile) }}″
@@ -237,7 +258,13 @@
                 <span v-else-if="!pendingVideo" :title="pendingFile.name">{{ pendingFile.name }}</span>
                 <button type="button" aria-label="移除附件" @click="removeAttachment">×</button>
               </div>
-              <textarea
+              <button v-if="voiceMode" type="button" class="hold-button"
+                :disabled="sendingMessage || loadingMessages" @contextmenu.prevent
+                @pointerdown.prevent="beginHold" @pointermove.prevent="moveHold" @pointerup.prevent="endHold"
+                @pointercancel="cancelVoice" @lostpointercapture="lostHold">
+                {{ holding ? cancelling ? '松开取消' : '松开发送' : '按住说话' }}
+              </button>
+              <textarea v-show="!voiceMode"
                 ref="editor"
                 v-model="messageInput"
                 maxlength="1000"
@@ -251,7 +278,7 @@
                 <b>{{ remainingChars }} / 1000</b>
               </span>
             </div>
-            <button v-show="!recording" ref="sendButton" class="btn-primary" type="submit" :disabled="sendDisabled">
+            <button v-show="!recording && (!mobile || showSend)" ref="sendButton" class="btn-primary" type="submit" :disabled="sendDisabled">
               {{ sendingMessage ? '发送中...' : isVoice(pendingFile) ? '发语音' : pendingVideo ? '发视频' : pendingFile ? '发附件' : '发送' }}
             </button>
           </form>
@@ -265,7 +292,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { gsap } from 'gsap'
 import { useRoute, useRouter } from 'vue-router'
-import { useMessageVoice } from '../utils/messageVoice'
+import { unheard, useMessageVoice } from '../utils/messageVoice'
+import { videoThumbnail } from '../utils/videoThumbnail'
 import MessageVideo from '../components/MessageVideo.vue'
 import MessageAttachment from '../components/MessageAttachment.vue'
 import AppIcon from '../components/AppIcon.vue'
@@ -342,8 +370,35 @@ let readingThrough = 0
 let pollInFlight = false
 let pollFailureReported = false
 
-const { recording, seconds, playing, startRecording, stopRecording, cancelVoice, playVoice, stopAudio } =
-  useMessageVoice(pendingFile, sendError)
+const voiceMode = ref(false)
+const mobile = ref(window.innerWidth <= 760)
+const { recording, seconds, playing, audible, startRecording, stopRecording, cancelVoice, playVoice, stopAudio,
+  beginHold, moveHold, endHold, lostHold, cancelling, levels, holding } =
+  useMessageVoice(pendingFile, sendError, messages, file => {
+    if (ownerToken && ownerToken === getToken() && selectedConversationId.value && !disposed) sendOptimistic('[语音]', null, file)
+  })
+
+function switchVoice() {
+  if (!mobile.value) return startRecording()
+  stickersOpen.value = false
+  voiceMode.value = !voiceMode.value
+  if (!voiceMode.value) nextTick(() => editor.value?.focus())
+}
+
+function toggleStickers() {
+  voiceMode.value = false
+  stickersOpen.value = !stickersOpen.value
+  if (!stickersOpen.value) nextTick(() => editor.value?.focus())
+}
+
+function resizeComposer() {
+  const narrow = window.innerWidth <= 760
+  if (narrow !== mobile.value) {
+    cancelVoice()
+    voiceMode.value = false
+    mobile.value = narrow
+  }
+}
 const isVoice = file => file?.name === 'voice.wav' && file.type === 'audio/wav'
 const voiceSeconds = file => Math.ceil((file.size - 44) / 32000)
 
@@ -351,7 +406,11 @@ function captureThread() { return { id: selectedConversationId.value, epoch: thr
 function isCurrentThread(context) {
   return !disposed && context.epoch === threadEpoch && context.id === selectedConversationId.value
 }
+let media = new AbortController()
 function changeThread(id) {
+  voiceMode.value = false
+  media.abort()
+  media = new AbortController()
   if (attachmentMenu.value?.open) attachmentMenu.value.close()
   cancelVoice()
   if (messageInput.value) drafts.set(selectedConversationId.value, messageInput.value)
@@ -383,6 +442,7 @@ const activeConversation = computed(() => {
 })
 
 const remainingChars = computed(() => messageInput.value.length)
+const showSend = computed(() => !!pendingFile.value || (!voiceMode.value && !!messageInput.value.trim()))
 const sendDisabled = computed(() => !!recording.value || sendingMessage.value || loadingMessages.value ||
   (!pendingFile.value && (!messageInput.value.trim() || messageInput.value.length > 1000)))
 
@@ -504,6 +564,7 @@ function stageAttachment(files) {
   else {
     const follow = isNearBottom()
     if (video && (!mime || file.type !== mime)) file = new File([file], file.name, { type: mime || video[0], lastModified: file.lastModified })
+    voiceMode.value = false
     pendingFile.value = file
     if (image) previewUrl.value = URL.createObjectURL(file)
     if (follow) scrollToBottom()
@@ -679,6 +740,7 @@ function mergeMessages(incoming) {
   const fresh = incoming.filter(item => {
     const id = String(item.messageId)
     const row = existing.get(id)
+    if (row && item.voiceListened === true) row.voiceListened = true
     if (row && item.replyTo?.available === false) row.replyTo = item.replyTo
     if (Number(item.messageId) <= syncedThrough || row) return false
     existing.set(id, item)
@@ -943,8 +1005,10 @@ async function sendOptimistic(content, existingMessage = null, file = existingMe
   let sentMessage
   try {
     animateSendPress()
+    const thumbnail = optimistic.messageType === 'video' ? await videoThumbnail(file, media.signal) : null
+    if (!current()) return
     const result = file
-      ? await api.sendPrivateAttachment(context.id, file, replyToMessageId)
+      ? await api.sendPrivateAttachment(context.id, file, replyToMessageId, ...(thumbnail ? [thumbnail] : []))
       : await api.sendPrivateMessage(context.id, replyToMessageId ? { content, replyToMessageId } : { content })
     if (!current()) return
     sentMessage = { ...(result?.message || result), deliveryStatus: 'sent' }
@@ -955,8 +1019,10 @@ async function sendOptimistic(content, existingMessage = null, file = existingMe
     if (replyToMessageId && reason === '引用的消息不可用' && !replyTo.value && (file ? !pendingFile.value : !messageInput.value)) {
       messages.value = messages.value.filter(item => item.clientId !== clientKey)
       replyTo.value = { ...optimistic.replyTo, available: false }
-      if (isVoice(file)) pendingFile.value = file
-      else if (file) stageAttachment([file])
+      if (isVoice(file)) {
+        voiceMode.value = false
+        pendingFile.value = file
+      } else if (file) stageAttachment([file])
       else messageInput.value = content
     } else {
       messages.value = messages.value.map(item => item.clientId === clientKey ? { ...item, deliveryStatus: 'failed' } : item)
@@ -1053,6 +1119,7 @@ function stopPolling() {
 
 function handleVisibilityChange() {
   if (document.hidden) {
+    cancelVoice()
     stopPolling()
   } else {
     startPolling()
@@ -1099,6 +1166,9 @@ onMounted(async () => {
   window.visualViewport?.addEventListener('resize', fitKeyboard)
   window.visualViewport?.addEventListener('scroll', fitKeyboard)
   window.addEventListener('pagehide', cancelVoice)
+  window.addEventListener('blur', cancelVoice)
+  window.addEventListener('resize', resizeComposer)
+  document.addEventListener('visibilitychange', handleVisibilityChange)
   window.addEventListener('storage', resetOnAccountChange)
   window.addEventListener(getAuthChangedEventName(), resetOnAccountChange)
   await loadCurrentUser()
@@ -1107,14 +1177,16 @@ onMounted(async () => {
   await nextTick()
   if (disposed) return
   animatePageEnter()
-  document.addEventListener('visibilitychange', handleVisibilityChange)
   startPolling()
 })
 
 onBeforeUnmount(() => {
+  media.abort()
   window.visualViewport?.removeEventListener('resize', fitKeyboard)
   window.visualViewport?.removeEventListener('scroll', fitKeyboard)
   window.removeEventListener('pagehide', cancelVoice)
+  window.removeEventListener('blur', cancelVoice)
+  window.removeEventListener('resize', resizeComposer)
   cancelVoice()
   window.removeEventListener('storage', resetOnAccountChange)
   window.removeEventListener(getAuthChangedEventName(), resetOnAccountChange)
@@ -1685,6 +1757,48 @@ onBeforeUnmount(() => {
 }
 .pending-quote span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pending-quote button { margin-left: auto; flex: none; width: 36px; height: 36px; padding: 0; font-size: 20px; }
+.message-bubble .voice-play {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  justify-content: space-between;
+}
+.voice-label { position: absolute; clip-path: inset(50%); }
+.message-bubble { position: relative; }
+.unheard { position: absolute; top: calc(50% - 4px); right: -13px; width: 8px; height: 8px; background: #f14848; border-radius: 50%; }
+.sounding path:nth-child(2) { animation: sound .8s infinite alternate; }
+.sounding path:last-child { animation: sound .8s .25s infinite alternate; }
+@keyframes sound { from { opacity: .15; } to { opacity: 1; } }
+.hold-button {
+  touch-action: none;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  min-height: 42px;
+  background: var(--night-surface-muted, #f1f3f0);
+  color: var(--text);
+  border: 1px solid var(--line);
+  font-weight: 700;
+}
+.hold-meter {
+  position: absolute;
+  bottom: calc(100% + 18px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  pointer-events: none;
+  text-align: center;
+  padding: 16px 20px;
+  border-radius: 22px;
+  background: #086e63;
+  color: white;
+  white-space: nowrap;
+}
+.hold-meter.cancelling { background: #bc3434; }
+.hold-meter div { display: flex; align-items: center; height: 48px; gap: 4px; justify-content: center; }
+.hold-meter i { width: 3px; border-radius: 4px; background: currentColor; }
 .voice-controls { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; }
 .voice-controls span { margin-right: auto; font-variant-numeric: tabular-nums; }
 .voice-controls button { min-height: 40px; padding: 6px 12px; }
@@ -1928,7 +2042,11 @@ onBeforeUnmount(() => {
   .message-meta { margin: 0; gap: 5px; font-size: 11px; }
   .message-meta em { font-weight: 400; }
   .message-action { min-height: 30px; min-width: 36px; font-size: 12px; }
+  .composer-input { order: 1; }
+  .composer .sticker-toggle { order: 2; }
+  .composer .attach, .composer > .btn-primary { order: 3; }
   .composer {
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
     gap: 3px;
     padding: 7px 7px calc(7px + env(safe-area-inset-bottom));
   }
