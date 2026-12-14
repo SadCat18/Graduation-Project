@@ -201,6 +201,128 @@ class PrivateMessageMediaTest {
         assertThat(fileCount()).isEqualTo(stored);
     }
 
+    @Test
+    void receivedVoiceListeningIsPrivateIdempotentAndIndependentOfRead() throws Exception {
+        var sender = actor(111,"USER");
+        var receiver = actor(222,"USER");
+        var voice = new MockMultipartFile("file","hold.wav","audio/wav",wav(16000));
+        var first = data(mvc.perform(multipart(base+"/send").file(voice).with(sender))).get("message");
+        assertThat(first.has("voiceListened")).isFalse();
+        long firstId = first.get("messageId").asLong();
+        String path = base+"/messages/"+firstId;
+        data(mvc.perform(post(base+"/read").with(receiver)));
+        mvc.perform(get(path+"/attachment").with(receiver)).andExpect(status().isOk());
+        var read = data(mvc.perform(get(base+"/messages").with(receiver).param("size","1"))).at("/list/0");
+        assertThat(read.path("readStatus").asText()).isEqualTo("1");
+        assertThat(read.path("voiceListened").booleanValue()).isFalse();
+        assertThat(read.path("voiceListened").isBoolean()).isTrue();
+        mvc.perform(post(path+"/listened")).andExpect(status().isUnauthorized());
+        mvc.perform(post(path+"/listened").with(sender)).andExpect(jsonPath("$.code").value(500));
+        mvc.perform(post(path+"/listened").with(actor(222,"ADMIN"))).andExpect(status().isForbidden());
+        assertThat(messages.findById(firstId).orElseThrow().isVoiceListened()).isFalse();
+        long secondId = data(mvc.perform(multipart(base+"/send").file(voice).with(sender))).at("/message/messageId").asLong();
+        String second = base+"/messages/"+secondId+"/listened";
+        data(mvc.perform(post(second).with(receiver)));
+        data(mvc.perform(post(second).with(receiver)));
+        var page = data(mvc.perform(get(base+"/messages").with(receiver).param("size","2")));
+        assertThat(page.at("/list/1/voiceListened").asBoolean()).isTrue();
+        assertThat(page.at("/list/1/readStatus").asText()).isEqualTo("0");
+        assertThat(page.at("/list/0/voiceListened").asBoolean()).isFalse();
+        data(mvc.perform(post(path+"/listened").with(receiver)));
+        var history = data(mvc.perform(get(base).with(receiver).param("beforeMessageId", Long.toString(secondId))
+                .param("size","1")));
+        assertThat(history.at("/list/0/voiceListened").asBoolean()).isTrue();
+        assertThat(data(mvc.perform(get(base+"/messages").with(sender).param("size","1")))
+                .at("/list/0").has("voiceListened")).isFalse();
+        var text = data(mvc.perform(post(base+"/send").with(sender).contentType("application/json")
+                .content("{\"content\":\"hello\"}"))).at("/message/messageId");
+        mvc.perform(post(base+"/messages/"+text+"/listened").with(receiver)).andExpect(jsonPath("$.code").value(500));
+        jdbc.update("update tb_private_message set status='DELETED' where message_id=?",secondId);
+        mvc.perform(post(second).with(receiver)).andExpect(jsonPath("$.code").value(500));
+    }
+
+    private MockMultipartFile poster(int width) throws Exception {
+        var out = new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(width, 16, BufferedImage.TYPE_INT_RGB), "jpeg", out);
+        out.writeBytes("discard-trailing-payload".getBytes());
+        return new MockMultipartFile("thumbnail","cover.jpg","image/jpeg",out.toByteArray());
+    }
+
+    @Test
+    void thumbnailIsReencodedAndBoundToPrivateVideo() throws Exception {
+        var video = new MockMultipartFile("file","clip.mp4","video/mp4",clip("clip.mp4"));
+        var sender = actor(111,"USER");
+        var receiver = actor(222,"USER");
+        var legacy = data(mvc.perform(multipart(base+"/send").file(video).with(sender))).get("message");
+        assertThat(legacy.path("hasThumbnail").isBoolean()).isTrue();
+        assertThat(legacy.path("hasThumbnail").asBoolean()).isFalse();
+        mvc.perform(get(base+"/messages/"+legacy.get("messageId")+"/thumbnail").with(receiver))
+                .andExpect(status().isNotFound());
+        var sent = data(mvc.perform(multipart(base+"/send").file(video).file(poster(640)).with(sender)
+                .param("replyToMessageId",legacy.get("messageId").asText()))).get("message");
+        assertThat(sent.path("hasThumbnail").asBoolean()).isTrue();
+        assertThat(sent.toString()).doesNotContain("thumbnailKey","thumbnailSize");
+        assertThat(data(mvc.perform(get(base+"/messages").with(receiver).param("size","1")))
+                .at("/list/0/hasThumbnail").asBoolean()).isTrue();
+        String path = base+"/messages/"+sent.get("messageId");
+        for (var user : List.of(sender, receiver)) {
+            var bytes = mvc.perform(get(path+"/thumbnail").with(user)).andExpect(status().isOk())
+                    .andExpect(content().contentType("image/jpeg"))
+                    .andExpect(header().string("Cache-Control",containsString("no-store")))
+                    .andExpect(header().string("X-Content-Type-Options","nosniff"))
+                    .andReturn().getResponse().getContentAsByteArray();
+            assertThat(ImageIO.read(new ByteArrayInputStream(bytes)).getWidth()).isEqualTo(640);
+            assertThat(new String(bytes, java.nio.charset.StandardCharsets.ISO_8859_1)).doesNotContain("discard-trailing-payload");
+        }
+        mvc.perform(get(path+"/attachment").with(receiver)).andExpect(content().bytes(video.getBytes()));
+        mvc.perform(get(path+"/thumbnail")).andExpect(status().isUnauthorized());
+        mvc.perform(get(path+"/thumbnail").with(actor(333,"USER"))).andExpect(status().isNotFound());
+        mvc.perform(get(path+"/thumbnail").with(actor(222,"ADMIN"))).andExpect(status().isForbidden());
+        jdbc.update("update tb_private_message set status='DELETED' where message_id=?",sent.get("messageId").asLong());
+        mvc.perform(get(path+"/thumbnail").with(receiver)).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void invalidThumbnailOrRollbackLeavesNeitherFile() throws Exception {
+        Files.createDirectories(files.resolve("store"));
+        long rows = messages.count(), stored = fileCount();
+        var sender = actor(111,"USER");
+        var video = new MockMultipartFile("file","clip.mp4","video/mp4",clip("clip.mp4"));
+        var cover = poster(32);
+        for (var bad : List.of(poster(641), new MockMultipartFile("thumbnail","bad.jpg","image/jpeg",new byte[8]),
+                new MockMultipartFile("thumbnail","bad.jpg","image/jpeg",new byte[256*1024+1]),
+                new MockMultipartFile("thumbnail","bad.jpg","image/png",cover.getBytes()))) {
+            mvc.perform(multipart(base+"/send").file(video).file(bad).with(sender))
+                    .andExpect(jsonPath("$.code").value(500));
+        }
+        mvc.perform(multipart(base+"/send").file(video).file(cover).file(cover).with(sender))
+                .andExpect(jsonPath("$.code").value(400));
+        mvc.perform(multipart(base+"/send").file(new MockMultipartFile("file","v.wav","audio/wav",wav(16000)))
+                .file(cover).with(sender)).andExpect(jsonPath("$.code").value(500));
+        tx.executeWithoutResult(status -> {
+            service.sendAttachment(new CurrentUser(111L,"USER","test"),id,video,cover,null);
+            status.setRollbackOnly();
+        });
+        assertThat(messages.count()).isEqualTo(rows);
+        assertThat(fileCount()).isEqualTo(stored);
+    }
+
+    @Test
+    void voiceMigrationGrandfathersOnlyReadHistory() {
+        var ds = new org.springframework.jdbc.datasource.DriverManagerDataSource(
+                "jdbc:h2:mem:voiceUpgrade;MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE","sa","");
+        var db = new JdbcTemplate(ds);
+        db.execute("create table tb_private_message (message_id bigint primary key, message_type varchar(20), read_status char(1))");
+        db.update("insert into tb_private_message values (1,'voice','1'),(2,'voice','0'),(3,'video','1')");
+        var flyway = org.flywaydb.core.Flyway.configure().dataSource(ds)
+                .baselineOnMigrate(true).baselineVersion("18").target("19").load();
+        assertThat(flyway.migrate().migrationsExecuted).isOne();
+        db.update("update tb_private_message set read_status='1' where message_id=2");
+        assertThat(flyway.migrate().migrationsExecuted).isZero();
+        assertThat(db.queryForList("select voice_listened from tb_private_message where thumbnail_key is null " +
+                "and thumbnail_size is null order by message_id", Boolean.class)).containsExactly(true,false,false);
+    }
+
     private byte[] wav(int samples) throws Exception {
         var out = new ByteArrayOutputStream();
         var format = new AudioFormat(16_000, 16, 1, true, false);
@@ -535,7 +657,7 @@ class PrivateMessageMediaTest {
         long count = messages.count();
         long stored = fileCount();
         tx.executeWithoutResult(status -> {
-            service.sendAttachment(new CurrentUser(111L,"USER","test"),id,file,null);
+            service.sendAttachment(new CurrentUser(111L,"USER","test"),id,file,null,null);
             status.setRollbackOnly();
         });
         for (var bad : List.of(new MockMultipartFile("file","../notes.txt","text/plain",file.getBytes()),
@@ -583,7 +705,7 @@ class PrivateMessageMediaTest {
         var broken = new PrivateMessageService(chats, messages, users, new PrivateAttachmentStorage(blocked.toString()));
         var small = new MockMultipartFile("file","a.txt","text/plain","a".getBytes());
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> tx.executeWithoutResult(status ->
-                broken.sendAttachment(new CurrentUser(111L,"USER","test"),id,small,null)))
+                broken.sendAttachment(new CurrentUser(111L,"USER","test"),id,small,null,null)))
                 .isInstanceOf(com.skatehub.util.BizException.class).hasMessageContaining("保存失败");
         var oversized = new MockMultipartFile("file","big.txt","text/plain",new byte[]{1}) {
             @Override public long getSize() { return 20L * 1024 * 1024 + 1; }

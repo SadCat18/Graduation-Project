@@ -62,6 +62,16 @@ public interface PrivateMessageRepository extends JpaRepository<PrivateMessage, 
                                      @Param("receiverId") Long receiverId,
                                      @Param("lastReadMessageId") Long lastReadMessageId);
 
+    @Modifying
+    @Query("""
+            UPDATE PrivateMessage m SET m.voiceListened = true
+            WHERE m.conversationId = :conversationId AND m.messageId = :messageId
+              AND m.receiverId = :receiverId AND m.messageType = 'voice'
+              AND m.status = 'NORMAL' AND m.voiceListened = false
+            """)
+    int markVoiceListened(@Param("conversationId") Long conversationId, @Param("messageId") Long messageId,
+                          @Param("receiverId") Long receiverId);
+
     interface ConversationUnreadCount {
         Long getConversationId();
 

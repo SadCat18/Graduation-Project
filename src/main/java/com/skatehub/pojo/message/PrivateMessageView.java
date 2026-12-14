@@ -26,6 +26,11 @@ public class PrivateMessageView {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Reply(boolean available, Long messageId, Boolean mine, String messageType, String preview) {}
 
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Boolean voiceListened;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Boolean hasThumbnail;
+
     private String readStatus;
     private String status;
     @JsonSerialize(using = PrivateMessageTime.class)

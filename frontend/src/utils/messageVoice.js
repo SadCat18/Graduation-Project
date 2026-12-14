@@ -3,7 +3,7 @@ import { api } from '../api'
 
 export function voiceFile(samples) {
   const count = Math.min(samples.length, 960000)
-  if (count < 8000) throw new Error('录音至少需要 0.5 秒')
+  if (count < 16000) throw new Error('录音至少需要 1 秒')
   const bytes = new ArrayBuffer(44 + count * 2)
   const view = new DataView(bytes)
   const tag = (offset, text) => [...text].forEach((char, i) => view.setUint8(offset + i, char.charCodeAt(0)))
@@ -25,7 +25,15 @@ export function voiceFile(samples) {
   return new File([bytes], 'voice.wav', { type: 'audio/wav' })
 }
 
-export function useMessageVoice(pendingFile, error) {
+export function unheard(item) {
+  return item.mine === false && item.messageType === 'voice' && item.voiceListened === false
+}
+
+export function useMessageVoice(pendingFile, error, messages, sendVoice) {
+  const cancelling = ref(false)
+  const levels = ref([])
+  const holding = ref(false)
+  const audible = ref(null)
   const recording = ref('')
   const seconds = ref(0)
   const playing = ref(null)
@@ -33,6 +41,7 @@ export function useMessageVoice(pendingFile, error) {
   let player
 
   function stopAudio() {
+    audible.value = null
     player?.request.abort()
     player?.audio.pause()
     if (player?.url) URL.revokeObjectURL(player.url)
@@ -45,6 +54,7 @@ export function useMessageVoice(pendingFile, error) {
     const key = item.messageId || item.clientId || 'preview'
     if (player?.key === key && player.url) {
       if (playing.value === key) {
+        audible.value = null
         player.audio.pause()
         playing.value = null
         return
@@ -66,7 +76,26 @@ export function useMessageVoice(pendingFile, error) {
         if (current !== player) return
         current.url = URL.createObjectURL(blob)
         audio.src = current.url
-        audio.onended = () => { if (current === player) stopAudio() }
+        audio.onplaying = async () => {
+          if (current !== player || playing.value !== key) return
+          audible.value = key
+          if (!unheard(item) || current.marking) return
+          current.marking = true
+          try {
+            await api.listenPrivateVoice(item)
+            item.voiceListened = true
+          } catch {
+            current.marking = false
+          }
+        }
+        audio.onended = () => {
+          if (current !== player || playing.value !== key) return
+          const index = messages.value.findIndex(row => row.messageId === key)
+          stopAudio()
+          if (item.mine !== false || index < 0 || document.hidden) return
+          const next = messages.value.slice(index + 1).find(unheard)
+          if (next) playVoice(next)
+        }
       }
       await audio.play()
     } catch (err) {
@@ -82,6 +111,8 @@ export function useMessageVoice(pendingFile, error) {
   }
 
   function release(s) {
+    s.context?.close().catch(() => {})
+    s.context = null
     clearTimeout(s.timeout)
     clearInterval(s.timer)
     s.stream?.getTracks().forEach(track => track.stop())
@@ -90,27 +121,75 @@ export function useMessageVoice(pendingFile, error) {
 
   function cancelVoice() {
     stopAudio()
-    if (session) {
-      release(session)
-      session = null
-    }
+    const s = session
+    session = null
+    if (s) release(s)
+    holding.value = cancelling.value = false
     recording.value = ''
   }
 
   function stopRecording() {
-    if (recording.value !== '录音中') return
-    recording.value = '处理中'
     const s = session
-    if (s.recorder.state !== 'inactive') s.recorder.stop()
-    release(s)
+    if (!s || s.finishing) return
+    if (recording.value !== '录音中' || cancelling.value || document.hidden || s.recorder.state !== 'recording') {
+      cancelVoice()
+      return
+    }
+    if (performance.now() - s.start < 1000) {
+      cancelVoice()
+      error.value = '录音至少需要 1 秒'
+      return
+    }
+    s.finishing = true
+    recording.value = '处理中'
+    try {
+      s.recorder.stop()
+      release(s)
+    } catch { cancelVoice() }
   }
 
-  async function startRecording() {
+  function moveHold(event) {
+    if (!session || session.pointer !== event.pointerId || session.finishing) return
+    cancelling.value = event.clientY < session.y - 56
+  }
+
+  function endHold(event) {
+    if (!session || session.pointer !== event.pointerId) return
+    moveHold(event)
+    stopRecording()
+  }
+
+  function lostHold(event) {
+    if (session && session.pointer === event.pointerId && !session.finishing) cancelVoice()
+  }
+
+  function beginHold(event) {
+    if (!event.isPrimary || event.button !== 0 || session || pendingFile.value) return
+    event.currentTarget.setPointerCapture(event.pointerId)
+    startRecording(event.pointerId, event.clientY)
+  }
+
+  function measure(s) {
+    const analyser = s.context.createAnalyser()
+    analyser.fftSize = 512
+    s.context.createMediaStreamSource(s.stream).connect(analyser)
+    const samples = new Float32Array(analyser.fftSize)
+    levels.value = Array(21).fill(3)
+    return () => {
+      analyser.getFloatTimeDomainData(samples)
+      let peak = 0
+      for (const sample of samples) peak = Math.max(peak, Math.abs(sample))
+      levels.value = [...levels.value.slice(1), 3 + Math.round(36 * Math.sqrt(peak))]
+    }
+  }
+
+  async function startRecording(pointer, y) {
     if (session || pendingFile.value) return
     stopAudio()
     error.value = ''
-    const s = {}
+    const s = { pointer, y }
     session = s
+    holding.value = pointer != null
     recording.value = '等待授权'
     const fail = reason => {
       if (s !== session) return
@@ -118,38 +197,54 @@ export function useMessageVoice(pendingFile, error) {
       error.value = reason
     }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1 } })
-      s.stream = stream
+      if (holding.value) {
+        s.context = new AudioContext()
+        s.context.resume().catch(() => fail('无法启动录音'))
+      }
+      s.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1 } })
       if (session !== s) return release(s)
-      const recorder = new MediaRecorder(stream)
+      if (document.hidden) return cancelVoice()
+      const recorder = new MediaRecorder(s.stream)
       s.recorder = recorder
       const chunks = []
+      const update = holding.value ? measure(s) : null
+      const interrupted = () => fail('录音中断，请重试')
+      s.stream.getAudioTracks().forEach(track => {
+        track.onended = interrupted
+        track.onmute = interrupted
+      })
       recorder.ondataavailable = event => chunks.push(event.data)
-      recorder.onerror = () => fail('录音失败，请重试')
+      recorder.onerror = interrupted
       recorder.onstop = async () => {
         if (session !== s) return
-        release(s)
-        recording.value = '处理中'
+        if (!s.finishing) return interrupted()
         try {
           const context = new OfflineAudioContext(1, 1, 16000)
           const buffer = await context.decodeAudioData(await new Blob(chunks).arrayBuffer())
           if (session !== s) return
-          pendingFile.value = voiceFile(buffer.getChannelData(0))
+          if (document.hidden) return cancelVoice()
+          const file = voiceFile(buffer.getChannelData(0))
           cancelVoice()
+          if (pointer != null) sendVoice(file)
+          else pendingFile.value = file
         } catch (err) {
-          fail(err.message === '录音至少需要 0.5 秒' ? err.message : '录音无法处理，请重新录制')
+          fail(err.message === '录音至少需要 1 秒' ? err.message : '录音无法处理，请重新录制')
         }
       }
       recorder.start()
       recording.value = '录音中'
       seconds.value = 0
-      const start = performance.now()
-      s.timer = setInterval(() => { seconds.value = Math.floor((performance.now() - start) / 1000) }, 250)
+      s.start = performance.now()
+      s.timer = setInterval(() => {
+        seconds.value = Math.min(60, Math.floor((performance.now() - s.start) / 1000))
+        update?.()
+      }, update ? 60 : 250)
       s.timeout = setTimeout(stopRecording, 60000)
     } catch (err) {
       fail(err.name === 'NotAllowedError' ? '请允许麦克风权限后重试' : '无法录音，请检查麦克风及浏览器支持')
     }
   }
 
-  return { recording, seconds, playing, startRecording, stopRecording, cancelVoice, playVoice, stopAudio }
+  return { recording, seconds, playing, audible, startRecording, stopRecording, cancelVoice, playVoice, stopAudio,
+    beginHold, moveHold, endHold, lostHold, cancelling, levels, holding }
 }

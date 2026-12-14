@@ -60,6 +60,17 @@ public class PrivateMessage {
 
     private Long attachmentSize;
 
+    @JsonIgnore
+    @Column(nullable = false)
+    private boolean voiceListened;
+
+    @JsonIgnore
+    @Column(length = 36)
+    private String thumbnailKey;
+
+    @JsonIgnore
+    private Long thumbnailSize;
+
     @PrePersist
     public void prePersist() {
         if (messageType == null) {

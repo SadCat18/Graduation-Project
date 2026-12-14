@@ -5,7 +5,7 @@ const AI_REQUEST_TIMEOUT = 60000
 
 async function privateBlob(path, { contentType, size }, kind, signal) {
   const type = kind === 'voice' ? 'audio/wav'
-    : kind === 'image' || kind === 'video' ? contentType : 'application/octet-stream'
+    : kind === 'image' || kind === 'video' || kind === 'thumbnail' ? contentType : 'application/octet-stream'
   if (kind === 'video' && !['video/mp4', 'video/quicktime', 'video/webm'].includes(type)) {
     throw new Error('视频格式不支持')
   }
@@ -20,7 +20,7 @@ async function privateBlob(path, { contentType, size }, kind, signal) {
     throw new Error('附件不可用')
   }
   const blob = await response.blob()
-  if (!blob.size || blob.size !== size || token !== getToken()) throw new Error('附件不可用')
+  if (!blob.size || (kind === 'thumbnail' ? blob.size > 262144 : blob.size !== size) || token !== getToken()) throw new Error('附件不可用')
   return blob
 }
 
@@ -141,12 +141,18 @@ export const api = {
   privateConversations: (params) => http.get('/api/messages/conversations', { params }),
   privateMessages: (conversationId, params) => http.get(`/api/messages/conversations/${conversationId}/messages`, { params }),
   sendPrivateMessage: (conversationId, data) => http.post(`/api/messages/conversations/${conversationId}/send`, data),
-  sendPrivateAttachment(conversationId, file, replyToMessageId) {
+  sendPrivateAttachment(conversationId, file, replyToMessageId, thumbnail) {
     const body = new FormData()
     body.append('file', file)
+    if (thumbnail) body.append('thumbnail', thumbnail, 'thumbnail.jpg')
     if (replyToMessageId) body.append('replyToMessageId', String(replyToMessageId))
     return http.post(`/api/messages/conversations/${conversationId}/send`, body, { timeout: 120000 })
   },
+  listenPrivateVoice: ({ conversationId, messageId }) =>
+    http.post(`/api/messages/conversations/${conversationId}/messages/${messageId}/listened`),
+  videoThumbnail: ({ conversationId, messageId }, signal) =>
+    privateBlob(`/api/messages/conversations/${conversationId}/messages/${messageId}/thumbnail`,
+      { contentType: 'image/jpeg' }, 'thumbnail', signal),
   privateAttachment({ conversationId, messageId, messageType, attachment }, signal) {
     return privateBlob(`/api/messages/conversations/${conversationId}/messages/${messageId}/attachment`,
       attachment, messageType, signal)

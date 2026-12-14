@@ -1,7 +1,8 @@
 <template>
-  <button type="button" class="video-open" :disabled="disabled" @click="open">
-    <span>{{ file ? '预览视频' : '播放视频' }}</span>
-    <small>{{ name }}</small>
+  <button ref="tile" type="button" class="video-open" :class="{ compact: file }" :aria-label="(file ? '预览视频 ' : '播放视频 ') + name" :disabled="disabled" @click="open">
+    <img v-if="cover" :src="cover" alt="" :class="{ loading: !ready }" @load="ready = true; emit('resize')" @error="clearCover" />
+    <small v-else>{{ name }}</small>
+    <span aria-hidden="true">▶</span>
   </button>
   <dialog ref="viewer" class="video-viewer" aria-label="视频预览" @click.self="viewer.close()" @close="release">
     <header>
@@ -16,12 +17,48 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { videoThumbnail } from '../utils/videoThumbnail'
 import { api } from '../api'
 
-const props = defineProps({ file: File, message: Object, disabled: Boolean })
-const emit = defineEmits(['open'])
+const props = defineProps({ file: File, message: Object, disabled: Boolean, signal: AbortSignal })
+const emit = defineEmits(['open', 'resize'])
+const ready = ref(false)
 const name = computed(() => props.file?.name || props.message.attachment.fileName)
+const tile = ref(null)
+const cover = ref('')
+const loading = new AbortController()
+let observer
+
+function clearCover() {
+  if (cover.value) URL.revokeObjectURL(cover.value)
+  cover.value = ''
+}
+
+onMounted(() => {
+  const local = props.file || props.message.file
+  async function loadCover() {
+    try {
+      const blob = await (local ? videoThumbnail(local, props.signal) : api.videoThumbnail(props.message, loading.signal))
+      if (blob && !loading.signal.aborted) cover.value = URL.createObjectURL(blob)
+    } catch { /* Original stays playable without a thumbnail. */ }
+  }
+  if (local) loadCover()
+  else if (props.message.hasThumbnail) {
+    observer = new IntersectionObserver(entries => {
+      if (!entries.some(entry => entry.isIntersecting)) return
+      observer.disconnect()
+      loadCover()
+    })
+    observer.observe(tile.value)
+  }
+})
+onBeforeUnmount(() => {
+  observer?.disconnect()
+  loading.abort()
+  clearCover()
+})
+
 const viewer = ref(null)
 const player = ref(null)
 const url = ref('')
@@ -59,20 +96,37 @@ onBeforeUnmount(release)
 
 <style scoped>
 .video-open {
+  position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  min-width: 0;
+  place-items: center;
+  width: min(220px, 53vw);
   max-width: 100%;
-  padding: 4px;
-  color: inherit;
-  background: transparent;
-  box-shadow: none;
-  border: none;
-  text-align: left;
-  font-size: 14px;
+  min-height: 106px;
+  padding: 0;
+  overflow: hidden;
+  background: #17202d;
+  border: 0;
+  border-radius: 10px;
+  color: white;
 }
-.video-open span::before { content: '▶ '; }
-small { font-size: 12px; opacity: .8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.video-open img.loading { position: absolute; visibility: hidden; }
+.video-open img { display: block; width: 100%; max-height: min(280px, 42vh); object-fit: cover; }
+.video-open span {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  background: #0009;
+  color: white;
+  font-size: 17px;
+}
+.video-open small { align-self: end; max-width: 100%; padding: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.video-open.compact { width: 76px; min-height: 54px; height: 54px; }
+.compact img { height: 54px; }
+.compact span { width: 30px; height: 30px; font-size: 13px; }
+.compact small { font-size: 10px; padding: 0; }
 .video-viewer {
   inset: 0;
   width: 100%;

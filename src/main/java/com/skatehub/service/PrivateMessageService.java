@@ -164,12 +164,13 @@ public class PrivateMessageService {
 
     @Transactional
     public PrivateMessageSendResponse sendAttachment(CurrentUser currentUser, Long conversationId,
-                                                     MultipartFile file, Long replyToMessageId) {
+                                                     MultipartFile file, MultipartFile thumbnail, Long replyToMessageId) {
         Long currentKey = participantKey(currentUser);
         PrivateConversation conversation = requireParticipant(conversationId, currentKey);
         PrivateMessage message = new PrivateMessage();
         PrivateMessage original = requireOriginal(conversationId, replyToMessageId);
         storage.store(file, message);
+        if (thumbnail != null) storage.storeThumbnail(thumbnail, message);
         return persistMessage(conversation, currentKey, message, original);
     }
 
@@ -188,9 +189,21 @@ public class PrivateMessageService {
                 .orElseThrow(() -> new BizException("图片不可用"));
     }
 
+    @Transactional
+    public void markListened(CurrentUser user, Long conversationId, Long messageId) {
+        Long key = participantKey(user);
+        requireParticipant(conversationId, key);
+        if (messageRepository.markVoiceListened(conversationId, messageId, key) == 0) {
+            messageRepository.findByConversationIdAndMessageId(conversationId, messageId)
+                    .filter(m -> key.equals(m.getReceiverId()) && "voice".equals(m.getMessageType())
+                            && "NORMAL".equals(m.getStatus()) && m.isVoiceListened())
+                    .orElseThrow(() -> new BizException("语音消息不可用"));
+        }
+    }
+
     public record Attachment(FileSystemResource resource, String name, String type) {}
 
-    public Attachment attachment(CurrentUser currentUser, Long conversationId, Long messageId) {
+    public Attachment attachment(CurrentUser currentUser, Long conversationId, Long messageId, boolean thumbnail) {
         Long userId = participantKey(currentUser);
         PrivateConversation conversation = conversationRepository.findById(conversationId).orElse(null);
         if (userId < 0 && (conversation == null || !participates(conversation, userId))) {
@@ -202,6 +215,11 @@ public class PrivateMessageService {
         return messageRepository.findByConversationIdAndMessageId(conversationId, messageId)
                 .filter(m -> "NORMAL".equals(m.getStatus()) && m.getAttachmentKey() != null)
                 .map(m -> {
+                    if (thumbnail) {
+                        if (!"video".equals(m.getMessageType())) return null;
+                        var preview = storage.open(m.getThumbnailKey(), "image/jpeg", m.getThumbnailSize());
+                        return preview == null ? null : new Attachment(preview, "thumbnail.jpg", "image/jpeg");
+                    }
                     FileSystemResource resource = storage.open(m);
                     return resource == null ? null : new Attachment(resource, m.getAttachmentName(), m.getAttachmentType());
                 }).orElse(null);
@@ -281,6 +299,9 @@ public class PrivateMessageService {
                 .replyTo(message.getReplyToMessageId() == null ? null : replySummary(original, currentKey))
                 .attachment(message.getAttachmentKey() == null ? null : new PrivateAttachmentView(
                         message.getAttachmentName(), message.getAttachmentType(), message.getAttachmentSize()))
+                .voiceListened("voice".equals(message.getMessageType()) && currentKey.equals(message.getReceiverId())
+                        ? message.isVoiceListened() : null)
+                .hasThumbnail("video".equals(message.getMessageType()) ? message.getThumbnailKey() != null : null)
                 .readStatus(message.getReadStatus())
                 .status(message.getStatus())
                 .createTime(message.getCreateTime())
