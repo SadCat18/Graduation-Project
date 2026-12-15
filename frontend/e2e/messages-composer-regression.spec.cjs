@@ -41,7 +41,7 @@ async function mockThread(page, viewport) {
     if (!url.pathname.startsWith('/api/')) return route.continue()
     let data
     if (url.pathname === '/api/user/profile') data = { userId: 7 }
-    else if (url.pathname === '/api/messages/conversations') data = { list: [{ conversationId: 1, otherUserId: 9, otherUsername: '测试会话', lastMessageTime: history.at(-1).createTime, lastMessageContent: history.at(-1).content }], total: 1, totalPages: 1 }
+    else if (url.pathname === '/api/messages/conversations') data = { list: [{ conversationId: 1, otherUserId: 9, otherRole: 'USER', otherUsername: '测试会话', lastMessageTime: history.at(-1).createTime, lastMessageContent: history.at(-1).content }], total: 1, totalPages: 1 }
     else if (url.pathname === thread + '/messages') {
       const before = Number(url.searchParams.get('beforeMessageId')) || Infinity
       const list = history.filter(item => item.messageId < before).slice(-30)
@@ -419,12 +419,34 @@ for (const width of [1440, 390]) test(`admin and user sharing ID 7 exchange priv
   await send('管理员来信')
   await switchRole('USER')
   await page.goto('/messages')
+  const card = page.getByRole('dialog', { name: '头像资料' })
+  await page.locator('.conversation-avatar').click()
+  await expect(card.getByRole('heading')).toHaveText('管理员')
+  await expect(card.locator('a')).toHaveCount(0)
+  await expect(card.locator('img')).toHaveAttribute('src', adminAvatar)
+  await card.getByLabel('放大头像').click()
+  await card.getByLabel('返回资料').click()
+  await card.getByLabel('关闭资料').click()
+  await expect(page).toHaveURL(/messages$/)
+  expect(reads).toEqual([])
   await page.locator('.conversation-item').click()
   await expect(page.locator('.thread-identity h2')).toHaveText('管理员')
   await expect(page.locator('.message-row:not(.mine)')).toContainText('管理员来信')
   await expect.poll(() => reads).toEqual([['USER', 1]])
   await send('用户回复')
   await checkAvatars(userAvatar, adminAvatar)
+  await page.locator('.mine .message-avatar').click()
+  await expect(card.getByRole('link')).toHaveAttribute('href', '/profile')
+  await expect(card.locator('img')).toHaveAttribute('src', userAvatar)
+  await card.getByLabel('放大头像').click()
+  await expect(card.getByLabel('缩小头像')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+  await page.locator('.message-row:not(.mine) .message-avatar').click()
+  await expect(card.getByRole('heading')).toHaveText('管理员')
+  await expect(card.locator('a')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  expect(paths).not.toContain('USER/api/public/users/7')
   await switchRole('ADMIN')
   await page.goto('/messages/12')
   await expect(page.locator('.mine .message-meta em')).toHaveText('已读')
@@ -1096,4 +1118,79 @@ test('two active chats preserve decoded avatars, rows, draft and scroll without 
   }
   expect(profiles).toEqual([1, 1])
   await phone.close()
+})
+
+test.describe('chat avatar card', () => {
+  test.use({ hasTouch: true })
+  for (const width of [390, 1440]) test('public profile and zoom at ' + width, async ({ page }, info) => {
+    const { unexpected } = await mockThread(page, { width, height: 844 })
+    await page.addInitScript(dark => localStorage.setItem('skatehub.color-mode', dark ? 'dark' : 'light'), width > 400)
+    const avatar = '/stickers/skateboard.png'
+    let requests = 0
+    let release
+    const pending = new Promise(resolve => { release = resolve })
+    await page.route('**/api/public/users/9', async route => {
+      const attempt = ++requests
+      if (attempt === 1) await pending
+      if (attempt === 2) return route.fulfill({ json: { code: 400, message: '失败' } })
+      return route.fulfill({ json: { code: 200, data: {
+        userId: 9, username: attempt === 1 ? '过期' : '林小满', skateStyle: '街式滑板',
+        bio: '周末在江边练习，最近在学尖翻。', phone: '不应出现', avatar
+      } } })
+    })
+    await page.goto('/messages/1')
+    const editor = page.locator('.composer textarea')
+    await expect(page.locator('.message-row')).toHaveCount(30)
+    await editor.fill('未发送的草稿')
+    const scroll = page.locator('.message-scroll')
+    const top = await scroll.evaluate(el => (el.scrollTop = 430))
+    const trigger = page.locator('.thread-header .avatar-wrap')
+    const card = page.getByRole('dialog', { name: '头像资料' })
+    expect(requests).toBe(0)
+    await trigger.tap()
+    await expect(card).toContainText('正在加载')
+    await expect.poll(() => requests).toBe(1)
+    await page.keyboard.press('Escape')
+    await expect(trigger).toBeFocused()
+    await trigger.press('Enter')
+    await expect(card).toContainText('暂时无法加载')
+    await expect(card.locator('img')).toHaveAttribute('src', '/fallback/avatar.svg')
+    const response = page.waitForResponse('**/api/public/users/9')
+    release()
+    await response
+    await expect(card).not.toContainText('过期')
+    await card.getByLabel('关闭资料').click()
+    await trigger.tap()
+    await expect(card).toContainText('林小满')
+    await expect(card).toContainText('街式滑板')
+    await expect(card).not.toContainText('不应出现')
+    await expect(card.getByRole('link')).toHaveAttribute('href', '/users/9')
+    await expect(card.getByRole('link')).toHaveAttribute('target', '_blank')
+    await card.locator('img').evaluate(img => img.decode())
+    await page.screenshot({ path: info.outputPath('contact.png') })
+    await card.getByLabel('放大头像').tap()
+    const zoom = card.getByLabel('缩小头像')
+    await expect(zoom).toBeVisible()
+    expect(await zoom.evaluate(button => {
+      const box = button.getBoundingClientRect()
+      const dialog = button.closest('dialog').getBoundingClientRect()
+      return box.width > 250 && box.left >= Math.max(0, dialog.left) && box.right <= Math.min(innerWidth, dialog.right)
+        && box.top >= Math.max(0, dialog.top) && box.bottom <= Math.min(innerHeight, dialog.bottom)
+    })).toBe(true)
+    await page.screenshot({ path: info.outputPath('zoom.png') })
+    await page.keyboard.press('Escape')
+    await expect(card.getByLabel('放大头像')).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(trigger).toBeFocused()
+    await expect(editor).toHaveValue('未发送的草稿')
+    expect(await scroll.evaluate(el => el.scrollTop)).toBe(top)
+    expect(unexpected).toEqual([])
+    await trigger.tap()
+    await expect(card).toBeVisible()
+    await page.evaluate(() => {
+      localStorage.setItem('skate_token', 'other-fixture')
+      window.dispatchEvent(new StorageEvent('storage', { key: 'skate_token' }))
+    })
+    await expect(card).toHaveCount(0)
+  })
 })

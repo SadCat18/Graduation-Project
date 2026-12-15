@@ -108,7 +108,7 @@ test('user logs in, opens private messages, and sends a message', async ({ page 
   })
 
   await page.locator('header').getByRole('link', { name: /私信/ }).click()
-  await page.getByRole('button', { name: /小林/ }).click()
+  await page.locator('button.conversation-item').filter({ hasText: /小林/ }).click()
   await expect(page.getByText('今晚去刷街吗？')).toBeVisible()
 
   await page.getByPlaceholder('输入消息...').fill('收到，七点见')

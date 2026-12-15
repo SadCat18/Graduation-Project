@@ -93,6 +93,22 @@ class PrivateMessageServiceTest {
     }
 
     @Test
+    void summaryKeepsTheEntireTwoHundredthCodePoint() {
+        // H2 VARCHAR counts UTF-16 units. Verify the MySQL character boundary before JDBC binding.
+        PrivateConversation chat = conversation(5L, 2L, 9L);
+        when(conversationRepository.findById(5L)).thenReturn(Optional.of(chat));
+        when(messageRepository.save(any(PrivateMessage.class))).thenAnswer(i -> i.getArgument(0));
+        for (String text : List.of("中".repeat(199)+"🛌", "中".repeat(199)+"🛌尾", "🛌".repeat(201))) {
+            var request = new MessageSendRequest();
+            request.setContent(text);
+            var sent = service.sendMessage(currentUser, 5L, request);
+            assertThat(sent.getMessage().getContent()).isEqualTo(text);
+            assertThat(chat.getLastMessageContent()).isEqualTo(
+                    text.startsWith("中") ? "中".repeat(199)+"🛌" : "🛌".repeat(200));
+        }
+    }
+
+    @Test
     void unreadCountCountsMessagesReceivedByCurrentUser() {
         when(messageRepository.countByReceiverIdAndReadStatus(9L, "0")).thenReturn(4L);
 

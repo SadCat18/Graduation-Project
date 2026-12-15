@@ -107,7 +107,7 @@ test('captures the populated desktop private-message design', async ({ page }) =
 
   const search = page.getByPlaceholder('搜索会话')
   await search.fill('阿')
-  await expect(page.getByRole('button', { name: /阿K/ })).toBeVisible()
+  await expect(page.locator('button.conversation-item').filter({ hasText: /阿K/ })).toBeVisible()
   await search.fill('')
 
   const composer = page.getByPlaceholder('输入消息...')
