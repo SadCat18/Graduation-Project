@@ -979,3 +979,100 @@ for (const width of [390, 1440]) test('private video capture and playback at ' +
   await expect(page.locator('dialog[open]')).toHaveCount(0)
   expect(await page.evaluate(src => fetch(src).then(() => true, () => false), lastUrl)).toBe(false)
 })
+
+test('two active chats preserve decoded avatars, rows, draft and scroll without flashing', async ({ page, browser }, info) => {
+  const phone = await browser.newPage()
+  const clients = [page, phone]
+  const photos = ['/stickers/skateboard.png', '/stickers/thumbs_up.png']
+  const profiles = [0, 0]
+  const histories = []
+  const row = (client, id) => client.locator('[data-message-id="' + id + '"]')
+  const editor = client => client.locator('.composer textarea')
+  let release
+  const firstPoll = new Promise(resolve => { release = resolve })
+  let next = 60
+  for (const [i, client] of clients.entries()) {
+    const { history, thread } = await mockThread(client, { width: i ? 390 : 1440, height: 844 })
+    histories.push(history)
+    await client.emulateMedia({ reducedMotion: 'no-preference' })
+    if (i) await client.addInitScript(() => localStorage.setItem('skatehub.color-mode', 'dark'))
+    const ok = (route, data) => route.fulfill({ json: { code: 200, data } })
+    await client.route('**/api/user/profile', route => {
+      profiles[i]++
+      return ok(route, { userId: 7, avatar: photos[i] })
+    })
+    await client.route('**/api/messages/conversations?*', route => ok(route, { list: [{
+      conversationId: 1, otherUserId: 9, otherUsername: i ? '阿青' : '小林', otherAvatar: photos[1 - i],
+      lastMessageTime: history.at(-1).createTime, lastMessageContent: history.at(-1).content
+    }], total: 1, totalPages: 1 }))
+    await client.route('**' + thread + '/send', async route => {
+      const messageId = ++next
+      const content = route.request().postDataJSON().content
+      for (const [k, list] of histories.entries()) list.push({
+        ...list[59], messageId, mine: i === k, senderId: k === i ? 7 : 9, receiverId: k === i ? 9 : 7, content
+      })
+      const message = history.at(-1)
+      if (messageId === 61) await firstPoll
+      return ok(route, { message })
+    })
+    await client.goto(i ? page.url() : '/messages/1')
+    await expect(row(client, 60)).toBeVisible()
+    await expect.poll(() => client.locator('.message-scroll').evaluate(el => getComputedStyle(el).opacity)).toBe('1')
+    await client.evaluate(() => {
+      window.chatRoot = document.querySelector('.messages-page')
+      window.oldRows = [...document.querySelectorAll('.message-row')].slice(-8)
+      window.flashes = 0
+      const inspect = () => {
+        if (window.oldRows.some(node => !node.isConnected || getComputedStyle(node).opacity !== '1')) window.flashes++
+        requestAnimationFrame(inspect)
+      }
+      inspect()
+    })
+  }
+  const polled = page.waitForResponse(r => r.url().includes('/1/messages?') && next === 61)
+  await editor(page).fill('周末去练板吗？')
+  await editor(page).press('Enter')
+  await page.evaluate(() => { window.pending = document.querySelector('.message-row:last-child') })
+  await editor(page).fill('先留着这段草稿')
+  await polled
+  await expect(row(phone, 61)).toContainText('周末去练板吗？')
+  await expect(page.getByText('周末去练板吗？', { exact: true }).and(page.locator('.message-bubble p'))).toHaveCount(1)
+  release()
+  await expect(row(page, 61)).toBeVisible()
+  expect(await row(page, 61).evaluate(el => el === window.pending)).toBe(true)
+  await editor(phone).fill('好，老地方见！')
+  await phone.getByRole('button', { name: '发送', exact: true }).click()
+  await expect(row(page, 62)).toContainText('好，老地方见！')
+  await expect(editor(page)).toHaveValue('先留着这段草稿')
+  for (const [i, client] of clients.entries()) {
+    await expect(editor(client)).toBeFocused()
+    for (const id of [61, 62]) {
+      const photo = row(client, id).locator('.message-avatar')
+      await expect(photo).toHaveAttribute('src', photos[id - 61])
+      await photo.evaluate(img => img.decode())
+      await expect(photo).toBeInViewport({ ratio: 1 })
+      expect(await row(client, id).evaluate(el => {
+        const avatar = el.querySelector('img').getBoundingClientRect()
+        const bubble = el.querySelector('.message-bubble').getBoundingClientRect()
+        return el.classList.contains('mine') ? avatar.left >= bubble.right : avatar.right <= bubble.left
+      })).toBe(true)
+    }
+    await client.screenshot({ path: info.outputPath(i ? 'phone.png' : 'desktop.png') })
+  }
+  const scroll = page.locator('.message-scroll')
+  await scroll.evaluate(el => { el.scrollTop = 240 })
+  const top = await scroll.evaluate(el => el.scrollTop)
+  photos[1] = '/stickers/red_heart.png'
+  await editor(phone).fill('下午两点')
+  await editor(phone).press('Enter')
+  await expect(row(page, 63)).toContainText('下午两点')
+  expect(await scroll.evaluate(el => el.scrollTop)).toBe(top)
+  await expect(editor(page)).toHaveValue('先留着这段草稿')
+  await expect(row(page, 62).locator('img')).toHaveAttribute('src', photos[1], { timeout: 11000 })
+  for (const client of clients) {
+    expect(await client.evaluate(() => window.chatRoot === document.querySelector('.messages-page') &&
+      window.flashes === 0 && document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  }
+  expect(profiles).toEqual([1, 1])
+  await phone.close()
+})

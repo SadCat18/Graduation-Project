@@ -1,5 +1,5 @@
 <template>
-  <section ref="pageRoot" class="messages-page">
+  <section ref="pageRoot" class="messages-page" @pointerdown="markActive" @keydown="markActive">
     <div class="messages-layout" :class="{ 'has-thread': selectedConversationId }">
       <aside ref="conversationList" class="conversation-list" aria-label="私信会话列表">
         <header class="messages-header">
@@ -59,7 +59,7 @@
           @click="selectConversation(conversation.conversationId)"
         >
           <span class="avatar-wrap">
-            <img class="conversation-avatar" :src="avatarFor(conversation)" alt="" />
+            <img class="conversation-avatar" :src="avatarFor(conversation)" alt="" @error="fallbackAvatar" />
             <i v-if="conversation.unreadCount" aria-hidden="true"></i>
           </span>
           <span class="conversation-copy">
@@ -96,7 +96,7 @@
             <button class="thread-back icon-button" type="button" aria-label="返回会话列表" @click="router.push('/messages')">
               <AppIcon name="arrow-left" :size="16" />
             </button>
-            <img class="thread-avatar" :src="avatarFor(activeConversation)" alt="" />
+            <img class="thread-avatar" :src="avatarFor(activeConversation)" alt="" @error="fallbackAvatar" />
             <div class="thread-identity">
               <h2>{{ activeConversation?.otherUsername || '私信会话' }}</h2>
               <p>{{ activeConversation?.lastMessageTime ? `最近消息 ${formatConversationTime(activeConversation.lastMessageTime)}` : '开始新的对话' }}</p>
@@ -137,7 +137,7 @@
                   class="message-row"
                   :class="{ mine: isMine(message), failed: message.deliveryStatus === 'failed' }"
                 >
-                  <img v-if="!isMine(message)" class="message-avatar" :src="avatarFor(activeConversation)" alt="" />
+                  <img class="message-avatar" :src="isMine(message) ? myAvatar : avatarFor(activeConversation)" alt="" @error="fallbackAvatar" />
                   <div class="message-stack">
                     <div class="message-bubble">
                       <blockquote v-if="message.replyTo" class="quote">{{ quoteText(message.replyTo) }}</blockquote>
@@ -278,7 +278,7 @@
                 <b>{{ remainingChars }} / 1000</b>
               </span>
             </div>
-            <button v-show="!recording && (!mobile || showSend)" ref="sendButton" class="btn-primary" type="submit" :disabled="sendDisabled">
+            <button v-show="!recording && (!mobile || showSend)" ref="sendButton" @mousedown.prevent class="btn-primary" type="submit" :disabled="sendDisabled">
               {{ sendingMessage ? '发送中...' : isVoice(pendingFile) ? '发语音' : pendingVideo ? '发视频' : pendingFile ? '发附件' : '发送' }}
             </button>
           </form>
@@ -305,10 +305,20 @@ import { normalizeMediaUrl } from '../utils/url'
 
 const route = useRoute()
 const router = useRouter()
-const defaultAvatar = 'https://api.dicebear.com/7.x/thumbs/svg?seed=skatehub-message'
+const defaultAvatar = '/fallback/avatar.svg'
+const myAvatar = ref(defaultAvatar)
+let profileSequence = 0
+function fallbackAvatar(event) {
+  const img = event.currentTarget
+  if (img.getAttribute('src') !== defaultAvatar) img.src = defaultAvatar
+}
 const MESSAGE_PAGE_SIZE = 30
 const CONVERSATION_PAGE_SIZE = 20
 const POLL_INTERVAL_MS = 10000
+const ACTIVE_INTERVAL_MS = 2500
+let pendingReceipt = 0
+let lastActivity = Date.now()
+function markActive() { lastActivity = Date.now() }
 
 const conversations = ref([])
 const messages = ref([])
@@ -404,10 +414,11 @@ const voiceSeconds = file => Math.ceil((file.size - 44) / 32000)
 
 function captureThread() { return { id: selectedConversationId.value, epoch: threadEpoch } }
 function isCurrentThread(context) {
-  return !disposed && context.epoch === threadEpoch && context.id === selectedConversationId.value
+  return !disposed && ownerToken === getToken() && context.epoch === threadEpoch && context.id === selectedConversationId.value
 }
 let media = new AbortController()
 function changeThread(id) {
+  markActive()
   voiceMode.value = false
   media.abort()
   media = new AbortController()
@@ -422,7 +433,7 @@ function changeThread(id) {
   savingSticker.value = false
   ++threadEpoch
   ++messageLoadSequence
-  syncedThrough = confirmedReadId = readingThrough = 0
+  pendingReceipt = syncedThrough = confirmedReadId = readingThrough = 0
   olderError.value = ''
   selectedConversationId.value = id
   messages.value = []
@@ -628,7 +639,7 @@ function formatConversationTime(value) {
 }
 
 function avatarFor(conversation) {
-  return normalizeMediaUrl(conversation?.otherAvatar) || defaultAvatar
+  return conversation?.otherRole === 'ADMIN' ? defaultAvatar : normalizeMediaUrl(conversation?.otherAvatar) || defaultAvatar
 }
 
 function prefersReducedMotion() {
@@ -661,28 +672,6 @@ function animateThreadSwitch() {
     scopedElements('.thread-header, .message-scroll, .composer'),
     { y: 10, opacity: 0 },
     { y: 0, opacity: 1, duration: 0.24, stagger: 0.045, ease: 'power2.out', overwrite: 'auto' }
-  )
-}
-
-function animateRecentMessages() {
-  if (prefersReducedMotion()) return
-  const recentMessages = scopedElements('.message-row').slice(-12)
-  if (!recentMessages.length) return
-  gsap.fromTo(
-    recentMessages,
-    { y: 12, scale: 0.985, opacity: 0 },
-    { y: 0, scale: 1, opacity: 1, duration: 0.22, stagger: 0.025, ease: 'power2.out', overwrite: 'auto' }
-  )
-}
-
-function animateUnreadBadges() {
-  if (prefersReducedMotion()) return
-  const badges = scopedElements('.unread-dot')
-  if (!badges.length) return
-  gsap.fromTo(
-    badges,
-    { scale: 0.75, opacity: 0.45 },
-    { scale: 1, opacity: 1, duration: 0.22, ease: 'back.out(2)', overwrite: 'auto' }
   )
 }
 
@@ -788,12 +777,15 @@ function handleMessageScroll() {
 }
 
 async function loadCurrentUser() {
+  const request = ++profileSequence
   if (getRole() === 'ADMIN') return
   try {
     const user = await api.profile()
-    if (!disposed) currentUserId.value = user?.userId ?? null
-  } catch (_) {
-    if (!disposed) currentUserId.value = null
+    if (disposed || request !== profileSequence || ownerToken !== getToken()) return
+    currentUserId.value = user?.userId ?? null
+    myAvatar.value = normalizeMediaUrl(user?.avatar) || defaultAvatar
+  } catch {
+    // Keep the last known identity on transient failures.
   }
 }
 
@@ -818,7 +810,6 @@ async function refreshConversations(options = {}) {
     : result.list
   await nextTick()
   if (!current()) return false
-  animateUnreadBadges()
   return true
 }
 
@@ -918,7 +909,7 @@ async function loadMessages(conversationId) {
     const page = normalizeMessagePage(await api.privateMessages(normalizedId, { size: MESSAGE_PAGE_SIZE }))
     if (!current()) return
     // A manual refresh must not discard a pending upload or its retry File.
-    messages.value = [...page.list, ...messages.value.filter(item => item.file)]
+    messages.value = [...page.list, ...messages.value.filter(item => !item.messageId && item.clientId)]
     syncedThrough = Number(page.list.at(-1)?.messageId) || 0
     nextBeforeMessageId.value = page.nextBeforeMessageId
     hasMoreMessages.value = page.hasMore
@@ -933,7 +924,6 @@ async function loadMessages(conversationId) {
   await markVisibleMessagesRead(context, current)
   if (!current()) return
   animateThreadSwitch()
-  animateRecentMessages()
   await refreshThreadSummary(current)
 }
 
@@ -982,7 +972,7 @@ function buildOptimisticMessage(content, existingMessage = null) {
 async function sendOptimistic(content, existingMessage = null, file = existingMessage?.file) {
   const context = captureThread()
   const current = () => isCurrentThread(context)
-  editor.value?.focus()
+  const followSend = isNearBottom()
   const optimistic = buildOptimisticMessage(content, existingMessage), clientKey = optimistic.clientId
   if (!existingMessage) replyTo.value = null
   const replyToMessageId = optimistic.replyTo?.messageId
@@ -999,7 +989,8 @@ async function sendOptimistic(content, existingMessage = null, file = existingMe
   }
   if (existingMessage) messages.value = messages.value.map(item => item.clientId === clientKey ? optimistic : item)
   else messages.value.push(optimistic)
-  scrollToBottom(context)
+  if (followSend) scrollToBottom(context)
+  pendingReceipt = 0
   sendingMessage.value = true
   sendError.value = ''
   let sentMessage
@@ -1011,7 +1002,8 @@ async function sendOptimistic(content, existingMessage = null, file = existingMe
       ? await api.sendPrivateAttachment(context.id, file, replyToMessageId, ...(thumbnail ? [thumbnail] : []))
       : await api.sendPrivateMessage(context.id, replyToMessageId ? { content, replyToMessageId } : { content })
     if (!current()) return
-    sentMessage = { ...(result?.message || result), deliveryStatus: 'sent' }
+    sentMessage = { ...(result?.message || result), clientId: clientKey, deliveryStatus: 'sent' }
+    if (Number(sentMessage.messageId) <= pendingReceipt) sentMessage.readStatus = '1'
   } catch (error) {
     if (!current()) return
     sendingMessage.value = false
@@ -1034,15 +1026,13 @@ async function sendOptimistic(content, existingMessage = null, file = existingMe
   }
   const follow = isNearBottom()
   const polled = messages.value.find(item => item.messageId && String(item.messageId) === String(sentMessage.messageId))
-  if (polled) {
-    messages.value = messages.value.filter(item => item.clientId !== clientKey)
-    if (sentMessage.readStatus === '1') polled.readStatus = '1'
-  } else {
-    messages.value = messages.value.map(item => item.clientId === clientKey ? sentMessage : item)
-  }
+  if (polled?.readStatus === '1') sentMessage.readStatus = '1'
+  if (polled) messages.value.splice(messages.value.indexOf(polled), 1)
+  const index = messages.value.findIndex(item => item.clientId === clientKey)
+  if (index >= 0) messages.value.splice(index, 1, sentMessage)
+  else messages.value.push(sentMessage)
   if (follow) await scrollToBottom(context)
   if (current()) await refreshThreadSummary(current)
-  if (current()) animateRecentMessages()
 }
 
 async function sendMessage() {
@@ -1062,18 +1052,25 @@ async function retryMessage(message) {
   await sendOptimistic(message.content, message)
 }
 
-async function pollForUpdates() {
+async function pollForUpdates(summary = true) {
   today.value = messageTime(new Date().toISOString()).date
   if (disposed || document.hidden || loadingMessages.value || loadingConversations.value || pollInFlight) return
   const context = captureThread(), load = messageLoadSequence
   const current = () => isCurrentThread(context) && load === messageLoadSequence
   pollInFlight = true
   try {
-    if (!await refreshConversations({ guard: current }) || !current()) return
+    if (summary && !await refreshConversations({ guard: current })) return
+    if (!current()) return
     if (context.id) {
       const wasAtBottom = isNearBottom()
       const incoming = await pollMessages(context.id, current)
       if (!current() || !incoming || document.hidden) return
+      // A poll can see our new ID before POST returns. Do not render it twice or cross the gap.
+      if (sendingMessage.value && incoming.some(item => Number(item.messageId) > syncedThrough &&
+        isMine(item) && !messages.value.some(row => row.messageId === item.messageId))) {
+        pendingReceipt = Math.max(pendingReceipt, applyReceipts(incoming))
+        return
+      }
       const follow = wasAtBottom && isNearBottom()
       const added = mergeMessages(incoming)
       syncedThrough = Math.max(syncedThrough, Number(incoming.at(-1)?.messageId) || 0)
@@ -1088,9 +1085,8 @@ async function pollForUpdates() {
       }
       const acknowledged = await markVisibleMessagesRead(context, current)
       if (!current()) return
-      if (added) animateRecentMessages()
-      if (acknowledged) await refreshThreadSummary(current)
-      if (current() && incoming.length) {
+      if (summary && acknowledged) await refreshThreadSummary(current)
+      if (summary && current() && incoming.length) {
         await refreshOlderReceipt(context.id, Number(incoming[0].messageId), lastReadId, current)
       }
     }
@@ -1107,7 +1103,14 @@ async function pollForUpdates() {
 
 function startPolling() {
   stopPolling()
-  pollTimer = window.setInterval(pollForUpdates, POLL_INTERVAL_MS)
+  markActive()
+  let lastSummary = Date.now()
+  pollTimer = window.setInterval(() => {
+    const summary = Date.now() - lastSummary >= POLL_INTERVAL_MS
+    if (!summary && (!selectedConversationId.value || Date.now() - lastActivity >= 60000)) return
+    if (summary) lastSummary = Date.now()
+    pollForUpdates(summary)
+  }, ACTIVE_INTERVAL_MS)
 }
 
 function stopPolling() {
@@ -1122,6 +1125,7 @@ function handleVisibilityChange() {
     cancelVoice()
     stopPolling()
   } else {
+    loadCurrentUser()
     startPolling()
     pollForUpdates()
   }
@@ -1142,14 +1146,21 @@ watch(
 function resetOnAccountChange() {
   if (ownerToken === getToken()) return
   ownerToken = getToken()
+  stopPolling()
   ++conversationLoadSequence
   ++conversationRequestSequence
   changeThread(null)
   drafts.clear()
   conversations.value = []
+  ++profileSequence
+  myAvatar.value = defaultAvatar
   currentUserId.value = null
   loadingConversations.value = false
-  if (ownerToken) router.replace('/messages')
+  if (ownerToken) {
+    router.replace('/messages')
+    loadCurrentUser()
+    if (!document.hidden) startPolling()
+  }
 }
 
 function fitKeyboard() {
@@ -1171,8 +1182,9 @@ onMounted(async () => {
   document.addEventListener('visibilitychange', handleVisibilityChange)
   window.addEventListener('storage', resetOnAccountChange)
   window.addEventListener(getAuthChangedEventName(), resetOnAccountChange)
+  const owner = ownerToken
   await loadCurrentUser()
-  if (disposed) return
+  if (disposed || ownerToken !== owner) return
   await loadConversations()
   await nextTick()
   if (disposed) return
@@ -1608,7 +1620,7 @@ onBeforeUnmount(() => {
 }
 
 .message-row.mine {
-  justify-content: flex-end;
+  flex-direction: row-reverse;
 }
 
 .message-avatar {
@@ -2036,7 +2048,7 @@ onBeforeUnmount(() => {
   }
   .message-row { gap: 7px; }
   .message-avatar { width: 30px; height: 30px; }
-  .message-stack { max-width: 82%; }
+  .message-stack { max-width: min(82%, calc(100% - 37px)); }
   .message-bubble { padding: 8px 12px; }
   .message-bubble p { font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; }
   .message-meta { margin: 0; gap: 5px; font-size: 11px; }

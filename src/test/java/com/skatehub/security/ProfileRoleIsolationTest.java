@@ -90,6 +90,19 @@ class ProfileRoleIsolationTest {
         assertThat(profile.has("password")).isFalse();
         assertThat(request(PUT, "user/profile", member, update, 200).has("password")).isFalse();
         assertThat(request(GET, "user/profile", member, null, 200).path("bio").asText()).isEqualTo("updated");
+        for (String gender : List.of("0", "1", "2", "男", "女")) {
+            String avatar = "/upload/images/20261215/avatar-" + gender + ".png";
+            var saved = request(PUT, "user/profile", member, Map.of("avatar", avatar, "gender", gender), 200);
+            assertThat(saved.path("avatar").asText()).isEqualTo(avatar);
+            var fresh = request(GET, "user/profile", member, null, 200);
+            assertThat(fresh.path("gender").asText()).isEqualTo(gender);
+            assertThat(fresh.path("avatar").asText()).isEqualTo(avatar);
+        }
+        var previous = users.findById(id).orElseThrow().getAvatar();
+        for (String invalid : List.of("3", "男女", "other")) {
+            request(PUT, "user/profile", member, Map.of("avatar", "/invalid.png", "gender", invalid), 400);
+            assertThat(users.findById(id).orElseThrow().getAvatar()).isEqualTo(previous);
+        }
         request(PUT, "user/password", member, change, 200);
         request(GET, "user/profile", member, null, 401);
         login.setPassword(change.get("newPassword"));

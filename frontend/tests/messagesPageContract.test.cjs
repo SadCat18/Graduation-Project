@@ -27,8 +27,9 @@ assertIncludes("import { gsap } from 'gsap'", 'MessagesPage must use GSAP for me
 assertIncludes('prefersReducedMotion', 'MessagesPage must respect reduced-motion preferences')
 assertIncludes('animatePageEnter', 'MessagesPage must animate the initial layout entrance')
 assertIncludes('animateThreadSwitch', 'MessagesPage must animate conversation switches')
-assertIncludes('animateRecentMessages', 'MessagesPage must animate recent message bubbles')
-assertIncludes('animateUnreadBadges', 'MessagesPage must animate unread badges')
+if (/animateRecentMessages|animateUnreadBadges/.test(source)) {
+  throw new Error('Message history and unread badges must not replay animations on refresh')
+}
 assertIncludes('animateSendPress', 'MessagesPage must animate send feedback')
 assertIncludes('selectConversation', 'MessagesPage must expose conversation selection')
 assertIncludes('sendMessage', 'MessagesPage must expose sending')

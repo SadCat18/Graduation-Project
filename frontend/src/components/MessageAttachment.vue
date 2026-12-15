@@ -27,7 +27,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
+import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { api } from '../api'
 
 const props = defineProps({ message: { type: Object, required: true } })
@@ -99,8 +99,8 @@ async function load() {
   }
 }
 
-onMounted(() => {
-  if (!image.value) return
+function observeImage() {
+  if (!image.value || observer) return
   observer = new IntersectionObserver(entries => {
     if (!preview.value) return
     visible = entries.at(-1).isIntersecting
@@ -108,7 +108,9 @@ onMounted(() => {
     else if (!viewer.value?.open) release()
   })
   observer.observe(preview.value)
-})
+}
+onMounted(observeImage)
+watch(image, observeImage, { flush: 'post' })
 onBeforeUnmount(() => {
   observer?.disconnect()
   viewer.value?.close()
