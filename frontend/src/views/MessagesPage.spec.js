@@ -8,6 +8,7 @@ const { route, router, api } = vi.hoisted(() => ({
   router: { push: vi.fn(), replace: vi.fn() },
   api: {
     profile: vi.fn(),
+    adminProfile: vi.fn(),
     privateConversations: vi.fn(),
     privateMessages: vi.fn(),
     readPrivateConversation: vi.fn(),
@@ -1033,12 +1034,14 @@ it('rejects a late profile avatar after an account change and never loads a user
     const late = deferred()
     api.profile.mockReturnValueOnce(late.promise)
     const wrapper = await mountPage()
+    api.adminProfile.mockResolvedValueOnce({ adminId: 7, avatar: '/upload/admin.png' })
     localStorage.setItem('skate_token', 'another-test')
     localStorage.setItem('skate_role', 'ADMIN')
     window.dispatchEvent(new Event('auth-changed'))
     late.resolve({ userId: 7, avatar: '/upload/old.png' })
     await flushPromises()
-    expect(wrapper.vm.myAvatar).toBe('/fallback/avatar.svg')
+    expect(api.adminProfile).toHaveBeenCalledOnce()
+    expect(wrapper.vm.myAvatar).toBe('/upload/admin.png')
     expect(wrapper.vm.currentUserId).toBeNull()
     expect(api.profile).toHaveBeenCalledOnce()
   } finally {

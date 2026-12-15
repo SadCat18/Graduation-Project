@@ -100,6 +100,14 @@ public class PrivateMessageService {
                 .toList();
         Map<Long, User> users = userRepository.findAllById(otherIds).stream()
                 .collect(Collectors.toMap(User::getUserId, Function.identity()));
+        List<Long> adminIds = conversations.stream()
+                .map(item -> otherUserId(item, currentKey))
+                .filter(key -> key < 0)
+                .map(key -> -key)
+                .distinct().toList();
+        Map<Long, String> adminAvatars = adminIds.isEmpty() ? Map.of()
+                : conversationRepository.findAdminAvatars(adminIds).stream()
+                        .collect(Collectors.toMap(a -> -a.getAdminId(), PrivateConversationRepository.AdminAvatar::getAvatar));
         List<Long> conversationIds = conversations.stream()
                 .map(PrivateConversation::getConversationId)
                 .toList();
@@ -115,6 +123,7 @@ public class PrivateMessageService {
                         item,
                         currentKey,
                         users.get(otherUserId(item, currentKey)),
+                        adminAvatars.get(otherUserId(item, currentKey)),
                         unreadCounts.getOrDefault(item.getConversationId(), 0L)))
                 .toList();
     }
@@ -254,14 +263,14 @@ public class PrivateMessageService {
     }
 
     private PrivateConversationView toConversationView(PrivateConversation conversation, Long currentKey,
-                                                       User other, long unreadCount) {
+                                                       User other, String adminAvatar, long unreadCount) {
         Long otherUserId = otherUserId(conversation, currentKey);
         return PrivateConversationView.builder()
                 .conversationId(conversation.getConversationId())
                 .otherUserId(Math.abs(otherUserId))
                 .otherRole(PrivateConversation.roleOf(otherUserId))
                 .otherUsername(otherUserId < 0 ? "管理员" : other == null ? "已注销用户" : other.getUsername())
-                .otherAvatar(other == null ? null : other.getAvatar())
+                .otherAvatar(otherUserId < 0 ? adminAvatar : other == null ? null : other.getAvatar())
                 .lastMessageContent(conversation.getLastMessageContent())
                 .lastMessageTime(conversation.getLastMessageTime())
                 .unreadCount(unreadCount)

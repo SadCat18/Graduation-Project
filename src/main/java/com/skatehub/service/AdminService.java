@@ -3,6 +3,8 @@ package com.skatehub.service;
 import com.skatehub.dao.*;
 import com.skatehub.pojo.*;
 import com.skatehub.pojo.admin.AdminCommentContextResponse;
+import com.skatehub.pojo.admin.AdminProfile;
+import com.skatehub.pojo.admin.AdminProfileUpdateRequest;
 import com.skatehub.pojo.admin.AdminCommentResponse;
 import com.skatehub.pojo.admin.AdminNewsResponse;
 import com.skatehub.pojo.admin.AdminPostDetailResponse;
@@ -24,7 +26,9 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
@@ -70,6 +74,24 @@ public class AdminService {
     private final CommunityBulletinRepository communityBulletinRepository;
     private final ReportRecordRepository reportRecordRepository;
     private final ProductAnalyticsService productAnalyticsService;
+
+    private Admin currentAdmin(CurrentUser current) {
+        if (!"ADMIN".equals(current.role())) throw new AccessDeniedException("仅管理员可访问");
+        return adminRepository.findById(current.id()).orElseThrow(() -> new BizException("管理员不存在"));
+    }
+
+    public AdminProfile profile(CurrentUser current) {
+        return AdminProfile.from(currentAdmin(current));
+    }
+
+    @Transactional
+    public AdminProfile updateProfile(CurrentUser current, AdminProfileUpdateRequest request) {
+        Admin admin = currentAdmin(current);
+        admin.setRealName(trimToNull(request.realName()));
+        admin.setPhone(trimToNull(request.phone()));
+        admin.setAvatar(trimToNull(request.avatar()));
+        return AdminProfile.from(admin);
+    }
 
     public PageResult<User> listUsers(Integer page, Integer size) {
         Page<User> result = userRepository.findAll(PageRequest.of(normalizePage(page), normalizeSize(size)));

@@ -28,6 +28,9 @@ public class Admin {
     @Column(length = 11)
     private String phone;
 
+    @Column(length = 255)
+    private String avatar;
+
     @Column(length = 1)
     private String role = "1";
 

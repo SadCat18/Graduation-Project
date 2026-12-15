@@ -106,11 +106,65 @@ class ProfileRoleIsolationTest {
         request(PUT, "user/password", member, change, 200);
         request(GET, "user/profile", member, null, 401);
         login.setPassword(change.get("newPassword"));
-        request(GET, "user/profile", auth.userLogin(login).getToken(), null, 200);
+        member = auth.userLogin(login).getToken();
+        request(GET, "user/profile", member, null, 200);
 
         var list = request(GET, "admin/users", manager, null, 200);
         assertThat(list.at("/list/0/userId").asLong()).isEqualTo(id);
         assertThat(list.at("/list/0").has("password")).isFalse();
         request(POST, "messages/conversations", manager, Map.of("targetUserId", id), 200);
+        verifyAdminProfile(id, manager, member, previous);
+    }
+
+    private void verifyAdminProfile(long id, String manager, String member, String userAvatar) {
+        String avatar = "/upload/images/20261215/0123456789abcdef0123456789abcdef.png";
+        String path = "admin/profile";
+        request(GET, path, null, null, 401);
+        request(GET, path, member, null, 403);
+        request(PUT, path, member, Map.of("avatar", avatar), 403);
+        var before = admins.findById(id).orElseThrow();
+        var saved = request(PUT, path, manager, Map.of("adminId", id + 1, "account", "changed",
+                "password", "changed", "role", "0", "realName", "测试姓名", "phone", "13800000000", "avatar", avatar), 200);
+        assertThat(saved.path("adminId").asLong()).isEqualTo(id);
+        assertThat(saved.path("account").asText()).isEqualTo(before.getAccount());
+        assertThat(saved.path("realName").asText()).isEqualTo("测试姓名");
+        assertThat(saved.path("phone").asText()).isEqualTo("13800000000");
+        assertThat(saved.path("avatar").asText()).isEqualTo(avatar);
+        assertThat(saved.has("password") || saved.has("role")).isFalse();
+        var after = admins.findById(id).orElseThrow();
+        assertThat(after.getPassword()).isEqualTo(before.getPassword());
+        assertThat(after.getRole()).isEqualTo(before.getRole());
+        for (String invalid : List.of("https://example.org/a.jpg", "data:image/png;base64,abc",
+                "//example.org/a.jpg", "/upload/images/../a.jpg", avatar+"?x=1", avatar+".svg")) {
+            request(PUT, path, manager, Map.of("avatar", invalid), 400);
+        }
+        request(PUT, path, manager, Map.of("phone", "123"), 400);
+        request(PUT, path, manager, Map.of("realName", "12345678901"), 400);
+        assertThat(request(GET, path, manager, null, 200)).isEqualTo(saved);
+        assertThat(request(GET, "user/profile", member, null, 200).path("avatar").asText()).isEqualTo(userAvatar);
+        var peer = request(GET, "messages/conversations", member, null, 200).at("/list/0");
+        assertThat(peer.path("otherRole").asText()).isEqualTo("ADMIN");
+        assertThat(peer.path("otherUsername").asText()).isEqualTo("管理员");
+        assertThat(peer.path("otherAvatar").asText()).isEqualTo(avatar);
+        assertThat(peer.toString()).doesNotContain(before.getAccount(), "测试姓名", "13800000000", "password");
+        assertThat(request(GET, "messages/conversations", manager, null, 200)
+                .at("/list/0/otherAvatar").asText()).isEqualTo(userAvatar);
+        request(PUT, path, manager, Map.of("avatar", "", "phone", "", "realName", ""), 200);
+        assertThat(request(GET, "messages/conversations", member, null, 200)
+                .at("/list/0").hasNonNull("otherAvatar")).isFalse();
+    }
+
+    @Test
+    void adminAvatarMigrationKeepsExistingAccounts() {
+        var ds = new org.springframework.jdbc.datasource.DriverManagerDataSource(
+                "jdbc:h2:mem:adminAvatarUpgrade;MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE", "sa", "");
+        var db = new org.springframework.jdbc.core.JdbcTemplate(ds);
+        db.execute("create table tb_admin (admin_id bigint primary key, account varchar(20))");
+        db.update("insert into tb_admin values (1, 'existing')");
+        var flyway = org.flywaydb.core.Flyway.configure().dataSource(ds)
+                .baselineOnMigrate(true).baselineVersion("19").target("20").load();
+        assertThat(flyway.migrate().migrationsExecuted).isOne();
+        assertThat(db.queryForObject("select account from tb_admin where avatar is null", String.class)).isEqualTo("existing");
+        assertThat(flyway.migrate().migrationsExecuted).isZero();
     }
 }

@@ -1,0 +1,1 @@
+ALTER TABLE tb_admin ADD COLUMN avatar VARCHAR(255) NULL;
