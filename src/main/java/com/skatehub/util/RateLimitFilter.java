@@ -29,11 +29,16 @@ import java.time.Duration;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 @Component
 @RequiredArgsConstructor
 @ConditionalOnProperty(prefix = "app.rate-limit", name = "enabled", havingValue = "true")
 public class RateLimitFilter extends OncePerRequestFilter {
+
+    private static final Pattern MESSAGE_SEND = Pattern.compile("/api/messages/conversations/[0-9]+/send");
+    private static final Pattern MESSAGE_RECEIPT = Pattern.compile(
+            "/api/messages/conversations/[0-9]+/(?:read|messages/[0-9]+/listened)");
 
     private final RateLimitService rateLimitService;
     private final RateLimitProperties properties;
@@ -68,7 +73,11 @@ public class RateLimitFilter extends OncePerRequestFilter {
         }
         decision = combine(decision, check(requestLimit.key(), requestLimit.limit(), requestLimit.window()));
         if (!decision.allowed()) {
-            writeError(response, decision.status(), decision.message());
+            String message = decision.message();
+            if (decision.status() == 429 && requestLimit.key().startsWith("messages:")) {
+                message = "私信操作过于频繁，请稍后重试";
+            }
+            writeError(response, decision.status(), message);
             return;
         }
 
@@ -95,6 +104,21 @@ public class RateLimitFilter extends OncePerRequestFilter {
         if (HttpMethod.POST.matches(method) && BOARD_COMPUTATION_PATHS.contains(path)) {
             // One IP budget across all four expensive public operations, not four independent allowances.
             return RequestLimit.simple("board:ip:" + clientIp(request), properties.getBoardIpPerMinute(), Duration.ofMinutes(1));
+        }
+        if (path.startsWith("/api/messages/") && mutates(method)) {
+            String account = userKey();
+            if (HttpMethod.POST.matches(method) && MESSAGE_SEND.matcher(path).matches()) {
+                String type = request.getContentType();
+                // Classify before multipart parsing. Never read the upload into the filter.
+                if (type != null && type.stripLeading().toLowerCase(Locale.ROOT).startsWith("multipart/")) {
+                    return RequestLimit.simple("messages:attachment:" + account, 10, Duration.ofMinutes(1));
+                }
+                return RequestLimit.simple("messages:text:" + account, 60, Duration.ofMinutes(1));
+            }
+            if (HttpMethod.POST.matches(method) && MESSAGE_RECEIPT.matcher(path).matches()) {
+                return RequestLimit.simple("messages:receipt:" + account, 120, Duration.ofMinutes(1));
+            }
+            return RequestLimit.simple("messages:other:" + account, properties.getWriteUserPerMinute(), Duration.ofMinutes(1));
         }
         if (isWriteEndpoint(method, path)) {
             return RequestLimit.simple("write:user:" + userKey(), properties.getWriteUserPerMinute(), Duration.ofMinutes(1));

@@ -243,7 +243,7 @@ public class PrivateMessageService {
         String content = message.getContent();
         PrivateMessage saved = messageRepository.save(message);
         conversation.setLastMessageId(saved.getMessageId());
-        conversation.setLastMessageContent(content.length() > 200 ? content.substring(0, 200) : content);
+        conversation.setLastMessageContent(preview(content, 200));
         conversation.setLastMessageTime(saved.getCreateTime());
         conversationRepository.save(conversation);
         return PrivateMessageSendResponse.builder()
@@ -277,6 +277,11 @@ public class PrivateMessageService {
                 .build();
     }
 
+    private static String preview(String text, int limit) {
+        return text.codePointCount(0, text.length()) > limit
+                ? text.substring(0, text.offsetByCodePoints(0, limit)) : text;
+    }
+
     private Reply replySummary(PrivateMessage original, Long currentKey) {
         if (original == null) return new Reply(false, null, null, null, null);
         String type = Objects.requireNonNullElse(original.getMessageType(), "text");
@@ -287,8 +292,8 @@ public class PrivateMessageService {
             case "file" -> "[文件] " + Objects.requireNonNullElse(original.getAttachmentName(), "");
             default -> {
                 String text = original.getContent();
-                yield text.codePointCount(0, text.length()) > 80
-                        ? text.substring(0, text.offsetByCodePoints(0, 80)) + "…" : text;
+                String snippet = preview(text, 80);
+                yield snippet.length() < text.length() ? snippet + "…" : snippet;
             }
         };
         return new Reply(true, original.getMessageId(), currentKey.equals(original.getSenderId()), type, preview);

@@ -94,6 +94,57 @@ class PrivateMessageMediaTest {
     }
 
     @Test
+    void emojiRoundTripPreservesTextAndBothPreviewBoundaries() throws Exception {
+        var sender = actor(111,"USER");
+        var reader = actor(222,"USER");
+        for (String text : List.of("🛌🛌🛌", "🛏️", "中文🛌混合🛏️", "中".repeat(79)+"🛌尾",
+                "中".repeat(198)+"🛌", "中".repeat(200)+"🛌尾", "🛌".repeat(100))) {
+            var sent = data(mvc.perform(post(base+"/send").with(sender).contentType("application/json")
+                    .content(json.writeValueAsBytes(java.util.Map.of("content", text))))).get("message");
+            assertThat(sent.path("content").asText()).isEqualTo(text);
+            long mid = sent.path("messageId").asLong();
+            assertThat(messages.findById(mid).orElseThrow().getContent()).isEqualTo(text);
+            int[] points = text.codePoints().limit(200).toArray();
+            String summary = new String(points, 0, points.length);
+            assertThat(chats.findById(id).orElseThrow().getLastMessageContent()).isEqualTo(summary);
+            assertThat(data(mvc.perform(get("/api/messages/conversations").with(reader)))
+                    .at("/list/0/lastMessageContent").asText()).isEqualTo(summary);
+            assertThat(data(mvc.perform(get(base+"/messages").param("size","1").with(reader)))
+                    .at("/list/0/content").asText()).isEqualTo(text);
+            String expected = text.codePointCount(0,text.length()) <= 80 ? text
+                    : new String(text.codePoints().limit(80).toArray(), 0, 80)+"…";
+            var reply = data(mvc.perform(post(base+"/send").with(reader).contentType("application/json")
+                    .content(json.writeValueAsBytes(java.util.Map.of("content", "收到", "replyToMessageId", mid)))));
+            assertThat(reply.at("/message/replyTo/preview").asText()).isEqualTo(expected);
+            var page = data(mvc.perform(get(base+"/messages").param("size","2").with(sender)));
+            assertThat(page.at("/list/0/content").asText()).isEqualTo(text);
+            assertThat(page.at("/list/1/replyTo/preview").asText()).isEqualTo(expected);
+        }
+    }
+
+    @Test
+    void emojiMigrationPreservesExistingValuesAndNullability() {
+        var ds = new org.springframework.jdbc.datasource.DriverManagerDataSource(
+                "jdbc:h2:mem:emojiUpgrade;MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE", "sa", "");
+        var db = new JdbcTemplate(ds);
+        db.execute("create table tb_private_message (content varchar(1000) not null)");
+        db.execute("create table tb_private_conversation (last_message_content varchar(200))");
+        db.update("insert into tb_private_message values ('原文')");
+        db.update("insert into tb_private_conversation values (null)");
+        var flyway = org.flywaydb.core.Flyway.configure().dataSource(ds)
+                .baselineOnMigrate(true).baselineVersion("20").target("21").load();
+        assertThat(flyway.migrate().migrationsExecuted).isOne();
+        assertThat(db.queryForObject("select content from tb_private_message", String.class)).isEqualTo("原文");
+        assertThat(db.queryForObject("select last_message_content from tb_private_conversation", String.class)).isNull();
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> db.update("insert into tb_private_message values (null)"))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+        db.update("insert into tb_private_message values (?)", "🛌🛌🛌");
+        db.update("update tb_private_conversation set last_message_content=?", "🛏️");
+        assertThat(db.queryForObject("select last_message_content from tb_private_conversation", String.class)).isEqualTo("🛏️");
+        assertThat(flyway.migrate().migrationsExecuted).isZero();
+    }
+
+    @Test
     void textTimeAndReceiptsSurviveReload() throws Exception {
         for (String wall : List.of("2026-12-31T23:59:59", "2027-01-01T00:00:00")) {
             JsonNode sent;
