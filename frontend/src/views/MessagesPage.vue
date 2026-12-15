@@ -50,27 +50,25 @@
           暂无匹配会话。进入其他用户主页后可以发起私信。
         </div>
 
-        <button
-          v-for="conversation in conversations"
-          :key="conversation.conversationId"
-          type="button"
-          class="conversation-item"
-          :class="{ active: Number(selectedConversationId) === Number(conversation.conversationId) }"
-          @click="selectConversation(conversation.conversationId)"
-        >
-          <span class="avatar-wrap">
+        <div v-for="conversation in conversations" :key="conversation.conversationId" class="conversation-entry">
+          <button class="avatar-wrap" type="button" :disabled="!!recording"
+            :aria-label="'查看' + (conversation.otherUsername || '对方') + '资料'" @click="showContact($event, conversation)">
             <img class="conversation-avatar" :src="avatarFor(conversation)" alt="" @error="fallbackAvatar" />
             <i v-if="conversation.unreadCount" aria-hidden="true"></i>
-          </span>
-          <span class="conversation-copy">
-            <span class="conversation-topline">
-              <strong>{{ conversation.otherUsername || '滑手' }}</strong>
-              <small>{{ formatConversationTime(conversation.lastMessageTime) }}</small>
+          </button>
+          <button type="button" class="conversation-item"
+            :class="{ active: Number(selectedConversationId) === Number(conversation.conversationId) }"
+            @click="selectConversation(conversation.conversationId)">
+            <span class="conversation-copy">
+              <span class="conversation-topline">
+                <strong>{{ conversation.otherUsername || '滑手' }}</strong>
+                <small>{{ formatConversationTime(conversation.lastMessageTime) }}</small>
+              </span>
+              <span class="conversation-preview">{{ conversation.lastMessageContent || '还没有消息' }}</span>
             </span>
-            <span class="conversation-preview">{{ conversation.lastMessageContent || '还没有消息' }}</span>
-          </span>
-          <span v-if="conversation.unreadCount" class="unread-dot">{{ conversation.unreadCount }}</span>
-        </button>
+            <span v-if="conversation.unreadCount" class="unread-dot">{{ conversation.unreadCount }}</span>
+          </button>
+        </div>
 
         <button
           v-if="hasMoreConversations"
@@ -96,7 +94,10 @@
             <button class="thread-back icon-button" type="button" aria-label="返回会话列表" @click="router.push('/messages')">
               <AppIcon name="arrow-left" :size="16" />
             </button>
-            <img class="thread-avatar" :src="avatarFor(activeConversation)" alt="" @error="fallbackAvatar" />
+            <button class="avatar-wrap" type="button" aria-label="查看对方资料"
+              :disabled="!!recording" @click="showContact($event, activeConversation)">
+              <img class="thread-avatar" :src="avatarFor(activeConversation)" alt="" @error="fallbackAvatar" />
+            </button>
             <div class="thread-identity">
               <h2>{{ activeConversation?.otherUsername || '私信会话' }}</h2>
               <p>{{ activeConversation?.lastMessageTime ? `最近消息 ${formatConversationTime(activeConversation.lastMessageTime)}` : '开始新的对话' }}</p>
@@ -137,7 +138,10 @@
                   class="message-row"
                   :class="{ mine: isMine(message), failed: message.deliveryStatus === 'failed' }"
                 >
-                  <img class="message-avatar" :src="isMine(message) ? myAvatar : avatarFor(activeConversation)" alt="" @error="fallbackAvatar" />
+                  <button class="avatar-wrap" type="button" :aria-label="isMine(message) ? '查看我的资料' : '查看对方资料'"
+                    :disabled="!!recording" @click="showContact($event, activeConversation, isMine(message))">
+                    <img class="message-avatar" :src="isMine(message) ? myAvatar : avatarFor(activeConversation)" alt="" @error="fallbackAvatar" />
+                  </button>
                   <div class="message-stack">
                     <div class="message-bubble">
                       <blockquote v-if="message.replyTo" class="quote">{{ quoteText(message.replyTo) }}</blockquote>
@@ -285,6 +289,7 @@
         </template>
       </section>
     </div>
+    <MessageProfile v-if="contact" :contact="contact" @close="contact = null" />
   </section>
 </template>
 
@@ -294,6 +299,7 @@ import { gsap } from 'gsap'
 import { useRoute, useRouter } from 'vue-router'
 import { unheard, useMessageVoice } from '../utils/messageVoice'
 import { videoThumbnail } from '../utils/videoThumbnail'
+import MessageProfile from '../components/MessageProfile.vue'
 import MessageVideo from '../components/MessageVideo.vue'
 import MessageAttachment from '../components/MessageAttachment.vue'
 import AppIcon from '../components/AppIcon.vue'
@@ -418,6 +424,7 @@ function isCurrentThread(context) {
 }
 let media = new AbortController()
 function changeThread(id) {
+  contact.value = null
   markActive()
   voiceMode.value = false
   media.abort()
@@ -636,6 +643,13 @@ function formatConversationTime(value) {
   const { date, time } = messageTime(value)
   if (date === today.value) return time
   return date.slice(0, 4) === today.value.slice(0, 4) ? date.slice(5) : date
+}
+
+const contact = ref(null)
+function showContact(event, conversation, mine = false) {
+  if (recording.value || (!mine && !conversation) || ownerToken !== getToken()) return
+  event.currentTarget.focus({ preventScroll: true })
+  contact.value = { mine, conversation, avatar: mine ? myAvatar.value : avatarFor(conversation) }
 }
 
 function avatarFor(conversation) {
@@ -864,7 +878,7 @@ async function selectConversation(conversationId, options = {}) {
 
 async function markVisibleMessagesRead(context, current) {
   const el = messageScroller.value
-  if (!current() || document.hidden || loadingMessages.value || readingThrough || !isNearBottom()) return false
+  if (!current() || contact.value || document.hidden || loadingMessages.value || readingThrough || !isNearBottom()) return false
   const received = messages.value.findLast(item => item.messageId && !isMine(item))
   if (!received || Number(received.messageId) <= confirmedReadId || Number(received.messageId) > syncedThrough) return false
   const row = el.querySelector(`[data-message-id="${received.messageId}"]`)
@@ -1393,16 +1407,28 @@ onBeforeUnmount(() => {
   display: none;
 }
 
+.conversation-entry {
+  position: relative;
+  width: calc(100% + 48px);
+  margin-left: -24px;
+}
+.messages-page .conversation-entry > .avatar-wrap {
+  position: absolute;
+  z-index: 1;
+  top: 50%;
+  left: 24px;
+  margin-top: -23px;
+}
 .conversation-item {
   position: relative;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 12px;
-  width: calc(100% + 48px);
+  width: 100%;
   min-height: 76px;
-  margin: 0 0 0 -24px;
-  padding: 12px 24px;
+  margin: 0;
+  padding: 12px 24px 12px 82px;
   border: 0;
   border-top: 1px solid var(--line);
   border-radius: 0;
@@ -1414,7 +1440,7 @@ onBeforeUnmount(() => {
   transition: background-color .18s ease, color .18s ease;
 }
 
-.conversation-item:last-of-type {
+.conversation-entry:last-of-type .conversation-item {
   border-bottom: 1px solid var(--line);
 }
 
@@ -1437,11 +1463,18 @@ onBeforeUnmount(() => {
   background: var(--accent);
 }
 
-.avatar-wrap {
+.messages-page .avatar-wrap {
+  flex: none;
+  border: 0;
+  padding: 0;
+  border-radius: 50%;
+  background: none;
+  box-shadow: none;
   position: relative;
   display: inline-flex;
 }
 
+.avatar-wrap::before { display: none; }
 .avatar-wrap i {
   position: absolute;
   right: -1px;
@@ -1993,11 +2026,12 @@ onBeforeUnmount(() => {
     padding: 18px 14px;
   }
 
-  .conversation-item {
+  .conversation-entry {
     width: calc(100% + 28px);
     margin-left: -14px;
-    padding-inline: 14px;
   }
+  .messages-page .conversation-entry > .avatar-wrap { left: 14px; }
+  .conversation-item { padding-inline: 72px 14px; }
 
   .messages-layout.has-thread .conversation-list {
     display: none;
