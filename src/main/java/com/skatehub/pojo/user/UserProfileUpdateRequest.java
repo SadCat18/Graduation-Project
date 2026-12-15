@@ -9,7 +9,7 @@ public class UserProfileUpdateRequest {
     @Size(max = 255, message = "头像地址长度不能超过 255")
     private String avatar;
 
-    @Pattern(regexp = "^$|[012]", message = "性别值不合法")
+    @Pattern(regexp = "[012男女]?", message = "性别值不合法")
     private String gender;
 
     @Size(max = 30, message = "滑板风格长度不能超过 30")

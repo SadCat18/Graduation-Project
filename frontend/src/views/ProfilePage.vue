@@ -5,7 +5,7 @@ import AppIcon from '../components/AppIcon.vue'
 import GrowthCenterPanel from '../components/growth/GrowthCenterPanel.vue'
 import { api } from '../api'
 import { ACTIVITY_STATUS, ACTIVITY_STATUS_LABEL, SIGN_STATUS_LABEL, normalizeActivityStatus } from '../constants/activity'
-import { getRole } from '../utils/auth'
+import { getRole, getToken, getAuthChangedEventName } from '../utils/auth'
 import { normalizeMediaUrl } from '../utils/url'
 
 const profile = reactive({
@@ -36,12 +36,26 @@ const profileTabs = [
 const videos = ref([])
 const signedActivities = ref([])
 const role = getRole()
+const owner = getToken()
+let disposed = false
+let profileRequest = 0
+let uploadedAvatar = ''
+const savedProfile = ref(null)
+const currentOwner = () => !disposed && owner && owner === getToken() && role === getRole()
+
+function checkOwner() {
+  if (currentOwner()) return
+  disposed = true
+  clearSelectedAvatar()
+  if (getToken()) router.replace('/')
+}
 const route = useRoute()
 const router = useRouter()
 const PROFILE_TAB_KEYS = new Set(profileTabs.map(([key]) => key))
 const CONTENT_TAB_KEYS = new Set(['posts', 'collections', 'watchLater', 'activities'])
 const SUPPORTED_AVATAR_IMAGE_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp']
-const SUPPORTED_AVATAR_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/bmp', 'image/x-ms-bmp']
+const avatarTypes = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png',
+  '.gif': 'image/gif', '.webp': 'image/webp', '.bmp': 'image/bmp' }
 
 const avatarFileInputRef = ref(null)
 const selectedAvatarFile = ref(null)
@@ -146,7 +160,7 @@ function sanitizePhone(value) {
 }
 
 function normalizeGender(value) {
-  return value === '男' || value === '女' ? value : ''
+  return ['男', '女', '0', '1', '2'].includes(String(value)) ? String(value) : ''
 }
 
 function fileExtension(file) {
@@ -158,17 +172,24 @@ function fileExtension(file) {
 function isSupportedAvatarImage(file) {
   const ext = fileExtension(file)
   const type = String(file?.type || '').toLowerCase()
-  if (type && !type.startsWith('image/')) return false
   if (!SUPPORTED_AVATAR_IMAGE_EXTENSIONS.includes(ext)) return false
-  return !type || SUPPORTED_AVATAR_IMAGE_TYPES.includes(type)
+  return !type || type === avatarTypes[ext] || (ext === '.bmp' && type === 'image/x-ms-bmp')
 }
 
-function handleAvatarError() {
-  profile.avatar = ''
+function handleAvatarError(event) {
+  const image = event.currentTarget
+  if (image.getAttribute('src') !== avatarPlaceholder) image.src = avatarPlaceholder
 }
 
 async function loadProfile() {
+  if (!currentOwner() || savingProfile.value) return
+  const request = ++profileRequest
   const user = await api.profile()
+  if (!currentOwner() || request !== profileRequest) return
+  savedProfile.value = {
+    avatar: user.avatar || null, gender: normalizeGender(user.gender) || null,
+    skateStyle: user.skateStyle ?? null, phone: user.phone ?? null, bio: user.bio ?? null
+  }
   currentUserId.value = user?.userId ?? null
   profile.username = user?.username || ''
   profile.avatar = normalizeMediaUrl(user?.avatar)
@@ -244,33 +265,38 @@ async function removeMyPost(postId) {
   }
 }
 
-async function saveProfile() {
+async function saveProfile(avatarOnly = false) {
+  if (!currentOwner() || !savedProfile.value || savingProfile.value) return
   const phone = String(profile.phone || '').trim()
-  if (phone && !/^1\d{10}$/.test(phone)) {
+  if (!avatarOnly && phone && !/^1\d{10}$/.test(phone)) {
     alert('手机号格式不正确，请输入 11 位手机号')
     return
   }
-
+  const original = savedProfile.value
+  const payload = avatarOnly ? { ...original } : {
+    avatar: original.avatar,
+    gender: profile.gender || null,
+    skateStyle: profile.skateStyle?.trim() || null,
+    phone: phone === sanitizePhone(original.phone) ? original.phone : phone || null,
+    bio: profile.bio?.trim() || null
+  }
+  ++profileRequest
   savingProfile.value = true
   try {
     if (selectedAvatarFile.value) {
-      const avatarUrl = await api.uploadPostImage(selectedAvatarFile.value)
-      profile.avatar = normalizeMediaUrl(avatarUrl)
-      clearSelectedAvatar()
+      const url = uploadedAvatar || await api.uploadPostImage(selectedAvatarFile.value)
+      if (!currentOwner()) return
+      if (typeof url !== 'string' || !url.trim()) throw new Error('头像上传失败，请重试')
+      uploadedAvatar = payload.avatar = url
     }
-
-    await api.updateProfile({
-      avatar: profile.avatar || null,
-      gender: profile.gender || null,
-      skateStyle: profile.skateStyle?.trim() || null,
-      phone: phone || null,
-      bio: profile.bio?.trim() || null
-    })
-
-    await loadProfile()
-    alert('个人资料已保存')
+    await api.updateProfile(payload)
+    if (!currentOwner()) return
+    savedProfile.value = payload
+    profile.avatar = normalizeMediaUrl(payload.avatar)
+    clearSelectedAvatar()
+    alert(avatarOnly ? '头像已保存' : '个人资料已保存')
   } catch (e) {
-    alert(e?.message || '保存失败，请稍后重试')
+    if (currentOwner()) alert(e?.message || '保存失败，请稍后重试')
   } finally {
     savingProfile.value = false
   }
@@ -309,6 +335,7 @@ function triggerAvatarSelect() {
 }
 
 function clearSelectedAvatar() {
+  uploadedAvatar = ''
   if (avatarPreviewUrl.value) {
     URL.revokeObjectURL(avatarPreviewUrl.value)
   }
@@ -319,8 +346,9 @@ function clearSelectedAvatar() {
 
 function onSelectAvatar(event) {
   const file = (event.target.files || [])[0]
-  if (!file) return
-  if (!isSupportedAvatarImage(file)) {
+  if (!file || !currentOwner() || savingProfile.value) return
+  event.target.value = ''
+  if (!file.size || !isSupportedAvatarImage(file)) {
     alert('头像仅支持 JPG、PNG、GIF、WebP、BMP 图片。iPhone 的 HEIC/HEIF 照片请先转换为 JPG 或 PNG 后再上传')
     if (avatarFileInputRef.value) avatarFileInputRef.value.value = ''
     return
@@ -331,7 +359,9 @@ function onSelectAvatar(event) {
   }
 
   clearSelectedAvatar()
-  selectedAvatarFile.value = file
+  selectedAvatarFile.value = file.type ? file : new File([file], file.name, {
+    type: avatarTypes[fileExtension(file)], lastModified: file.lastModified
+  })
   avatarPreviewUrl.value = URL.createObjectURL(file)
 }
 
@@ -625,6 +655,8 @@ async function openNotification(item) {
 }
 
 onMounted(async () => {
+  window.addEventListener('storage', checkOwner)
+  window.addEventListener(getAuthChangedEventName(), checkOwner)
   if (role !== 'ADMIN') {
     await loadProfileOverview()
     if (route.hash === '#profile-video-library') {
@@ -635,6 +667,9 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  disposed = true
+  window.removeEventListener('storage', checkOwner)
+  window.removeEventListener(getAuthChangedEventName(), checkOwner)
   profileTabTransitionSequence += 1
   clearProfileTabTransition()
   clearSelectedAvatar()
@@ -645,13 +680,21 @@ onBeforeUnmount(() => {
   <div v-if="role !== 'ADMIN'" class="page-grid profile-page">
     <section class="profile-workbench" aria-label="个人中心">
       <header class="card identity-card">
-        <div class="identity-avatar">
-          <img v-if="avatarPreviewUrl || profile.avatar" :src="avatarPreviewUrl || profile.avatar" alt="" @error="handleAvatarError" />
-          <img v-else :src="avatarPlaceholder" alt="" />
-        </div>
+        <input ref="avatarFileInputRef" class="hidden-file-input" type="file" accept="image/*" @change="onSelectAvatar" />
+        <button class="identity-avatar" type="button" aria-label="更换头像" :disabled="savingProfile || !savedProfile"
+          @click="triggerAvatarSelect">
+          <img :src="avatarPreviewUrl || profile.avatar || avatarPlaceholder" alt="" @error="handleAvatarError" />
+          <span>更换</span>
+        </button>
         <div class="identity-main">
           <p class="identity-kicker">个人中心</p>
           <h1>{{ profile.username || (overviewLoading ? '正在载入资料…' : '我的滑板主页') }}</h1>
+          <div v-if="selectedAvatarFile" class="identity-actions">
+            <button type="button" class="btn-primary" :disabled="savingProfile" @click="saveProfile(true)">
+              {{ savingProfile ? '保存中…' : '保存头像' }}
+            </button>
+            <button type="button" class="btn-soft" :disabled="savingProfile" @click="clearSelectedAvatar">取消</button>
+          </div>
           <p v-if="profile.skateStyle" class="profile-style">{{ profile.skateStyle }}</p>
           <p class="identity-bio">{{ profile.bio || (overviewLoading ? '' : '还没有简介，可以在个人资料里补一段。') }}</p>
           <div class="identity-actions">
@@ -1050,20 +1093,13 @@ onBeforeUnmount(() => {
           <div class="section-head"><h3>个人资料</h3></div>
 
           <div class="avatar-upload-block">
-            <input
-              ref="avatarFileInputRef"
-              class="hidden-file-input"
-              type="file"
-              accept="image/*"
-              @change="onSelectAvatar"
-            />
-
             <div class="inline">
-              <button type="button" class="btn-soft" @click="triggerAvatarSelect">
+              <img v-if="avatarPreviewUrl" class="settings-preview" :src="avatarPreviewUrl" alt="待保存头像" @error="handleAvatarError" />
+              <button type="button" class="btn-soft" :disabled="savingProfile || !savedProfile" @click="triggerAvatarSelect">
                 <AppIcon name="upload" :size="15" />
                 选择本地头像
               </button>
-              <button v-if="selectedAvatarFile" type="button" @click="clearSelectedAvatar">取消选择</button>
+              <button v-if="selectedAvatarFile" type="button" :disabled="savingProfile" @click="clearSelectedAvatar">取消选择</button>
             </div>
             <p class="muted">仅支持本地图片，保存资料时自动上传。</p>
           </div>
@@ -1091,7 +1127,7 @@ onBeforeUnmount(() => {
           </div>
 
           <textarea v-model="profile.bio" placeholder="个人简介" />
-          <button class="btn-primary" :disabled="savingProfile" @click="saveProfile">
+          <button class="btn-primary" :disabled="savingProfile || !savedProfile" @click="saveProfile()">
             {{ savingProfile ? '保存中...' : '保存资料' }}
           </button>
         </div>
@@ -1135,7 +1171,19 @@ onBeforeUnmount(() => {
     linear-gradient(180deg, rgba(var(--night-paper-rgb, 255, 255, 255), 0.98), rgba(var(--night-muted-rgb, 248, 250, 252), 0.96));
 }
 
+.settings-preview { width: 58px; height: 58px; object-fit: cover; border-radius: 50%; }
+.identity-avatar span {
+  position: absolute;
+  inset: auto 0 0;
+  background: #0009;
+  color: white;
+  font-size: 11px;
+  line-height: 1.7;
+}
 .identity-avatar {
+  position: relative;
+  padding: 0;
+  box-shadow: none;
   width: 92px;
   height: 92px;
   border-radius: 999px;
@@ -1577,8 +1625,8 @@ onBeforeUnmount(() => {
   width: fit-content;
 }
 
-@media (max-width: 760px) {
-  .identity-card { grid-template-columns: auto minmax(0, 1fr); padding: 14px; align-items: start; }
+@media (max-width: 768px) {
+  .identity-card { grid-template-columns: auto minmax(0, 1fr); gap: 12px; padding: 14px; align-items: start; }
   .identity-avatar { width: 55px; height: 55px; }
   .identity-level { grid-column: 1 / -1; }
   .main-tabs-wrap { top: 59px; }
@@ -1600,11 +1648,6 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 768px) {
-  .identity-card {
-    grid-template-columns: 1fr;
-    justify-items: start;
-  }
-
   .overview-stat-grid,
   .overview-snapshot-grid,
   .community-grid {

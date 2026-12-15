@@ -81,3 +81,93 @@ test('dark mode shows real loading failures rather than zeros, and profile fits 
   await page.goto('/users/not-a-user')
   await expect(page.getByRole('heading', { name: '暂时无法打开主页' })).toBeVisible()
 })
+
+for (const width of [390, 1440]) test('avatar preview survives a failed save at ' + width, async ({ page }, info) => {
+  await page.setViewportSize({ width, height: 844 })
+  await fixtures(page)
+  let uploads = 0
+  const updates = []
+  const avatar = '/upload/images/20261215/updated.png'
+  const original = { ...sample, avatar: '/upload/broken.png', phone: '13800000000', gender: 0 }
+  await page.route('**/upload/broken.png', route => route.fulfill({ status: 404 }))
+  await page.route('**' + avatar, route => route.fulfill({ path: require('node:path').join(__dirname, '../public/stickers/skateboard.png') }))
+  await page.route('**/api/user/profile', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: { code: 200, data: original } })
+    updates.push(route.request().postDataJSON())
+    return route.fulfill({ json: updates.length === 1 ? { code: 400, message: '暂时保存失败' } : { code: 200 } })
+  })
+  await page.route('**/api/files/upload/image', route => {
+    uploads++
+    expect(route.request().postDataBuffer().toString('latin1')).toContain('name="file"; filename="avatar.png"\r\nContent-Type: image/png')
+    return route.fulfill({ json: { code: 200, data: avatar } })
+  })
+  await page.goto('/profile')
+  const photo = page.locator('.identity-avatar img')
+  await expect(photo).toHaveAttribute('src', '/fallback/avatar.svg')
+  const choose = page.waitForEvent('filechooser')
+  await page.getByRole('button', { name: '更换头像' }).click()
+  const chooser = await choose
+  await chooser.setFiles({ name: 'bad.png', mimeType: 'image/jpeg', buffer: Buffer.from('bad') })
+  await expect(page.getByText(/头像仅支持/)).toBeVisible()
+  await expect(page.getByText(/头像仅支持/)).toBeHidden()
+  expect(uploads).toBe(0)
+  await page.locator('.identity-card input[type=file]').evaluate(async input => {
+    const bytes = await (await fetch('/stickers/skateboard.png')).arrayBuffer()
+    const files = new DataTransfer()
+    files.items.add(new File([bytes], 'avatar.png'))
+    input.files = files.files
+    input.dispatchEvent(new Event('change'))
+  })
+  const save = page.getByRole('button', { name: '保存头像' })
+  await expect(save).toBeInViewport({ ratio: 1 })
+  await expect(photo).toHaveAttribute('src', /^blob:/)
+  await photo.evaluate(el => el.decode())
+  const preview = await photo.getAttribute('src')
+  await save.click()
+  await expect(page.getByText('暂时保存失败')).toBeVisible()
+  await expect(photo).toHaveAttribute('src', preview)
+  await page.screenshot({ path: info.outputPath('retry.png'), animations: 'disabled' })
+  await save.click()
+  await expect(photo).toHaveAttribute('src', avatar)
+  await photo.evaluate(el => el.decode())
+  expect(uploads).toBe(1)
+  expect(updates).toEqual(Array(2).fill({ avatar, gender: '0', phone: original.phone, bio: original.bio, skateStyle: original.skateStyle }))
+  await expect(save).toHaveCount(0)
+  await noOverflow(page)
+  await expect(page.getByText('头像已保存')).toBeHidden()
+  await page.screenshot({ path: info.outputPath('saved.png') })
+  await page.getByRole('button', { name: '编辑资料' }).click()
+  await page.getByRole('button', { name: '保存资料' }).click()
+  await expect.poll(() => updates.length).toBe(3)
+  expect(updates[2]).toEqual(updates[1])
+})
+
+test('avatar upload cannot save into a switched account', async ({ page }) => {
+  await fixtures(page)
+  let release
+  const pending = new Promise(resolve => { release = resolve })
+  let writes = 0
+  await page.route('**/api/user/profile', route => {
+    if (route.request().method() === 'PUT') writes++
+    return route.fulfill({ json: { code: 200, data: sample } })
+  })
+  await page.route('**/api/files/upload/image', async route => {
+    await pending
+    await route.fulfill({ json: { code: 200, data: '/upload/images/late.png' } })
+  })
+  await page.goto('/profile')
+  await expect(page.locator('.identity-avatar')).toBeEnabled()
+  await page.locator('.identity-card input[type=file]').setInputFiles(require('node:path').join(__dirname, '../public/stickers/skateboard.png'))
+  const started = page.waitForRequest('**/api/files/upload/image')
+  await page.getByRole('button', { name: '保存头像' }).click()
+  await started
+  const finished = page.waitForResponse('**/api/files/upload/image')
+  await page.evaluate(() => {
+    localStorage.setItem('skate_token', 'replacement-fixture')
+    window.dispatchEvent(new StorageEvent('storage', { key: 'skate_token' }))
+  })
+  release()
+  await finished
+  await expect(page.locator('.identity-avatar')).toHaveCount(0)
+  expect(writes).toBe(0)
+})
