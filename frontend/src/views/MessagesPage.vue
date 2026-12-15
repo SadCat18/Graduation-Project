@@ -639,7 +639,7 @@ function formatConversationTime(value) {
 }
 
 function avatarFor(conversation) {
-  return conversation?.otherRole === 'ADMIN' ? defaultAvatar : normalizeMediaUrl(conversation?.otherAvatar) || defaultAvatar
+  return normalizeMediaUrl(conversation?.otherAvatar) || defaultAvatar
 }
 
 function prefersReducedMotion() {
@@ -778,11 +778,11 @@ function handleMessageScroll() {
 
 async function loadCurrentUser() {
   const request = ++profileSequence
-  if (getRole() === 'ADMIN') return
+  const role = getRole()
   try {
-    const user = await api.profile()
-    if (disposed || request !== profileSequence || ownerToken !== getToken()) return
-    currentUserId.value = user?.userId ?? null
+    const user = await (role === 'ADMIN' ? api.adminProfile() : api.profile())
+    if (disposed || request !== profileSequence || ownerToken !== getToken() || role !== getRole()) return
+    currentUserId.value = role === 'ADMIN' ? null : user?.userId ?? null
     myAvatar.value = normalizeMediaUrl(user?.avatar) || defaultAvatar
   } catch {
     // Keep the last known identity on transient failures.

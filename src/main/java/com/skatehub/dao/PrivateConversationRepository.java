@@ -12,6 +12,14 @@ import java.util.Optional;
 
 public interface PrivateConversationRepository extends JpaRepository<PrivateConversation, Long> {
 
+    interface AdminAvatar {
+        Long getAdminId();
+        String getAvatar();
+    }
+
+    @Query("SELECT a.adminId AS adminId, a.avatar AS avatar FROM Admin a WHERE a.adminId IN :ids AND a.avatar IS NOT NULL")
+    List<AdminAvatar> findAdminAvatars(@Param("ids") List<Long> ids);
+
     Optional<PrivateConversation> findByUserAIdAndUserBId(Long userAId, Long userBId);
 
     @Query("""

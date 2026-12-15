@@ -311,7 +311,19 @@ test.describe('private media', () => {
   })
 })
 
-for (const width of [1440, 390]) test(`admin and user sharing ID 7 exchange private messages at ${width}px`, async ({ page }) => {
+for (const width of [1440, 390]) test(`admin and user sharing ID 7 exchange private messages at ${width}px`, async ({ page }, info) => {
+  const adminAvatar = '/stickers/skateboard.png'
+  const userAvatar = '/stickers/thumbs_up.png'
+  async function checkAvatars(mine, other) {
+    const own = page.locator('.mine .message-avatar')
+    const received = page.locator('.message-row:not(.mine) .message-avatar')
+    await expect(own).toHaveAttribute('src', mine)
+    await expect(received).toHaveAttribute('src', other)
+    await expect(page.locator('.thread-avatar')).toHaveAttribute('src', other)
+    await expect(page.locator('.conversation-avatar')).toHaveAttribute('src', other)
+    await Promise.all([own, received].map(el => el.evaluate(img => img.decode())))
+    await expect(page.locator('.messages-page')).not.toContainText('管理员私有姓名')
+  }
   await page.setViewportSize({ width, height: 844 })
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.addInitScript(() => {
@@ -340,9 +352,13 @@ for (const width of [1440, 390]) test(`admin and user sharing ID 7 exchange priv
     if (path === '/api/admin/stats' || path === '/api/admin/analytics') data = {}
     if (path === '/api/admin/activities') data = { list: [], total: 0 }
     if (path === '/api/messages/unread-count') data = { unreadCount: 2 }
+    if (path === '/api/admin/profile') {
+      if (!admin) return route.fulfill({ status: 403 })
+      data = { adminId: 7, account: 'private_admin', realName: '管理员私有姓名', avatar: adminAvatar }
+    }
     if (path === '/api/user/profile' || path === '/api/users/7/follow-status') {
       if (admin) return route.fulfill({ status: 403 })
-      data = { userId: 7 }
+      data = { userId: 7, avatar: userAvatar }
     }
     if (path === '/api/public/users/7') data = { userId: 7, username: '滑手七' }
     if (path === '/api/public/users/7/posts') {
@@ -354,7 +370,7 @@ for (const width of [1440, 390]) test(`admin and user sharing ID 7 exchange priv
         expect(request.postDataJSON()).toEqual({ targetUserId: 7 })
         data = { conversationId: 12 }
       } else {
-        data = { list: [{ conversationId: 12, otherUserId: 7, otherRole, otherUsername: admin ? '滑手七' : '管理员' }], total: 1 }
+        data = { list: [{ conversationId: 12, otherUserId: 7, otherRole, otherAvatar: admin ? userAvatar : adminAvatar, otherUsername: admin ? '滑手七' : '管理员' }], total: 1 }
       }
     }
     if (path === thread + '/messages') data = { list: messages.map(view), hasMore: false }
@@ -408,11 +424,16 @@ for (const width of [1440, 390]) test(`admin and user sharing ID 7 exchange priv
   await expect(page.locator('.message-row:not(.mine)')).toContainText('管理员来信')
   await expect.poll(() => reads).toEqual([['USER', 1]])
   await send('用户回复')
+  await checkAvatars(userAvatar, adminAvatar)
   await switchRole('ADMIN')
   await page.goto('/messages/12')
   await expect(page.locator('.mine .message-meta em')).toHaveText('已读')
   await expect(page.locator('.message-row:not(.mine)')).toContainText('用户回复')
   await expect.poll(() => reads).toEqual([['USER', 1], ['ADMIN', 2]])
+  await checkAvatars(adminAvatar, userAvatar)
+  await page.screenshot({ path: info.outputPath('admin-chat.png') })
+  expect(paths).toContain('ADMIN/api/admin/profile')
+  expect(paths).not.toContain('USER/api/admin/profile')
   expect(paths).not.toContain('ADMIN/api/user/profile')
   expect(paths).not.toContain('ADMIN/api/users/7/follow-status')
   expect(await page.evaluate(() => localStorage.getItem('skate_token'))).toBe('ADMIN-fixture')

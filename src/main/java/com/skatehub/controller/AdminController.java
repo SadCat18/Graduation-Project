@@ -4,6 +4,8 @@ import com.skatehub.config.NewsSyncProperties;
 import com.skatehub.util.ApiResponse;
 import com.skatehub.util.PageResult;
 import com.skatehub.pojo.admin.AdminCommentContextResponse;
+import com.skatehub.pojo.admin.AdminProfile;
+import com.skatehub.pojo.admin.AdminProfileUpdateRequest;
 import com.skatehub.pojo.admin.AdminCommentResponse;
 import com.skatehub.pojo.admin.AdminNewsResponse;
 import com.skatehub.pojo.admin.AdminPostDetailResponse;
@@ -76,6 +78,18 @@ public class AdminController {
     private final ReportService reportService;
     private final PlaceReviewService placeReviewService;
     private final AdminAuditLogService adminAuditLogService;
+
+    @GetMapping("/profile")
+    public ApiResponse<AdminProfile> profile() {
+        return ApiResponse.success(adminService.profile(SecurityUtils.currentUser()));
+    }
+
+    @PutMapping("/profile")
+    public ApiResponse<AdminProfile> updateProfile(@Valid @RequestBody AdminProfileUpdateRequest request) {
+        CurrentUser current = SecurityUtils.currentUser();
+        return ApiResponse.success(audit(current, "ADMIN", current.id(), "UPDATE_PROFILE",
+                () -> adminService.updateProfile(current, request)));
+    }
 
     @GetMapping("/users")
     public ApiResponse<PageResult<User>> users(@RequestParam(required = false) @Min(1) @Max(10000) Integer page,

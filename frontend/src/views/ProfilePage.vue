@@ -41,6 +41,8 @@ let disposed = false
 let profileRequest = 0
 let uploadedAvatar = ''
 const savedProfile = ref(null)
+const adminName = ref('')
+const adminError = ref('')
 const currentOwner = () => !disposed && owner && owner === getToken() && role === getRole()
 
 function checkOwner() {
@@ -181,6 +183,29 @@ function handleAvatarError(event) {
   if (image.getAttribute('src') !== avatarPlaceholder) image.src = avatarPlaceholder
 }
 
+function applyAdminProfile(data) {
+  if (!data?.account) throw new Error('未能获取管理员资料')
+  profile.username = data.account
+  adminName.value = data.realName || ''
+  profile.phone = data.phone || ''
+  profile.avatar = data.avatar || ''
+  savedProfile.value = { avatar: data.avatar || null }
+}
+
+async function loadAdminProfile() {
+  if (!currentOwner() || role !== 'ADMIN') return
+  overviewLoading.value = true
+  adminError.value = ''
+  try {
+    const data = await api.adminProfile()
+    if (currentOwner()) applyAdminProfile(data)
+  } catch {
+    if (currentOwner()) adminError.value = '个人资料加载失败'
+  } finally {
+    overviewLoading.value = false
+  }
+}
+
 async function loadProfile() {
   if (!currentOwner() || savingProfile.value) return
   const request = ++profileRequest
@@ -273,7 +298,12 @@ async function saveProfile(avatarOnly = false) {
     return
   }
   const original = savedProfile.value
-  const payload = avatarOnly ? { ...original } : {
+  const admin = role === 'ADMIN'
+  const payload = admin ? {
+    realName: adminName.value.trim() || null,
+    phone: phone || null,
+    avatar: original.avatar
+  } : avatarOnly ? { ...original } : {
     avatar: original.avatar,
     gender: profile.gender || null,
     skateStyle: profile.skateStyle?.trim() || null,
@@ -287,12 +317,21 @@ async function saveProfile(avatarOnly = false) {
       const url = uploadedAvatar || await api.uploadPostImage(selectedAvatarFile.value)
       if (!currentOwner()) return
       if (typeof url !== 'string' || !url.trim()) throw new Error('头像上传失败，请重试')
+      if (admin && !/^\/upload\/images\/\d{8}\/[a-f0-9]{32}\.(jpg|jpeg|png|gif|webp|bmp)$/.test(url)) {
+        throw new Error('头像上传地址无效，请重新上传')
+      }
       uploadedAvatar = payload.avatar = url
     }
-    await api.updateProfile(payload)
-    if (!currentOwner()) return
-    savedProfile.value = payload
-    profile.avatar = normalizeMediaUrl(payload.avatar)
+    if (admin) {
+      const data = await api.updateAdminProfile(payload)
+      if (!currentOwner()) return
+      applyAdminProfile(data)
+    } else {
+      await api.updateProfile(payload)
+      if (!currentOwner()) return
+      savedProfile.value = payload
+      profile.avatar = normalizeMediaUrl(payload.avatar)
+    }
     clearSelectedAvatar()
     alert(avatarOnly ? '头像已保存' : '个人资料已保存')
   } catch (e) {
@@ -657,7 +696,9 @@ async function openNotification(item) {
 onMounted(async () => {
   window.addEventListener('storage', checkOwner)
   window.addEventListener(getAuthChangedEventName(), checkOwner)
-  if (role !== 'ADMIN') {
+  if (role === 'ADMIN') {
+    await loadAdminProfile()
+  } else {
     await loadProfileOverview()
     if (route.hash === '#profile-video-library') {
       await nextTick()
@@ -1147,12 +1188,78 @@ onBeforeUnmount(() => {
     </section>
   </div>
 
-  <div v-else class="card">
-    <p>管理员请前往后台管理页维护信息。</p>
-  </div>
+  <section v-else class="admin-profile card" aria-label="管理员个人中心">
+    <p v-if="overviewLoading" role="status">正在加载个人资料…</p>
+    <div v-else-if="adminError" class="identity-actions">
+      <span role="alert">{{ adminError }}</span>
+      <button type="button" class="btn-soft" @click="loadAdminProfile">重新加载</button>
+    </div>
+    <form v-else @submit.prevent="saveProfile()">
+      <header>
+        <input ref="avatarFileInputRef" class="hidden-file-input" type="file" accept="image/*" @change="onSelectAvatar" />
+        <button class="identity-avatar" type="button" aria-label="更换头像" :disabled="savingProfile" @click="triggerAvatarSelect">
+          <img :src="avatarPreviewUrl || profile.avatar || avatarPlaceholder" alt="" @error="handleAvatarError" />
+          <span>更换</span>
+        </button>
+        <div class="identity-main">
+          <p class="identity-kicker">管理员</p>
+          <h1>{{ profile.username }}</h1>
+          <button v-if="selectedAvatarFile" type="button" class="profile-quiet-link" :disabled="savingProfile" @click="clearSelectedAvatar">取消选择</button>
+        </div>
+      </header>
+      <div class="admin-fields">
+        <label>姓名<input v-model="adminName" maxlength="10" autocomplete="name" :disabled="savingProfile" /></label>
+        <label>手机号<input v-model="profile.phone" type="tel" maxlength="11" inputmode="numeric" autocomplete="tel" :disabled="savingProfile" /></label>
+      </div>
+      <button type="submit" class="btn-primary" :disabled="savingProfile">{{ savingProfile ? '保存中…' : '保存资料' }}</button>
+    </form>
+    <nav aria-label="快捷入口">
+      <RouterLink to="/messages"><AppIcon name="message" :size="18" />私信</RouterLink>
+      <RouterLink to="/admin"><AppIcon name="admin" :size="18" />后台管理</RouterLink>
+    </nav>
+  </section>
 </template>
 
 <style scoped>
+.admin-profile {
+  width: min(100%, 720px);
+  margin: clamp(12px, 5vh, 56px) auto;
+  padding: clamp(20px, 4vw, 36px);
+  background: radial-gradient(ellipse at top left, #14b8a617, transparent 60%), var(--night-surface, #fff);
+}
+.admin-profile header, .admin-profile nav a {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.admin-profile .identity-avatar { flex: none; }
+.admin-profile .identity-main { min-width: 0; }
+.admin-profile .profile-quiet-link { margin-top: 8px; }
+.admin-fields, .admin-profile nav {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 26px;
+}
+.admin-fields label { display: grid; gap: 8px; font-weight: 600; }
+.admin-fields input { width: 100%; min-width: 0; min-height: 44px; font-size: 16px; }
+.admin-profile form > button { margin-top: 20px; min-height: 44px; }
+.admin-profile nav { border-top: 1px solid var(--line); padding-top: 18px; }
+.admin-profile nav a {
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  color: var(--text);
+  background: var(--surface-muted);
+  border-radius: 12px;
+  font-weight: 600;
+}
+.admin-profile nav a:hover { color: var(--accent); }
+@media (max-width: 560px) {
+  .admin-fields { grid-template-columns: minmax(0, 1fr); }
+  .admin-profile form > button { width: 100%; }
+}
+
 .profile-page {
   display: block;
 }

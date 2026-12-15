@@ -147,6 +147,7 @@ test('admin can switch between personal, messages and admin pages without user-o
       await route.fulfill({ status: 403, json: { code: 403 } })
       return true
     }
+    if (pathname === '/api/admin/profile') return { adminId: 7, account: 'admin-seven' }
     if (pathname === '/api/admin/activities' || pathname === '/api/messages/conversations') return { list: [], total: 0 }
     if (pathname === '/api/admin/stats' || pathname === '/api/admin/analytics') return {}
   })
@@ -157,15 +158,15 @@ test('admin can switch between personal, messages and admin pages without user-o
     localStorage.setItem('skate_role', 'ADMIN')
   })
   await page.goto('/profile')
-  const notice = page.getByText('管理员请前往后台管理页维护信息。')
-  await expect(notice).toBeVisible()
-  await page.getByRole('link', { name: '私信', exact: true }).click()
+  const account = page.getByRole('heading', { name: 'admin-seven' })
+  await expect(account).toBeVisible()
+  await page.getByRole('navigation', { name: '快捷入口' }).getByRole('link', { name: '私信' }).click()
   await expect(page.locator('.conversation-list')).toBeVisible()
   await page.getByRole('link', { name: '后台管理', exact: true }).click()
   await expect(page).toHaveURL(/\/admin$/)
   await expect(page.locator('h1').first()).toBeVisible()
   await page.getByRole('link', { name: '个人中心', exact: true }).click()
-  await expect(notice).toBeVisible()
+  await expect(account).toBeVisible()
   expect(forbidden).toEqual([])
   expect(await page.evaluate(() => localStorage.getItem('skate_token'))).toBe('synthetic-admin')
   expect(errors).toEqual([])
