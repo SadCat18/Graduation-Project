@@ -6,6 +6,7 @@ import GrowthCenterPanel from '../components/growth/GrowthCenterPanel.vue'
 import { api } from '../api'
 import { ACTIVITY_STATUS, ACTIVITY_STATUS_LABEL, SIGN_STATUS_LABEL, normalizeActivityStatus } from '../constants/activity'
 import { getRole, getToken, getAuthChangedEventName } from '../utils/auth'
+import { prepareAppleAvatar } from '../utils/avatarFile'
 import { normalizeMediaUrl } from '../utils/url'
 
 const profile = reactive({
@@ -60,8 +61,13 @@ const avatarTypes = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'imag
   '.gif': 'image/gif', '.webp': 'image/webp', '.bmp': 'image/bmp' }
 
 const avatarFileInputRef = ref(null)
+const ipad = /iPad/.test(navigator.userAgent) ||
+  ((navigator.platform === 'MacIntel' || /Macintosh/.test(navigator.userAgent)) && navigator.maxTouchPoints > 1)
+const avatarPicker = ref(null)
+const processingAvatar = ref(false)
+let avatarSelection = 0
 const selectedAvatarFile = ref(null)
-const avatarPreviewUrl = ref('')
+
 const savingProfile = ref(false)
 const savingPassword = ref(false)
 
@@ -189,7 +195,7 @@ function applyAdminProfile(data) {
   adminName.value = data.realName || ''
   profile.phone = data.phone || ''
   profile.avatar = data.avatar || ''
-  savedProfile.value = { avatar: data.avatar || null }
+  savedProfile.value = { avatar: data.avatar || null, phone: data.phone ?? null, realName: data.realName ?? null }
 }
 
 async function loadAdminProfile() {
@@ -207,7 +213,7 @@ async function loadAdminProfile() {
 }
 
 async function loadProfile() {
-  if (!currentOwner() || savingProfile.value) return
+  if (!currentOwner() || savingProfile.value || processingAvatar.value) return
   const request = ++profileRequest
   const user = await api.profile()
   if (!currentOwner() || request !== profileRequest) return
@@ -290,10 +296,10 @@ async function removeMyPost(postId) {
   }
 }
 
-async function saveProfile(avatarOnly = false) {
-  if (!currentOwner() || !savedProfile.value || savingProfile.value) return
+async function saveProfile() {
+  if (!currentOwner() || !savedProfile.value || savingProfile.value || processingAvatar.value) return
   const phone = String(profile.phone || '').trim()
-  if (!avatarOnly && phone && !/^1\d{10}$/.test(phone)) {
+  if (phone && !/^1\d{10}$/.test(phone)) {
     alert('手机号格式不正确，请输入 11 位手机号')
     return
   }
@@ -303,7 +309,7 @@ async function saveProfile(avatarOnly = false) {
     realName: adminName.value.trim() || null,
     phone: phone || null,
     avatar: original.avatar
-  } : avatarOnly ? { ...original } : {
+  } : {
     avatar: original.avatar,
     gender: profile.gender || null,
     skateStyle: profile.skateStyle?.trim() || null,
@@ -313,15 +319,6 @@ async function saveProfile(avatarOnly = false) {
   ++profileRequest
   savingProfile.value = true
   try {
-    if (selectedAvatarFile.value) {
-      const url = uploadedAvatar || await api.uploadPostImage(selectedAvatarFile.value)
-      if (!currentOwner()) return
-      if (typeof url !== 'string' || !url.trim()) throw new Error('头像上传失败，请重试')
-      if (admin && !/^\/upload\/images\/\d{8}\/[a-f0-9]{32}\.(jpg|jpeg|png|gif|webp|bmp)$/.test(url)) {
-        throw new Error('头像上传地址无效，请重新上传')
-      }
-      uploadedAvatar = payload.avatar = url
-    }
     if (admin) {
       const data = await api.updateAdminProfile(payload)
       if (!currentOwner()) return
@@ -332,8 +329,7 @@ async function saveProfile(avatarOnly = false) {
       savedProfile.value = payload
       profile.avatar = normalizeMediaUrl(payload.avatar)
     }
-    clearSelectedAvatar()
-    alert(avatarOnly ? '头像已保存' : '个人资料已保存')
+    alert('个人资料已保存')
   } catch (e) {
     if (currentOwner()) alert(e?.message || '保存失败，请稍后重试')
   } finally {
@@ -370,38 +366,78 @@ async function markAllRead() {
 }
 
 function triggerAvatarSelect() {
-  avatarFileInputRef.value?.click()
+  if (ipad) avatarPicker.value.showModal()
+  else avatarFileInputRef.value?.click()
 }
 
 function clearSelectedAvatar() {
+  ++avatarSelection
+  processingAvatar.value = false
   uploadedAvatar = ''
-  if (avatarPreviewUrl.value) {
-    URL.revokeObjectURL(avatarPreviewUrl.value)
-  }
-  avatarPreviewUrl.value = ''
   selectedAvatarFile.value = null
   if (avatarFileInputRef.value) avatarFileInputRef.value.value = ''
 }
 
-function onSelectAvatar(event) {
-  const file = (event.target.files || [])[0]
-  if (!file || !currentOwner() || savingProfile.value) return
-  event.target.value = ''
-  if (!file.size || !isSupportedAvatarImage(file)) {
-    alert('头像仅支持 JPG、PNG、GIF、WebP、BMP 图片。iPhone 的 HEIC/HEIF 照片请先转换为 JPG 或 PNG 后再上传')
-    if (avatarFileInputRef.value) avatarFileInputRef.value.value = ''
-    return
+async function onSelectAvatar(event) {
+  const input = event.target
+  let file = input.files?.[0]
+  if (!file || !currentOwner() || !savedProfile.value || savingProfile.value || processingAvatar.value) return
+  input.value = ''
+  if (avatarPicker.value?.open) avatarPicker.value.close()
+  const selection = ++avatarSelection
+  processingAvatar.value = true
+  try {
+    if (file.size > 10 * 1024 * 1024) {
+      alert('头像图片不能超过 10 MiB')
+      return
+    }
+    file = await prepareAppleAvatar(file, fileExtension(file), ipad, avatarTypes)
+    if (!currentOwner() || selection !== avatarSelection) return
+    if (!file.size || file.size > 10 * 1024 * 1024 || !isSupportedAvatarImage(file)) {
+      alert('头像仅支持 JPG、PNG、GIF、WebP、BMP 图片，请改选 JPEG 或 PNG')
+      return
+    }
+    clearSelectedAvatar()
+    selectedAvatarFile.value = file.type ? file : new File([file], file.name, {
+      type: avatarTypes[fileExtension(file)], lastModified: file.lastModified
+    })
+    await saveAvatar()
+  } catch {
+    if (currentOwner() && selection === avatarSelection) {
+      alert(ipad ? '无法读取照片，请改选 JPEG、PNG 或使用“从文件选”' : '无法读取照片，请改选 JPEG 或 PNG')
+    }
+  } finally {
+    if (selection === avatarSelection) processingAvatar.value = false
   }
-  if (file.size > 10 * 1024 * 1024) {
-    alert('头像图片不能超过 10MB')
-    return
-  }
+}
 
-  clearSelectedAvatar()
-  selectedAvatarFile.value = file.type ? file : new File([file], file.name, {
-    type: avatarTypes[fileExtension(file)], lastModified: file.lastModified
-  })
-  avatarPreviewUrl.value = URL.createObjectURL(file)
+async function saveAvatar() {
+  if (!currentOwner() || !selectedAvatarFile.value || savingProfile.value || processingAvatar.value) return
+  ++profileRequest
+  processingAvatar.value = true
+  try {
+    const avatar = uploadedAvatar || await api.uploadPostImage(selectedAvatarFile.value)
+    if (!currentOwner()) return
+    const admin = role === 'ADMIN'
+    if (typeof avatar !== 'string' || !avatar.trim() ||
+        (admin && !/^\/upload\/images\/\d{8}\/[a-f0-9]{32}\.(jpg|jpeg|png|gif|webp|bmp)$/.test(avatar))) {
+      throw new Error('头像上传失败，请重试')
+    }
+    uploadedAvatar = avatar
+    // Only the last confirmed fields belong in this PUT. Keep the live form untouched.
+    const payload = { ...savedProfile.value, avatar }
+    if (admin) await api.updateAdminProfile(payload)
+    else await api.updateProfile(payload)
+    if (!currentOwner()) return
+    savedProfile.value.avatar = avatar
+    profile.avatar = normalizeMediaUrl(avatar)
+    clearSelectedAvatar()
+    alert('头像已保存')
+  } catch (error) {
+    if (currentOwner()) alert(error?.message || '头像保存失败，请重试')
+  } finally {
+    processingAvatar.value = false
+  }
 }
 
 function triggerVideoSelect() {
@@ -718,24 +754,19 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div v-if="role !== 'ADMIN'" class="page-grid profile-page">
-    <section class="profile-workbench" aria-label="个人中心">
+  <div :class="role === 'ADMIN' ? 'admin-profile card' : 'page-grid profile-page'">
+    <section v-if="role !== 'ADMIN'" class="profile-workbench" aria-label="个人中心">
       <header class="card identity-card">
         <input ref="avatarFileInputRef" class="hidden-file-input" type="file" accept="image/*" @change="onSelectAvatar" />
-        <button class="identity-avatar" type="button" aria-label="更换头像" :disabled="savingProfile || !savedProfile"
+        <button class="identity-avatar" type="button" aria-label="更换头像" :disabled="savingProfile || processingAvatar || !savedProfile"
           @click="triggerAvatarSelect">
-          <img :src="avatarPreviewUrl || profile.avatar || avatarPlaceholder" alt="" @error="handleAvatarError" />
-          <span>更换</span>
+          <img :src="profile.avatar || avatarPlaceholder" alt="" @error="handleAvatarError" />
+          <span>{{ processingAvatar ? '处理中' : '更换' }}</span>
         </button>
         <div class="identity-main">
           <p class="identity-kicker">个人中心</p>
           <h1>{{ profile.username || (overviewLoading ? '正在载入资料…' : '我的滑板主页') }}</h1>
-          <div v-if="selectedAvatarFile" class="identity-actions">
-            <button type="button" class="btn-primary" :disabled="savingProfile" @click="saveProfile(true)">
-              {{ savingProfile ? '保存中…' : '保存头像' }}
-            </button>
-            <button type="button" class="btn-soft" :disabled="savingProfile" @click="clearSelectedAvatar">取消</button>
-          </div>
+          <button v-if="selectedAvatarFile && !processingAvatar" type="button" class="btn-soft" :disabled="savingProfile" @click="saveAvatar">重试头像上传</button>
           <p v-if="profile.skateStyle" class="profile-style">{{ profile.skateStyle }}</p>
           <p class="identity-bio">{{ profile.bio || (overviewLoading ? '' : '还没有简介，可以在个人资料里补一段。') }}</p>
           <div class="identity-actions">
@@ -1135,14 +1166,13 @@ onBeforeUnmount(() => {
 
           <div class="avatar-upload-block">
             <div class="inline">
-              <img v-if="avatarPreviewUrl" class="settings-preview" :src="avatarPreviewUrl" alt="待保存头像" @error="handleAvatarError" />
-              <button type="button" class="btn-soft" :disabled="savingProfile || !savedProfile" @click="triggerAvatarSelect">
+              <img class="settings-preview" :src="profile.avatar || avatarPlaceholder" alt="当前头像" @error="handleAvatarError" />
+              <button type="button" class="btn-soft" :disabled="savingProfile || processingAvatar || !savedProfile" @click="triggerAvatarSelect">
                 <AppIcon name="upload" :size="15" />
-                选择本地头像
+                {{ processingAvatar ? '处理中…' : '选择本地头像' }}
               </button>
-              <button v-if="selectedAvatarFile" type="button" :disabled="savingProfile" @click="clearSelectedAvatar">取消选择</button>
+              <button v-if="selectedAvatarFile && !processingAvatar" type="button" class="btn-soft" :disabled="savingProfile" @click="saveAvatar">重试头像上传</button>
             </div>
-            <p class="muted">仅支持本地图片，保存资料时自动上传。</p>
           </div>
 
           <div class="gender-row">
@@ -1168,7 +1198,7 @@ onBeforeUnmount(() => {
           </div>
 
           <textarea v-model="profile.bio" placeholder="个人简介" />
-          <button class="btn-primary" :disabled="savingProfile || !savedProfile" @click="saveProfile()">
+          <button class="btn-primary" :disabled="savingProfile || processingAvatar || !savedProfile" @click="saveProfile()">
             {{ savingProfile ? '保存中...' : '保存资料' }}
           </button>
         </div>
@@ -1186,9 +1216,8 @@ onBeforeUnmount(() => {
       </div>
       </div>
     </section>
-  </div>
 
-  <section v-else class="admin-profile card" aria-label="管理员个人中心">
+  <section v-else aria-label="管理员个人中心">
     <p v-if="overviewLoading" role="status">正在加载个人资料…</p>
     <div v-else-if="adminError" class="identity-actions">
       <span role="alert">{{ adminError }}</span>
@@ -1197,30 +1226,69 @@ onBeforeUnmount(() => {
     <form v-else @submit.prevent="saveProfile()">
       <header>
         <input ref="avatarFileInputRef" class="hidden-file-input" type="file" accept="image/*" @change="onSelectAvatar" />
-        <button class="identity-avatar" type="button" aria-label="更换头像" :disabled="savingProfile" @click="triggerAvatarSelect">
-          <img :src="avatarPreviewUrl || profile.avatar || avatarPlaceholder" alt="" @error="handleAvatarError" />
-          <span>更换</span>
+        <button class="identity-avatar" type="button" aria-label="更换头像" :disabled="savingProfile || processingAvatar" @click="triggerAvatarSelect">
+          <img :src="profile.avatar || avatarPlaceholder" alt="" @error="handleAvatarError" />
+          <span>{{ processingAvatar ? '处理中' : '更换' }}</span>
         </button>
         <div class="identity-main">
           <p class="identity-kicker">管理员</p>
           <h1>{{ profile.username }}</h1>
-          <button v-if="selectedAvatarFile" type="button" class="profile-quiet-link" :disabled="savingProfile" @click="clearSelectedAvatar">取消选择</button>
+          <button v-if="selectedAvatarFile && !processingAvatar" type="button" class="btn-soft" :disabled="savingProfile" @click="saveAvatar">重试头像上传</button>
         </div>
       </header>
       <div class="admin-fields">
         <label>姓名<input v-model="adminName" maxlength="10" autocomplete="name" :disabled="savingProfile" /></label>
         <label>手机号<input v-model="profile.phone" type="tel" maxlength="11" inputmode="numeric" autocomplete="tel" :disabled="savingProfile" /></label>
       </div>
-      <button type="submit" class="btn-primary" :disabled="savingProfile">{{ savingProfile ? '保存中…' : '保存资料' }}</button>
+      <button type="submit" class="btn-primary" :disabled="savingProfile || processingAvatar">{{ savingProfile ? '保存中…' : '保存资料' }}</button>
     </form>
     <nav aria-label="快捷入口">
       <RouterLink to="/messages"><AppIcon name="message" :size="18" />私信</RouterLink>
       <RouterLink to="/admin"><AppIcon name="admin" :size="18" />后台管理</RouterLink>
     </nav>
   </section>
+
+  <dialog v-if="ipad" ref="avatarPicker" class="avatar-picker" aria-label="更换头像" @click.self="avatarPicker.close()">
+    <div>
+      <label>从相册选<input type="file" accept="image/*" @change="onSelectAvatar" /></label>
+      <label>从文件选<input type="file" @change="onSelectAvatar" /></label>
+      <button type="button" @click="avatarPicker.close()">取消</button>
+    </div>
+  </dialog>
+  </div>
 </template>
 
 <style scoped>
+.avatar-picker {
+  width: min(360px, 90vw);
+  margin: auto;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--night-surface, #fff);
+  color: var(--text);
+}
+.avatar-picker::backdrop { background: #0007; }
+.avatar-picker div { display: grid; gap: 8px; }
+.avatar-picker label {
+  position: relative;
+  text-align: center;
+  line-height: 52px;
+  font-weight: 600;
+  border-radius: 12px;
+  background: var(--surface-muted);
+}
+.avatar-picker label:focus-within { outline: 2px solid var(--accent); }
+.avatar-picker input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.avatar-picker button { min-height: 46px; }
+
 .admin-profile {
   width: min(100%, 720px);
   margin: clamp(12px, 5vh, 56px) auto;

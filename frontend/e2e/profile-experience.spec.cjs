@@ -1,15 +1,16 @@
 const { test, expect } = require('@playwright/test')
 
 const sample = { userId: 42, username: '练板的阿青', skateStyle: '街式滑板', bio: '在平地练 Ollie，也喜欢记录路线。', level: 3, exp: 235, nextLevelNeedExp: 350, remainToNextLevel: 115 }
-async function fixtures(page, fail = false) {
-  await page.addInitScript(() => {
+async function fixtures(page, fail = false, role = 'USER') {
+  await page.addInitScript(role => {
     localStorage.setItem('skate_token', 'SYNTHETIC_PROFILE_TEST')
-    localStorage.setItem('skate_role', 'USER')
+    localStorage.setItem('skate_role', role)
     localStorage.setItem('skate_name', '练板的阿青')
-  })
+  }, role)
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.route('**/*', async route => {
     const url = new URL(route.request().url())
+    if (url.protocol === 'blob:') return route.continue()
     if (!['localhost','127.0.0.1'].includes(url.hostname)) return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"/>' })
     if (!url.pathname.startsWith('/api/')) return route.continue()
     const p = url.pathname
@@ -82,7 +83,7 @@ test('dark mode shows real loading failures rather than zeros, and profile fits 
   await expect(page.getByRole('heading', { name: '暂时无法打开主页' })).toBeVisible()
 })
 
-for (const width of [390, 1440]) test('avatar preview survives a failed save at ' + width, async ({ page }, info) => {
+for (const width of [390, 1440]) test('avatar auto-save retries a failed PUT at ' + width, async ({ page }, info) => {
   await page.setViewportSize({ width, height: 844 })
   await fixtures(page)
   let uploads = 0
@@ -118,21 +119,17 @@ for (const width of [390, 1440]) test('avatar preview survives a failed save at 
     input.files = files.files
     input.dispatchEvent(new Event('change'))
   })
-  const save = page.getByRole('button', { name: '保存头像' })
-  await expect(save).toBeInViewport({ ratio: 1 })
-  await expect(photo).toHaveAttribute('src', /^blob:/)
-  await photo.evaluate(el => el.decode())
-  const preview = await photo.getAttribute('src')
-  await save.click()
+  const retry = page.getByRole('button', { name: '重试头像上传' })
   await expect(page.getByText('暂时保存失败')).toBeVisible()
-  await expect(photo).toHaveAttribute('src', preview)
+  await expect(photo).toHaveAttribute('src', '/fallback/avatar.svg')
+  await expect(retry).toBeInViewport()
   await page.screenshot({ path: info.outputPath('retry.png'), animations: 'disabled' })
-  await save.click()
+  await retry.click()
   await expect(photo).toHaveAttribute('src', avatar)
   await photo.evaluate(el => el.decode())
   expect(uploads).toBe(1)
   expect(updates).toEqual(Array(2).fill({ avatar, gender: '0', phone: original.phone, bio: original.bio, skateStyle: original.skateStyle }))
-  await expect(save).toHaveCount(0)
+  await expect(retry).toHaveCount(0)
   await noOverflow(page)
   await expect(page.getByText('头像已保存')).toBeHidden()
   await page.screenshot({ path: info.outputPath('saved.png') })
@@ -157,10 +154,10 @@ test('avatar upload cannot save into a switched account', async ({ page }) => {
   })
   await page.goto('/profile')
   await expect(page.locator('.identity-avatar')).toBeEnabled()
-  await page.locator('.identity-card input[type=file]').setInputFiles(require('node:path').join(__dirname, '../public/stickers/skateboard.png'))
   const started = page.waitForRequest('**/api/files/upload/image')
-  await page.getByRole('button', { name: '保存头像' }).click()
+  await page.locator('.identity-card input[type=file]').setInputFiles(require('node:path').join(__dirname, '../public/stickers/skateboard.png'))
   await started
+  await expect(page.locator('.identity-avatar')).toBeDisabled()
   const finished = page.waitForResponse('**/api/files/upload/image')
   await page.evaluate(() => {
     localStorage.setItem('skate_token', 'replacement-fixture')
@@ -233,28 +230,35 @@ for (const width of [1440, 390]) test('admin edits own profile and retries avata
   await save.click()
   await expect(page.getByText(/手机号格式不正确/)).toBeVisible()
   expect(writes).toHaveLength(0)
-  await phone.fill('13800000000')
-  const select = async () => {
-    const chooser = page.waitForEvent('filechooser')
-    await panel.getByRole('button', { name: '更换头像' }).click()
-    await (await chooser).setFiles(image)
-    await expect(img).toHaveAttribute('src', /^blob:/)
-  }
-  await select()
-  await panel.getByText('取消选择').click()
-  await expect(img).toHaveAttribute('src', '/fallback/avatar.svg')
-  expect(uploads).toBe(0)
-  await select()
-  await save.click()
+  const chooser = page.waitForEvent('filechooser')
+  await panel.getByRole('button', { name: '更换头像' }).click()
+  await (await chooser).setFiles(image)
+  const retry = panel.getByRole('button', { name: '重试头像上传' })
   await expect(page.getByText('图片上传失败')).toBeVisible()
+  await expect(img).toHaveAttribute('src', '/fallback/avatar.svg')
   expect(writes).toHaveLength(0)
-  await save.click()
+  await retry.click()
   await expect(page.getByText('稍后再试')).toBeVisible()
-  await expect(img).toHaveAttribute('src', /^blob:/)
+  await expect(img).toHaveAttribute('src', '/fallback/avatar.svg')
+  await expect(name).toHaveValue('林晓')
+  await expect(phone).toHaveValue('123')
+  await phone.fill('13800000000')
   await save.click()
+  await expect.poll(() => writes.at(-1)).toEqual({ phone: '13800000000', realName: '林晓', avatar: null })
+  await expect(save).toBeEnabled()
+  await phone.fill('123')
+  await name.fill('另一份草稿')
+  await retry.click()
   await expect(img).toHaveAttribute('src', photo)
   expect(uploads).toBe(2)
-  expect(writes).toEqual(Array(2).fill({ phone: '13800000000', realName: '林晓', avatar: photo }))
+  expect(writes).toEqual([
+    { phone: null, realName: null, avatar: photo },
+    { phone: '13800000000', realName: '林晓', avatar: null },
+    { phone: '13800000000', realName: '林晓', avatar: photo }
+  ])
+  await expect(name).toHaveValue('另一份草稿')
+  await expect(phone).toHaveValue('123')
+  await expect(save).toBeEnabled()
   await page.reload()
   await expect(name).toHaveValue('林晓')
   await expect(phone).toHaveValue('13800000000')
@@ -270,3 +274,101 @@ for (const width of [1440, 390]) test('admin edits own profile and retries avata
   await expect.poll(() => writes.at(-1)).toEqual({ realName: null, phone: null, avatar: photo })
   expect(requests.filter(path => path.startsWith('/api/user/'))).toEqual([])
 })
+
+for (const admin of [false, true]) for (const wide of [false, true]) {
+  test.describe('iPad avatar ' + (admin ? 'admin' : 'user') + (wide ? ' landscape' : ' portrait'), () => {
+    test.use({
+      hasTouch: true, isMobile: true,
+      viewport: wide ? { width: 1024, height: 768 } : { width: 768, height: 1024 },
+      userAgent: wide ? 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15) AppleWebKit/605.1.15 Safari/605.1.15'
+        : 'Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Safari/605.1.15'
+    })
+    test('selects from album or files and saves', async ({ page }, info) => {
+      await fixtures(page, false, admin ? 'ADMIN' : 'USER')
+      await page.addInitScript(wide => {
+        Object.defineProperty(navigator, 'maxTouchPoints', { value: 5 })
+        localStorage.setItem('skatehub.color-mode', wide ? 'dark' : 'light')
+
+        // WebKit omits file bytes from intercepted multipart requests.
+        const append = FormData.prototype.append
+        FormData.prototype.append = function (...args) {
+          if (args[0] === 'file') window.avatarUpload = args[1]
+          return append.apply(this, args)
+        }
+      }, wide)
+      const photo = '/upload/images/20261215/' + 'b'.repeat(32) + (wide ? '.jpg' : '.png')
+      const png = require('node:path').join(__dirname, '../public/stickers/skateboard.png')
+      const profile = admin ? { adminId: 7, account: 'skate_admin' } : { ...sample }
+      let upload
+      await page.route('**/api/' + (admin ? 'admin' : 'user') + '/profile', route => {
+        if (route.request().method() === 'PUT') Object.assign(profile, route.request().postDataJSON())
+        return route.fulfill({ json: { code: 200, data: profile } })
+      })
+      await page.route('**/api/files/upload/image', route => {
+        upload = route.request().postDataBuffer()
+        return route.fulfill({ json: { code: 200, data: photo } })
+      })
+      await page.route('**' + photo, route => route.fulfill({ path: png }))
+      const settings = !admin && !wide
+      await page.goto(settings ? '/profile?tab=settings' : '/profile')
+      const open = page.getByRole('button', { name: settings ? '选择本地头像' : '更换头像' })
+      const picker = page.getByRole('dialog', { name: '更换头像' })
+      const choose = async (album, files) => {
+        if (!await picker.isVisible()) await open.tap()
+        const input = picker.getByLabel(album ? '从相册选' : '从文件选')
+        expect(await input.getAttribute('accept')).toBe(album ? 'image/*' : null)
+        expect(await input.getAttribute('capture')).toBeNull()
+        const [chooser] = await Promise.all([page.waitForEvent('filechooser'), input.tap()])
+        await chooser.setFiles(files)
+      }
+      if (settings) await page.getByPlaceholder('个人简介').fill('尚未提交')
+      await open.tap()
+      await expect(picker).toBeVisible()
+      await page.screenshot({ path: info.outputPath('picker.png') })
+      await picker.getByRole('button', { name: '取消' }).tap()
+      await expect(picker).toBeHidden()
+      await choose(true, [])
+      const bad = { name: 'photo.heic', mimeType: 'image/heic', buffer: Buffer.from('000000186674797068656963', 'hex') }
+      await choose(true, bad)
+      await expect(page.getByText(/JPEG.*PNG.*从文件选/)).toBeVisible()
+      await choose(true, bad)
+      await expect(page.getByText(/JPEG.*PNG.*从文件选/)).toHaveCount(2)
+      if (wide) {
+        const data = await page.evaluate(() => {
+          const canvas = document.createElement('canvas')
+          canvas.width = 1600
+          canvas.height = 900
+          canvas.getContext('2d').fillRect(0, 0, 800, 900)
+          return canvas.toDataURL('image/jpeg').split(',')[1]
+        })
+        await choose(true, { ...bad, buffer: Buffer.from(data, 'base64') })
+      } else {
+        await choose(false, png)
+      }
+      await expect(page.getByRole('button', { name: /保存头像|取消选择/ })).toHaveCount(0)
+      await expect.poll(() => profile.avatar).toBe(photo)
+      const bytes = Buffer.from(await page.evaluate(async () => Array.from(new Uint8Array(await window.avatarUpload.arrayBuffer()))))
+      if (wide) {
+        expect(upload.toString('latin1')).toContain('filename="avatar.jpg"')
+        expect(await page.evaluate(async () => {
+          const img = new Image()
+          img.src = URL.createObjectURL(window.avatarUpload)
+          await img.decode()
+          URL.revokeObjectURL(img.src)
+          return img.naturalWidth
+        })).toBe(1024)
+        expect(bytes.subarray(0, 3).toString('hex')).toBe('ffd8ff')
+      } else expect(bytes.equals(require('node:fs').readFileSync(png))).toBe(true)
+      await expect(page.locator('.identity-avatar img')).toHaveAttribute('src', photo)
+      if (settings) {
+        expect(profile.bio).toBe(sample.bio)
+        await expect(page.getByPlaceholder('个人简介')).toHaveValue('尚未提交')
+      }
+      await expect(page.getByText(/JPEG.*PNG.*从文件选/)).toHaveCount(0)
+      await noOverflow(page)
+      await page.screenshot({ path: info.outputPath('saved.png') })
+      await page.reload()
+      await expect(page.locator('.identity-avatar img')).toHaveAttribute('src', photo)
+    })
+  })
+}
