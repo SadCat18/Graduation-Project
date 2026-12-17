@@ -1,17 +1,24 @@
 import { onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { bulletinQuery } from './bulletinDisplay'
+import { pickCommunityQuery } from './communityNavigation.mjs'
 
 export function useEditorialBack(kind) {
   const router = useRouter()
   const { query } = useRoute()
   const news = kind === 'news'
+  const community = news && query.source === 'community'
   const search = query.source === 'home-search'
-  const home = news || search || query.source === 'home'
-  const fallback = home
-    ? { path: '/', hash: search ? '#home-search' : news ? '#skate-news' : '#home-bulletins' }
-    : { path: '/bulletins', query: bulletinQuery(query) }
-  const label = search ? '返回搜索' : news ? '返回滑板资讯' : home ? '返回首页快讯' : '返回快讯列表'
+  const home = !community && (news || search || query.source === 'home')
+  let fallback = { path: '/bulletins', query: bulletinQuery(query) }
+  let label = '返回快讯列表'
+  if (community) {
+    fallback = { path: '/community', query: pickCommunityQuery(query) }
+    label = '返回帖子列表'
+  } else if (home) {
+    fallback = { path: '/', hash: search ? '#home-search' : news ? '#skate-news' : '#home-bulletins' }
+    label = search ? '返回搜索' : news ? '返回滑板资讯' : '返回首页快讯'
+  }
 
   function goBack() {
     // Only use history when it points at the expected list. This also restores

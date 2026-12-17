@@ -93,16 +93,22 @@ onBeforeUnmount(() => { sequence++; window.clearTimeout(copyTimer) })
 
 <template>
   <section class="lesson-watch">
-    <header class="lesson-nav">
-      <RouterLink :to="toSource" class="lesson-control">
-        <AppIcon name="arrow-left" :size="16" /> {{ backLabel }}
+    <header class="lesson-nav" :class="{ 'has-video': video }">
+      <RouterLink :to="toSource" class="lesson-control lesson-back" :aria-label="backLabel">
+        <AppIcon name="arrow-left" :size="16" /> <span>{{ backLabel }}</span>
       </RouterLink>
       <div v-if="video" class="lesson-actions">
         <button type="button" class="lesson-control" @click="shareVideo"><AppIcon name="share" :size="16" /> 分享课程</button>
         <RouterLink :to="coachRoute" class="lesson-control lesson-primary"><AppIcon name="skateboard" :size="16" /> 向 AI 提问</RouterLink>
       </div>
+      <template v-if="video">
+      <div class="watch-action-bar" role="group" aria-label="视频操作">
+        <button type="button" class="lesson-control" @click="copyVideoLink"><AppIcon name="copy" :size="16" /> 复制课程链接</button>
+        <RouterLink :to="coachRoute" class="lesson-control lesson-primary"><AppIcon name="skateboard" :size="16" /> 向 AI 提问</RouterLink>
+      </div>
+      </template>
     </header>
-    <p v-if="copied" class="lesson-note lesson-copy-desktop" role="status">{{ copied }}</p>
+    <p v-if="copied" class="lesson-note lesson-copy-status" role="status">{{ copied }}</p>
     <p v-if="loading" class="lesson-panel" role="status">正在加载教学内容…</p>
     <section v-else-if="failed" class="lesson-panel">
       <h1 ref="titleRef">暂时找不到这节课</h1>
@@ -111,7 +117,6 @@ onBeforeUnmount(() => { sequence++; window.clearTimeout(copyTimer) })
     </section>
     <template v-else-if="video">
       <div class="lesson-title">
-        <p class="lesson-eyebrow">SKATEHUB 教学</p>
         <h1 ref="titleRef">{{ video.title || '滑板教学' }}</h1>
         <p v-if="date(video.createTime)" class="lesson-note">发布于 {{ date(video.createTime) }}</p>
       </div>
@@ -161,17 +166,12 @@ onBeforeUnmount(() => { sequence++; window.clearTimeout(copyTimer) })
           </button>
         </aside>
       </div>
-      <div class="watch-action-bar" role="group" aria-label="视频操作">
-        <p v-if="copied" class="lesson-mobile-status" role="status">{{ copied }}</p>
-        <button type="button" class="lesson-control" @click="copyVideoLink"><AppIcon name="copy" :size="16" /> 复制课程链接</button>
-        <RouterLink :to="coachRoute" class="lesson-control lesson-primary"><AppIcon name="skateboard" :size="16" /> 向 AI 提问</RouterLink>
-      </div>
     </template>
   </section>
 </template>
 
 <style scoped>
-.lesson-watch {color:var(--lg-text,#152622);width:min(100%,1280px);margin:0 auto;display:grid;grid-template-columns:minmax(0,1fr);gap:18px;min-width:0;padding:4px 0 32px}
+.lesson-watch {color:var(--lg-text,#152622);width:min(100%,1280px);margin:0 auto;display:grid;grid-template-columns:minmax(0,1fr);gap:13px;min-width:0;padding:3px 0 32px}
 .lesson-nav,.lesson-actions{display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap}
 .lesson-control {display:inline-flex;gap:7px;align-items:center;min-height:44px;justify-content:center;padding:8px 15px;border:1px solid var(--lg-border,#d9e4de);border-radius:24px;background:var(--lg-glass,var(--lg-surface,#fff));backdrop-filter:blur(16px);color:var(--lg-text,#152622);font-size:14px;line-height:20px;font-weight:600;cursor:pointer;text-decoration:none}
 .lesson-primary{background:var(--lg-primary,#195b49);color:var(--lg-on-primary,#fff);border-color:transparent;backdrop-filter:none}
@@ -203,13 +203,22 @@ onBeforeUnmount(() => { sequence++; window.clearTimeout(copyTimer) })
 .lesson-tags{display:flex;gap:6px;flex-wrap:wrap;list-style:none;margin:6px 0 9px;padding:0!important}
 .lesson-tags li{font-size:13px;color:var(--lg-accent,#217261);background:var(--lg-soft,#eff5ef);border-radius:20px;padding:3px 9px;margin:0!important;max-width:100%;overflow-wrap:anywhere}
 .watch-action-bar{display:none}
+.lesson-watch :is(h1,h2)[tabindex="-1"]:focus{outline:none}
+.lesson-copy-status{margin:0;color:var(--lg-accent,#217261)}
 @media (max-width:980px){
-  .lesson-watch{padding-bottom:96px}
-  .lesson-actions,.lesson-copy-desktop{display:none}
-  .watch-action-bar{position:fixed;z-index:20;bottom:calc(76px + env(safe-area-inset-bottom,0px));left:50%;transform:translateX(-50%);width:min(460px,calc(100% - 24px));display:flex;gap:6px;align-items:center;justify-content:center;padding:5px;border:1px solid var(--lg-border,#d9e4de);border-radius:27px;background:var(--lg-glass,#f5faf6);backdrop-filter:blur(16px)}
-  .watch-action-bar .lesson-control{flex:1;background:transparent;backdrop-filter:none;box-shadow:none}
+  .lesson-watch{padding-bottom:26px}
+  .lesson-actions{display:none}
+  .lesson-nav.has-video{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center}
+  .watch-action-bar{display:flex;gap:6px;align-items:center;justify-content:flex-end;min-width:0}
+  .watch-action-bar .lesson-control{padding:7px 11px;gap:5px;font-size:13px;backdrop-filter:none;box-shadow:none;white-space:nowrap}
   .watch-action-bar .lesson-primary{background:var(--lg-primary,#195b49)}
-  .lesson-mobile-status{position:absolute;bottom:100%;margin:0 0 7px;padding:5px 10px;border-radius:12px;background:var(--lg-surface,#fff);color:var(--lg-text,#152622);font-size:13px;line-height:20px;border:1px solid var(--lg-border,#d9e4de)}
+}
+@media(max-width:520px){
+  .lesson-nav.has-video .lesson-back{width:44px;padding:0}
+  .lesson-nav.has-video .lesson-back span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .lesson-title h1{font-size:clamp(26px,7vw,32px)}
+  .lesson-panel{padding:13px 15px}
+  .lesson-grid,.lesson-main{gap:12px}
 }
 @media (max-width:850px){.lesson-grid{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:520px){.media-unavailable{grid-template-columns:minmax(0,1fr)}.media-unavailable img{max-width:100%;width:100%;max-height:130px}}

@@ -1,9 +1,13 @@
 ﻿<script setup>
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import AiLoadingOverlay from '../components/AiLoadingOverlay.vue'
 import { api } from '../api'
 import { BULLETIN_TYPES } from '../constants/bulletin'
+import SocialModal from '../components/SocialModal.vue'
+import AdminPublishComposer from './admin/AdminPublishComposer.vue'
+import { adminDraftKey, readAdminDraft, writeAdminDraft } from './admin/sessionDraft'
+import './admin/admin-palette.css'
 
 const AdminReviewPanel = defineAsyncComponent(() => import('./admin/AdminReviewPanel.vue'))
 const BoardAssistantPanel = defineAsyncComponent(() => import('./admin/BoardAssistantPanel.vue'))
@@ -94,7 +98,20 @@ const commentContextLoading = ref(false)
 const activeCommentContext = ref(null)
 const adminLoadError = ref('')
 const dashboardUpdatedAt = ref('')
-const dashboardLoading = ref(false)
+const dashboardReviewActivities = ref([])
+const dashboardPendingActivities = ref(0)
+const dashboardLoading = ref(true)
+const dashboardFailed = ref('')
+let dashboardInFlight = false
+const panelHeading = ref(null)
+const publishKind = ref('')
+const contentLoaded = ref(false)
+const contentLoading = ref(false)
+const contentTabTitles = { notice:'公告', news:'资讯', place:'场地', banner:'轮播', video:'教学视频' }
+const publishFeedback = ref('')
+const noticeBusy = ref(null)
+const noticePending = ref(null)
+const noticeDraft = ref(null)
 const adminToasts = ref([])
 let toastSequence = 0
 const toastTimers = new Set()
@@ -110,11 +127,19 @@ const bulletinTypeStats = ref([])
 const newsList = ref([])
 const newsDetailVisible = ref(false)
 const newsDetailLoading = ref(false)
+const newsDetailError = ref('')
+const newsActionError = ref('')
+const newsActionText = ref('')
+const newsDecision = ref(null)
+const newsOriginalFields = ref('')
+const newsPendingRead = ref(null)
+const newsDetailTarget = ref(null)
+let newsDetailSequence = 0
+let newsDetailsDraftKey = ''
 const newsReprocessLoading = ref(false)
 const newsSyncLoading = ref(false)
 const newsSyncMode = ref('')
 const newsReviewLoading = ref(false)
-const newsQuickReviewId = ref('')
 const newsBatchReviewLoading = ref(false)
 const newsSyncSummary = ref(null)
 const activeNewsDetail = ref(null)
@@ -196,16 +221,6 @@ const reportTimeOptions = [
   { label: '近 30 天', value: '30d' }
 ]
 
-const noticeForm = reactive({ title: '', content: '', status: '0' })
-const newsForm = reactive({
-  title: '',
-  content: '',
-  summary: '',
-  category: '',
-  cover: '',
-  sourceName: '',
-  sourceUrl: ''
-})
 const newsEditForm = reactive({
   newsId: null,
   title: '',
@@ -227,6 +242,15 @@ const newsEditForm = reactive({
   aiErrorMessage: '',
   syncTime: ''
 })
+const editableNewsKeys = ['title', 'content', 'summary', 'category', 'cover', 'sourceName', 'sourceUrl']
+const editNewsPayload = () => Object.fromEntries(editableNewsKeys.map(key => [key, String(newsEditForm[key] || '').trim()]))
+const newsEditDirty = computed(() => Boolean(newsOriginalFields.value && JSON.stringify(editNewsPayload()) !== newsOriginalFields.value))
+watch(newsEditDirty, dirty => {
+  if (dirty && newsDetailsDraftKey) writeAdminDraft(newsDetailsDraftKey, editNewsPayload())
+})
+watch(editNewsPayload, data => {
+  if (newsEditDirty.value && newsDetailsDraftKey) writeAdminDraft(newsDetailsDraftKey, data)
+}, { deep: true })
 const placeForm = reactive({ name: '', address: '', intro: '', score: 4.5 })
 const bannerForm = reactive({ title: '', imageUrl: '', linkUrl: '/community', sortNum: 0, intervalSeconds: 5, status: '0' })
 const bannerFileInputRef = ref(null)
@@ -271,10 +295,10 @@ const navGroups = [
   },
   {
     key: 'publishing',
-    label: '内容配置',
-    hint: '维护站内展示',
+    label: '发布与配置',
+    hint: '公告、资讯和首页展示',
     items: [
-      { key: 'content', label: '内容管理', icon: 'content', desc: '公告、资讯、场地、轮播和视频' },
+      { key: 'content', label: '发布管理', icon: 'content', desc: '公告、资讯、场地、轮播和视频' },
       { key: 'boardAssistant', label: '选板数据维护', icon: 'skateboard', desc: '产品、规格、报价、搭配规则与模板' }
     ]
   }
@@ -287,12 +311,11 @@ const navItems = navGroups.flatMap(group =>
   }))
 )
 const quickAdminActions = [
-  { key: 'review', label: '审核待办', desc: '活动、快讯、举报', icon: 'notice', tab: 'reviewCenter', reviewTab: 'all' },
-  { key: 'posts', label: '帖子治理', desc: '筛选、AI 建议、批量处理', icon: 'posts', tab: 'posts' },
-  { key: 'comments', label: '评论治理', desc: '按帖子看上下文', icon: 'comments', tab: 'comments' },
-  { key: 'news', label: '资讯审核', desc: 'AI 处理结果与批量审核', icon: 'news', tab: 'content', contentTab: 'news' }
+  { key: 'notice', label: '新建公告', desc: '预览后发布到首页', icon: 'notice', tab: 'content', contentTab: 'notice', publish: 'notice' },
+  { key: 'createNews', label: '新建资讯', desc: '手动编写，可选 AI 预览', icon: 'posts', tab: 'content', contentTab: 'news', publish: 'news' },
+  { key: 'news', label: '资讯审核', desc: '核对原文和 AI 结果', icon: 'news', tab: 'content', contentTab: 'news', newsFilter: '0' },
+  { key: 'review', label: '审核待办', desc: '活动、快讯、举报和场地', icon: 'admin', tab: 'reviewCenter', reviewTab: 'all', statusFilter: 'pending' }
 ]
-
 const activeNavItem = computed(() => navItems.find(item => item.key === tab.value) || navItems[0])
 const activeNavGroup = computed(() => navGroups.find(group => group.key === activeNavItem.value?.groupKey) || navGroups[0])
 
@@ -400,18 +423,13 @@ const currentPrimaryAction = computed(() => {
     comments: { label: selectedCommentIds.value.length ? '批量删除评论' : '刷新评论', icon: selectedCommentIds.value.length ? 'x' : 'refresh', handler: () => selectedCommentIds.value.length ? batchDeleteComments() : refreshCurrentTab() },
     activities: { label: '看待审核活动', icon: 'activities', handler: () => { activityReviewFilter.value = '0'; pageState.activities.page = 1; loadActivities() } },
     reports: { label: '刷新举报', icon: 'refresh', handler: refreshCurrentTab },
-    content: { label: contentTab.value === 'news' ? '仅看待审资讯' : '刷新内容', icon: contentTab.value === 'news' ? 'notice' : 'refresh', handler: () => { if (contentTab.value === 'news') newsStatusFilter.value = '0'; else refreshCurrentTab() } }
+    content: { label: '刷新内容', icon: 'refresh', handler: refreshCurrentTab }
   }
   return map[tab.value] || map.workbench
 })
 const panelSummaryItems = computed(() => {
   const count = value => Number(value || 0)
   const map = {
-    workbench: [
-      { label: '待办', value: pendingReviewTotal.value + newsAuditStats.value.pending },
-      { label: '帖子', value: count(stats.value.postTotal) },
-      { label: '用户', value: count(stats.value.userTotal) }
-    ],
     stats: [
       { label: '用户', value: count(stats.value.userTotal) },
       { label: '帖子', value: count(stats.value.postTotal) },
@@ -458,7 +476,7 @@ const panelSummaryItems = computed(() => {
       { label: '公告', value: notices.value.length }
     ]
   }
-  return map[tab.value] || []
+  return loadedTabs[tab.value] && tab.value !== 'content' ? map[tab.value] || [] : []
 })
 const pagedPlaces = computed(() => sliceByPage(places.value, contentPageState.places))
 const pagedBanners = computed(() => sliceByPage(banners.value, contentPageState.banners))
@@ -488,14 +506,31 @@ const reviewCenterTabs = [
 const moderationSteps = ['抽取正文', '分析元信息', '识别风险点', '判断风险等级', '整理审核建议']
 let newsSyncPollTimer = null
 
-function switchAdminTab(key) {
+async function switchAdminTab(key) {
   if (!key || tab.value === key) return
   tab.value = key
+  await nextTick()
+  panelHeading.value?.focus({ preventScroll: true })
+  window.scrollTo({ top: 0, behavior: 'instant' })
+}
+
+function startPublishing(kind, item = null) {
+  publishFeedback.value = ''
+  contentTab.value = kind
+  noticeDraft.value = kind === 'notice' ? item : null
+  publishKind.value = kind
+}
+function chooseContent(key) {
+  publishKind.value = ''
+  publishFeedback.value = ''
+  contentTab.value = key
 }
 
 function runQuickAdminAction(action) {
   if (action.reviewTab) reviewCenterTab.value = action.reviewTab
-  if (action.contentTab) contentTab.value = action.contentTab
+  if (action.contentTab) chooseContent(action.contentTab)
+  if (action.newsFilter) newsStatusFilter.value = action.newsFilter
+  if (action.publish) startPublishing(action.publish)
   if (action.statusFilter) reviewStatusFilter.value = action.statusFilter
   if (action.reportStatus) reportFilters.status = action.reportStatus
   switchAdminTab(action.tab)
@@ -1523,24 +1558,72 @@ async function deleteActivity(id) {
 }
 
 async function loadContentData() {
-  const [noticeData, newsData, placeData, pendingPlaceData, bannerData, placeReviewData, videoData] = await Promise.all([
-    api.adminNotices(),
-    api.adminNews(),
-    api.adminPlaces(),
-    api.adminPendingPlaces(),
-    api.adminBanners(),
-    api.adminPlaceReviews(),
-    api.adminVideos()
-  ])
-  notices.value = noticeData
-  newsList.value = newsData
-  places.value = placeData
-  pendingPlaces.value = pendingPlaceData || []
-  banners.value = bannerData
-  placeReviews.value = placeReviewData || []
-  videos.value = videoData || []
+  contentLoading.value = true
+  contentLoaded.value = false
+  try {
+    const parts = await Promise.allSettled([
+      api.adminNotices(), api.adminNews(), api.adminPlaces(), api.adminPendingPlaces(),
+      api.adminBanners(), api.adminPlaceReviews(), api.adminVideos()
+    ])
+    const targets = [notices, newsList, places, pendingPlaces, banners, placeReviews, videos]
+    let failed = 0
+    parts.forEach((part, index) => {
+      if (part.status === 'fulfilled' && Array.isArray(part.value)) targets[index].value = part.value
+      else failed++
+    })
+    normalizeContentPages()
+    pruneSelectedNewsIds()
+    if (failed) throw new Error(`${failed} 组内容暂时没有读到；已加载的内容仍可使用。`)
+    contentLoaded.value = true
+  } finally { contentLoading.value = false }
+}
+
+async function readNoticeList() {
+  const records = await api.adminNotices()
+  if (!Array.isArray(records)) throw new Error('公告列表未返回有效数据')
+  notices.value = records
+  normalizeContentPages()
+  return records
+}
+
+async function readNewsList() {
+  const records = await api.adminNews()
+  if (!Array.isArray(records)) throw new Error('资讯列表未返回有效数据')
+  newsList.value = records
   normalizeContentPages()
   pruneSelectedNewsIds()
+  return records
+}
+
+async function finishPublishing(result) {
+  publishFeedback.value = result.label
+  publishKind.value = ''
+  if (result.kind === 'notice') contentPageState.notices = 1
+  else {
+    newsStatusFilter.value = result.status
+    contentPageState.news = 1
+  }
+  try {
+    await (result.kind === 'notice' ? readNoticeList() : readNewsList())
+  } catch (_) {
+    publishFeedback.value += '；列表刷新失败，可稍后刷新查看。'
+  }
+}
+
+async function toggleNoticeState() {
+  if (!noticePending.value || noticeBusy.value) return
+  const { record, status } = noticePending.value
+  noticeBusy.value = record.noticeId
+  publishFeedback.value = ''
+  try {
+    const updated = await api.adminUpdateNotice(record.noticeId, { title: record.title, content: record.content, status })
+    if (String(updated?.status) !== status) throw new Error('状态未确认，请刷新核对')
+    noticePending.value = null
+    await readNoticeList()
+    publishFeedback.value = status === '0' ? '公告已发布' : '公告已下线'
+  } catch (error) {
+    showToast(error?.message || '公告状态没有确认，请刷新核对', 'danger')
+  } finally { noticeBusy.value = null }
 }
 
 async function loadReports() {
@@ -1566,36 +1649,59 @@ async function applyReportFilters() {
 }
 
 async function loadWorkbench() {
+  if (dashboardInFlight) return
+  dashboardInFlight = true
   dashboardLoading.value = true
+  dashboardFailed.value = ''
   try {
-    const [, , , newsData] = await Promise.all([
-      loadStats(),
-      loadAnalytics(),
-      loadReviewCenterData(),
-      api.adminNews()
+    const [nextStats, nextAnalytics, reviewParts, newsData] = await Promise.all([
+      api.adminStats(), api.adminAnalytics(), fetchReviewCenterData(true), api.adminNews()
     ])
-    newsList.value = newsData || []
+    if (!nextStats || !Number.isFinite(nextStats.userTotal) || !nextAnalytics ||
+        !Array.isArray(nextAnalytics.trend7d) || !Array.isArray(newsData)) {
+      throw new Error('收到的工作台数据不完整，无法判断运营状态。')
+    }
+    const pendingActivityPage = reviewParts[0]
+    if (!Array.isArray(pendingActivityPage?.list) || !Number.isFinite(pendingActivityPage.total) ||
+        pendingActivityPage.total < pendingActivityPage.list.length) {
+      throw new Error('未收到完整的待审核活动计数。')
+    }
+    applyReviewCenterData(reviewParts, true)
+    dashboardReviewActivities.value = pendingActivityPage.list
+    dashboardPendingActivities.value = pendingActivityPage.total
+    stats.value = nextStats
+    analytics.value = nextAnalytics
+    newsList.value = newsData
     pruneSelectedNewsIds()
     dashboardUpdatedAt.value = new Date().toISOString()
+  } catch (error) {
+    dashboardFailed.value = error?.message || '工作台加载失败'
+    throw error
   } finally {
+    dashboardInFlight = false
     dashboardLoading.value = false
   }
 }
 
-async function loadReviewCenterData() {
-  const [activityData, reportData, bulletinData, pendingPlaceData, placeReviewData] = await Promise.all([
-    api.adminActivities({ page: 1, size: 50 }),
-    api.adminReports({ status: 'pending' }),
-    api.adminBulletins({ type: null, status: null }),
-    api.adminPendingPlaces(),
-    api.adminPlaceReviews()
+function fetchReviewCenterData(pendingActivitiesOnly = false) {
+  return Promise.all([
+    api.adminActivities({ page: 1, size: 50, ...(pendingActivitiesOnly ? { reviewStatus: '0' } : {}) }), api.adminReports({ status: 'pending' }),
+    api.adminBulletins({ type: null, status: null }), api.adminPendingPlaces(), api.adminPlaceReviews()
   ])
-  reviewActivities.value = activityData.list || []
-  reports.value = reportData || []
-  reviewBulletins.value = bulletinData || []
-  pendingPlaces.value = pendingPlaceData || []
-  placeReviews.value = placeReviewData || []
 }
+
+function applyReviewCenterData([activityData, reportData, bulletinData, pendingPlaceData, placeReviewData], skipActivityList = false) {
+  if (![activityData?.list, reportData, bulletinData, pendingPlaceData, placeReviewData].every(Array.isArray)) {
+    throw new Error('审核队列未返回完整数据，请刷新重试。')
+  }
+  if (!skipActivityList) reviewActivities.value = activityData.list
+  reports.value = reportData
+  reviewBulletins.value = bulletinData
+  pendingPlaces.value = pendingPlaceData
+  placeReviews.value = placeReviewData
+}
+
+async function loadReviewCenterData() { applyReviewCenterData(await fetchReviewCenterData()) }
 
 async function handleReport(item, status, templateKey = '') {
   const handleNote = resolveReviewNote({ ...item, type: 'report' }, status === '2' ? 'reject' : 'done', templateKey)
@@ -1693,16 +1799,6 @@ function clearSelectedNews() {
   selectedNewsIds.value = []
 }
 
-function resetNewsForm() {
-  newsForm.title = ''
-  newsForm.content = ''
-  newsForm.summary = ''
-  newsForm.category = ''
-  newsForm.cover = ''
-  newsForm.sourceName = ''
-  newsForm.sourceUrl = ''
-}
-
 function fillNewsEditForm(detail = {}) {
   newsEditForm.newsId = detail.newsId ?? null
   newsEditForm.title = detail.title || ''
@@ -1725,44 +1821,85 @@ function fillNewsEditForm(detail = {}) {
   newsEditForm.syncTime = detail.syncTime || ''
 }
 
+function resetNewsDetail(result, restore = false) {
+  activeNewsDetail.value = result
+  fillNewsEditForm(result)
+  newsOriginalFields.value = JSON.stringify(editNewsPayload())
+  if (restore) {
+    const cached = readAdminDraft(newsDetailsDraftKey)
+    if (cached) {
+      editableNewsKeys.forEach(key => { if (typeof cached[key] === 'string') newsEditForm[key] = cached[key] })
+      newsActionText.value = '已恢复本标签页中未保存的人工编辑。'
+    }
+  }
+}
+
 function closeNewsDetail() {
+  if (newsReviewLoading.value || newsReprocessLoading.value) return
+  if (newsEditDirty.value && !writeAdminDraft(newsDetailsDraftKey, editNewsPayload()) &&
+      !window.confirm('此浏览器不能保存本地草稿。确认放弃没有保存的编辑？')) return
+  newsDetailSequence++
   newsDetailVisible.value = false
   newsDetailLoading.value = false
   activeNewsDetail.value = null
+  newsOriginalFields.value = ''
+  newsDetailsDraftKey = ''
+  newsPendingRead.value = null
 }
 
 async function openNewsDetail(item) {
   if (!item?.newsId) return
+  const seq = ++newsDetailSequence
+  newsDetailTarget.value = item
   newsDetailVisible.value = true
   newsDetailLoading.value = true
+  newsDetailError.value = ''
+  newsActionError.value = ''
+  newsActionText.value = ''
+  newsOriginalFields.value = ''
+  newsDetailsDraftKey = ''
+  activeNewsDetail.value = null
   try {
-    const detail = await api.adminNewsDetail(item.newsId)
-    activeNewsDetail.value = detail
-    fillNewsEditForm(detail)
+    const [detail, key] = await Promise.all([
+      api.adminNewsDetail(item.newsId), adminDraftKey('review:' + item.newsId).catch(() => '')
+    ])
+    if (seq !== newsDetailSequence) return
+    if (Number(detail?.newsId) !== Number(item.newsId)) throw new Error('资讯详情尚未读取成功。')
+    newsDetailsDraftKey = key
+    resetNewsDetail(detail, true)
   } catch (error) {
-    showToast(error?.message || '资讯详情加载失败')
-    closeNewsDetail()
+    if (seq === newsDetailSequence) newsDetailError.value = error?.message || '资讯详情加载失败'
   } finally {
-    newsDetailLoading.value = false
+    if (seq === newsDetailSequence) newsDetailLoading.value = false
   }
 }
 
 async function reprocessNewsAi() {
-  if (!newsEditForm.newsId || newsReprocessLoading.value) {
-    return
-  }
+  if (!newsEditForm.newsId || newsReprocessLoading.value || newsEditDirty.value) return
   newsReprocessLoading.value = true
+  newsActionError.value = ''
+  newsActionText.value = ''
   try {
     const detail = await api.adminReprocessNewsAi(newsEditForm.newsId)
-    activeNewsDetail.value = detail
-    fillNewsEditForm(detail)
-    await loadContentData()
-    showToast('资讯 AI 重跑完成，已刷新最新结果')
+    if (Number(detail?.newsId) !== Number(newsEditForm.newsId)) throw new Error('AI 结果未确认，请重试读取。')
+    resetNewsDetail(detail)
+    newsActionText.value = detail.aiStatus === 'FAILED'
+      ? 'AI 未完成，原始资料和展示内容没有改变。'
+      : 'AI 建议已更新，不会修改展示正文或发布状态。'
   } catch (error) {
-    showToast(error?.message || '资讯 AI 重跑失败')
+    newsActionError.value = error?.message || '资讯 AI 重跑失败'
   } finally {
     newsReprocessLoading.value = false
   }
+}
+
+function takeNewsAi() {
+  if (!newsEditForm.newsId || newsReprocessLoading.value || newsPendingRead.value) return
+  const patch = { title: newsEditForm.aiTitle, summary: newsEditForm.aiSummary,
+    content: newsEditForm.aiTranslatedContent,
+    category: newsCategoryOptions.includes(newsEditForm.aiCategory) ? newsEditForm.aiCategory : '' }
+  for (const [key, value] of Object.entries(patch)) { if (String(value || '').trim()) newsEditForm[key] = value }
+  newsActionText.value = '建议已填入展示字段，还没有保存。'
 }
 
 async function syncNewsOnce() {
@@ -1842,75 +1979,91 @@ function startNewsSyncPolling() {
   }, 3000)
 }
 
-async function saveNewsDetail() {
-  clearGroupErrors('news')
-  if (!newsEditForm.newsId) {
-    showToast('当前资讯缺少有效 ID，暂时无法保存')
+function safeNewsLink(value) {
+  try { return ['http:', 'https:'].includes(new URL(value).protocol) ? value : '' } catch (_) { return '' }
+}
+
+function saveNewsDetail() {
+  newsActionError.value = ''
+  newsActionText.value = ''
+  if (!newsEditForm.newsId || newsPendingRead.value || !newsEditDirty.value) return
+  const payload = editNewsPayload()
+  if (!payload.title || !payload.content) {
+    newsActionError.value = '请填写展示标题和正文。'
     return
   }
-  if (!String(newsEditForm.title || '').trim()) setError('news', 'title', '请填写展示标题')
-  if (!String(newsEditForm.content || '').trim()) setError('news', 'content', '请填写展示正文')
-  if (hasGroupErrors('news')) return
-
-  await api.adminUpdateNews(newsEditForm.newsId, {
-    title: newsEditForm.title,
-    content: newsEditForm.content,
-    summary: newsEditForm.summary,
-    category: newsEditForm.category,
-    cover: newsEditForm.cover,
-    sourceName: newsEditForm.sourceName,
-    sourceUrl: newsEditForm.sourceUrl,
-    originTitle: newsEditForm.originTitle,
-    originContent: newsEditForm.originContent,
-    originSummary: newsEditForm.originSummary,
-    aiTitle: newsEditForm.aiTitle,
-    aiSummary: newsEditForm.aiSummary,
-    aiCategory: newsEditForm.aiCategory,
-    aiTranslatedContent: newsEditForm.aiTranslatedContent,
-    status: newsEditForm.status
-  })
-  await loadContentData()
-  if (newsEditForm.newsId) {
-    const detail = await api.adminNewsDetail(newsEditForm.newsId)
-    activeNewsDetail.value = detail
-    fillNewsEditForm(detail)
+  if ([payload.sourceUrl, payload.cover].some(value => value && !safeNewsLink(value))) {
+    newsActionError.value = '来源或封面需要完整的 http(s) 链接。'
+    return
   }
+  const sourceKeys = ['originTitle','originContent','originSummary','aiTitle','aiSummary','aiCategory','aiTranslatedContent']
+  sourceKeys.forEach(key => { payload[key] = newsEditForm[key] })
+  newsDecision.value = { type:'save', newsId:newsEditForm.newsId, title:payload.title, status:String(newsEditForm.status), payload }
 }
 
-async function reviewNews(status) {
-  if (!newsEditForm.newsId || newsReviewLoading.value) return
+function requestNewsReview(item, status) {
+  if (!item?.newsId || newsReviewLoading.value || newsBatchReviewLoading.value || newsPendingRead.value) return
+  if (newsDetailVisible.value && newsEditDirty.value) {
+    newsActionError.value = '请先保存人工编辑，再审核已保存的版本。'
+    return
+  }
+  newsDecision.value = { type:'review', newsId:item.newsId, title:item.title, status }
+}
+
+async function readNewsResult(decision) {
+  const detail = await api.adminNewsDetail(decision.newsId)
+  const expectedFields = decision.type === 'save' ? editableNewsKeys : []
+  if (Number(detail?.newsId) !== Number(decision.newsId) || String(detail.status) !== decision.status ||
+      expectedFields.some(key => String(detail[key] || '').trim() !== decision.payload[key])) {
+    throw new Error('回读的数据与本次操作不一致。')
+  }
+  if (activeNewsDetail.value?.newsId === detail.newsId) {
+    if (decision.type === 'save') writeAdminDraft(newsDetailsDraftKey, null)
+    resetNewsDetail(detail)
+  }
+  const index = newsList.value.findIndex(item => Number(item.newsId) === Number(detail.newsId))
+  if (index >= 0) newsList.value.splice(index, 1, detail)
+  newsPendingRead.value = null
+  newsActionError.value = ''
+  newsActionText.value = decision.type === 'save'
+    ? '展示内容已保存，已核对服务端记录。'
+    : decision.status === '1' ? '资讯已审核通过并发布。' : '资讯已驳回，不对外展示。'
+  showToast(newsActionText.value)
+  newsDecision.value = null
+}
+async function submitNewsDecision() {
+  const decision = newsDecision.value
+  if (!decision || newsReviewLoading.value || newsPendingRead.value) return
   newsReviewLoading.value = true
+  newsActionError.value = ''
+  newsActionText.value = ''
+  let acknowledged = false
   try {
-    await api.adminReviewNews(newsEditForm.newsId, { status })
-    newsEditForm.status = status
-    await loadContentData()
-    const detail = await api.adminNewsDetail(newsEditForm.newsId)
-    activeNewsDetail.value = detail
-    fillNewsEditForm(detail)
-    showToast(status === '1' ? '资讯已审核通过' : '资讯已驳回')
+    if (decision.type === 'save') await api.adminUpdateNews(decision.newsId, decision.payload)
+    else await api.adminReviewNews(decision.newsId, { status: decision.status })
+    acknowledged = true
+    await readNewsResult(decision)
   } catch (error) {
-    showToast(error?.message || '资讯审核失败')
-  } finally {
-    newsReviewLoading.value = false
-  }
-}
-
-async function reviewNewsItem(item, status) {
-  if (!item?.newsId || newsQuickReviewId.value || newsBatchReviewLoading.value) return
-  newsQuickReviewId.value = item.newsId
-  try {
-    await api.adminReviewNews(item.newsId, { status })
-    await loadContentData()
-    if (activeNewsDetail.value?.newsId === item.newsId) {
-      const detail = await api.adminNewsDetail(item.newsId)
-      activeNewsDetail.value = detail
-      fillNewsEditForm(detail)
+    const message = error?.message || '资讯操作失败'
+    if (acknowledged || /请求超时|network error|failed to fetch|status code 5\d\d/i.test(message)) {
+      newsPendingRead.value = decision
+      newsActionError.value = message + '。请先重新核对结果，不要重复提交。'
+    } else {
+      newsActionError.value = message + '。没有丢弃编辑，可返回修正后重试。'
     }
-  } catch (error) {
-    showToast(error?.message || '资讯审核失败')
-  } finally {
-    newsQuickReviewId.value = ''
-  }
+  } finally { newsReviewLoading.value = false }
+}
+async function recheckNewsDecision() {
+  if (!newsPendingRead.value || newsReviewLoading.value) return
+  newsReviewLoading.value = true
+  try { await readNewsResult(newsPendingRead.value) } catch (error) {
+    newsActionError.value = error?.message || '目前无法核对结果。'
+  } finally { newsReviewLoading.value = false }
+}
+function closeNewsDecision() {
+  if (newsReviewLoading.value) return
+  if (!newsPendingRead.value) newsActionError.value = ''
+  newsDecision.value = null
 }
 
 async function batchReviewNews(status) {
@@ -1928,34 +2081,27 @@ async function batchReviewNews(status) {
 
   newsBatchReviewLoading.value = true
   try {
-    const results = await Promise.allSettled(
-      targets.map(item => api.adminReviewNews(item.newsId, { status }))
-    )
+    const results = await Promise.allSettled(targets.map(async item => {
+      await api.adminReviewNews(item.newsId, { status })
+      const saved = await api.adminNewsDetail(item.newsId)
+      if (String(saved?.status) !== status) throw new Error('审核后未能核对状态')
+      return saved
+    }))
     const successCount = results.filter(item => item.status === 'fulfilled').length
     const failedCount = results.length - successCount
-    selectedNewsIds.value = []
-    await loadContentData()
-    showToast(failedCount ? `已处理 ${successCount} 条，失败 ${failedCount} 条。` : `已批量${actionLabel} ${successCount} 条资讯。`)
+    selectedNewsIds.value = targets.filter((_item, i) => results[i].status === 'rejected').map(item => item.newsId)
+    try { await readNewsList() } catch (_) { showToast('列表刷新失败，请先核对状态。', 'warning') }
+    if (failedCount) showToast(`已核对 ${successCount} 条，${failedCount} 条未确认。请先检查，不要重复提交。`, 'warning')
+    else showToast(`已批量${actionLabel} ${successCount} 条资讯。`)
   } finally {
     newsBatchReviewLoading.value = false
   }
 }
 
-async function createNotice() {
-  clearGroupErrors('notice')
-  if (!String(noticeForm.title || '').trim()) setError('notice', 'title', '请填写公告标题')
-  if (!String(noticeForm.content || '').trim()) setError('notice', 'content', '请填写公告内容')
-  if (hasGroupErrors('notice')) return
-
-  await api.adminCreateNotice(noticeForm)
-  noticeForm.title = ''
-  noticeForm.content = ''
-  await loadContentData()
-}
-
 async function deleteNotice(id) {
-  await api.adminDeleteNotice(id)
-  await loadContentData()
+  if (!window.confirm('确认永久删除这条公告？下线可以保留内容。')) return
+  try { await api.adminDeleteNotice(id); await readNoticeList() }
+  catch (error) { showToast(error?.message || '删除未确认，请刷新核对', 'danger') }
 }
 
 async function reviewBulletin(item, status, templateKey = '') {
@@ -1966,17 +2112,6 @@ async function reviewBulletin(item, status, templateKey = '') {
 
 async function deleteBulletin(id) {
   await api.adminDeleteBulletin(id)
-  await loadContentData()
-}
-
-async function createNews() {
-  clearGroupErrors('news')
-  if (!String(newsForm.title || '').trim()) setError('news', 'title', '请填写资讯标题')
-  if (!String(newsForm.content || '').trim()) setError('news', 'content', '请填写资讯内容')
-  if (hasGroupErrors('news')) return
-
-  await api.adminCreateNews(newsForm)
-  resetNewsForm()
   await loadContentData()
 }
 
@@ -2166,7 +2301,7 @@ async function refreshAll() {
 }
 
 async function loadTabData(tabKey, force = false) {
-  if (!force && loadedTabs[tabKey]) return
+  if ((!force && loadedTabs[tabKey]) || (tabKey === 'workbench' && dashboardInFlight)) return
 
   adminLoadError.value = ''
   try {
@@ -2195,7 +2330,7 @@ async function loadTabData(tabKey, force = false) {
     loadedTabs[tabKey] = true
   } catch (error) {
     loadedTabs[tabKey] = false
-    adminLoadError.value = error?.message || '后台数据加载失败，请稍后重试'
+    if (tab.value === tabKey) adminLoadError.value = error?.message || '后台数据加载失败，请稍后重试'
   }
 }
 
@@ -2253,58 +2388,57 @@ onBeforeUnmount(() => {
       </div>
     </transition>
 
-    <aside class="left-nav">
+    <nav class="left-nav" aria-label="后台功能">
       <div class="brand-block">
-        <h2>后台管理中心</h2>
-        <p>按职责分区管理社区运营</p>
+        <h2>管理后台</h2>
       </div>
       <div v-for="group in navGroups" :key="group.key" class="nav-group">
         <div class="nav-group-head">
           <strong>{{ group.label }}</strong>
-          <span>{{ group.hint }}</span>
         </div>
         <button
           v-for="item in group.items"
           :key="item.key"
           :class="['nav-btn', { active: tab === item.key }]"
+          :aria-current="tab === item.key ? 'page' : undefined"
+          :aria-label="item.label"
           @click="switchAdminTab(item.key)"
         >
           <AppIcon :name="item.icon" :size="16" />
           <span class="nav-btn-text">
             <strong>{{ item.label }}</strong>
-            <small>{{ item.desc }}</small>
           </span>
           <em v-if="navBadge(item.key)" class="nav-badge">{{ navBadge(item.key) }}</em>
         </button>
       </div>
-    </aside>
+    </nav>
 
-    <section class="main-panel">
+    <section class="main-panel" aria-labelledby="admin-panel-heading">
       <div class="panel-head card admin-command-center">
         <div class="panel-title-block">
-          <span class="section-kicker">{{ activeNavGroup.label }}</span>
-          <h1>{{ activeNavItem?.label || '后台管理中心' }}</h1>
-          <p>{{ activeNavItem?.desc || '统一管理社区运营内容。' }}</p>
+          <h1 id="admin-panel-heading" ref="panelHeading" tabindex="-1">{{ activeNavItem?.label || '管理后台' }}</h1>
+          <p v-if="tab !== 'workbench'">{{ activeNavItem?.desc }}</p>
           <div v-if="panelSummaryItems.length" class="panel-summary">
             <span v-for="item in panelSummaryItems" :key="item.label" class="summary-pill">
               {{ item.label }} <strong>{{ item.value }}</strong>
             </span>
           </div>
         </div>
-        <div v-if="tab !== 'boardAssistant'" class="admin-head-actions">
+        <div v-if="!['boardAssistant', 'workbench'].includes(tab)" class="admin-head-actions">
           <button class="btn-primary module-primary-action" @click="currentPrimaryAction.handler">
             <AppIcon :name="currentPrimaryAction.icon" :size="15" />
             {{ currentPrimaryAction.label }}
           </button>
         </div>
       </div>
-      <p v-if="adminLoadError" class="error admin-load-error">{{ adminLoadError }}</p>
+      <p v-if="adminLoadError && tab !== 'workbench'" role="alert" class="error admin-load-error">{{ adminLoadError }}</p>
 
       <AdminDashboard
         v-if="tab === 'workbench'"
         :stats="stats"
         :analytics="analytics"
-        :review-activities="reviewActivities"
+        :review-activities="dashboardReviewActivities"
+        :pending-activity-count="dashboardPendingActivities"
         :review-bulletins="reviewBulletins"
         :reports="reports"
         :pending-places="pendingPlaces"
@@ -2313,7 +2447,7 @@ onBeforeUnmount(() => {
         :news-pending-count="newsAuditStats.pending"
         :updated-at="dashboardUpdatedAt"
         :loading="dashboardLoading"
-        :error="adminLoadError"
+        :error="dashboardFailed"
         @navigate="runQuickAdminAction"
         @refresh="refreshCurrentTab"
       />
@@ -2862,47 +2996,33 @@ onBeforeUnmount(() => {
       </div>
 
       <div v-if="tab === 'content'" class="content-tab-panel">
-        <div class="card module-section-head compact">
-          <div>
-            <span class="section-kicker">发布配置</span>
-            <h3>公告、资讯、场地和首页展示统一维护</h3>
-          </div>
-          <span class="muted">资讯待审 {{ newsAuditStats.pending }} 条</span>
+        <div class="card content-toolbar">
+          <nav class="content-tabs" aria-label="发布内容类型">
+            <button v-for="item in contentTabs" :key="item.key" type="button" class="btn-soft"
+              :aria-current="contentTab === item.key ? 'page' : undefined" @click="chooseContent(item.key)">{{ item.label }}</button>
+          </nav>
+          <button v-if="!publishKind && ['notice','news'].includes(contentTab)" type="button" class="btn-primary"
+            @click="startPublishing(contentTab)"><AppIcon name="plus" :size="16" /> 新建{{ contentTabTitles[contentTab] }}</button>
         </div>
-        <div class="card review-tabs">
-          <button
-            v-for="item in contentTabs"
-            :key="item.key"
-            class="btn-soft"
-            :class="{ active: contentTab === item.key }"
-            @click="contentTab = item.key"
-          >
-            {{ item.label }}
-          </button>
-        </div>
-
-        <div v-if="contentTab === 'notice'" class="card form-card">
-          <h3>公告管理</h3>
-          <label class="field-caption">公告标题 <span class="required">*</span></label>
-          <input
-            v-model="noticeForm.title"
-            :class="inputClass('notice', 'title')"
-            placeholder="例如：五一放假活动安排"
-            @input="clearError('notice', 'title')"
-          />
-          <p v-if="formErrors.notice.title" class="field-error">{{ formErrors.notice.title }}</p>
-          <label class="field-caption">公告内容 <span class="required">*</span></label>
-          <textarea
-            v-model="noticeForm.content"
-            :class="inputClass('notice', 'content')"
-            placeholder="请输入公告详细内容"
-            @input="clearError('notice', 'content')"
-          />
-          <p v-if="formErrors.notice.content" class="field-error">{{ formErrors.notice.content }}</p>
-          <button class="btn-primary" @click="createNotice">新增公告</button>
+        <p v-if="publishFeedback" class="publish-feedback" role="status">{{ publishFeedback }}</p>
+        <AdminPublishComposer v-if="publishKind" :key="publishKind + (noticeDraft?.noticeId || '')"
+          :kind="publishKind" :initial="noticeDraft" @close="publishKind = ''; noticeDraft = null" @saved="finishPublishing" />
+        <div v-if="contentTab === 'notice' && !publishKind" class="card form-card">
+          <h2>公告列表</h2>
+          <p class="muted">已发布的公告会显示在首页。草稿只有管理员可见。</p>
+          <p v-if="contentLoading" role="status" class="muted">正在加载公告…</p>
+          <p v-else-if="!notices.length && contentLoaded" class="muted">还没有公告。</p>
           <div v-for="n in pagedNotices" :key="n.noticeId" class="mini-row">
-            <strong>{{ n.title }}</strong>
-            <button class="btn-danger" @click="deleteNotice(n.noticeId)">删除</button>
+            <div class="admin-content-text"><strong>{{ n.title }}</strong>
+              <span class="record-status" :data-on="String(n.status) === '0'">{{ String(n.status) === '0' ? '已发布' : '未发布' }}</span>
+            </div>
+            <div class="row-actions">
+              <button type="button" class="btn-soft" @click="startPublishing('notice', n)">查看或编辑</button>
+              <button type="button" class="btn-soft" :disabled="Boolean(noticeBusy)" @click="noticePending = { record: n, status: String(n.status) === '0' ? '1' : '0' }">
+                {{ String(n.status) === '0' ? '下线' : '发布' }}
+              </button>
+              <button type="button" class="btn-danger" @click="deleteNotice(n.noticeId)">删除</button>
+            </div>
           </div>
           <div class="pagination-bar compact">
             <button class="btn-soft" :disabled="contentPageState.notices <= 1" @click="changeContentPage('notices', contentPageState.notices - 1, noticesTotalPages)">上一页</button>
@@ -2911,9 +3031,10 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <div v-if="contentTab === 'news'" class="card form-card">
-          <h3>资讯管理</h3>
-          <p class="muted">支持查看原始资讯与 AI 处理结果对比，人工可修正最终展示内容，并控制审核状态。</p>
+        <div v-if="contentTab === 'news' && !publishKind" class="card form-card">
+          <h2>资讯审核</h2>
+          <p class="muted">资讯经人工审核通过后在前台展示。</p>
+          <p v-if="contentLoading" role="status" class="muted">正在加载资讯…</p>
           <div class="news-audit-overview">
             <button class="news-audit-chip" :class="{ active: newsStatusFilter === '全部' }" @click="newsStatusFilter = '全部'">
               <strong>{{ newsList.length }}</strong>
@@ -2994,34 +3115,6 @@ onBeforeUnmount(() => {
               <button class="btn-soft compact-btn" :disabled="!canBatchReviewNews" @click="batchReviewNews('2')">批量驳回</button>
             </div>
           </div>
-          <label class="field-caption">资讯标题 <span class="required">*</span></label>
-          <input
-            v-model="newsForm.title"
-            :class="inputClass('news', 'title')"
-            placeholder="例如：2026 年滑板入门训练路线"
-            @input="clearError('news', 'title')"
-          />
-          <p v-if="formErrors.news.title" class="field-error">{{ formErrors.news.title }}</p>
-          <label class="field-caption">资讯摘要（可选）</label>
-          <textarea v-model="newsForm.summary" placeholder="可填写人工摘要，后续也可在详情中调整" />
-          <label class="field-caption">资讯分类</label>
-          <select v-model="newsForm.category">
-            <option value="">请选择或留空</option>
-            <option v-for="option in newsCategoryOptions" :key="option" :value="option">{{ option }}</option>
-          </select>
-          <label class="field-caption">来源名称（可选）</label>
-          <input v-model="newsForm.sourceName" placeholder="例如：World Skate / Thrasher" />
-          <label class="field-caption">原文链接（可选）</label>
-          <input v-model="newsForm.sourceUrl" placeholder="请输入原文链接 https://..." />
-          <label class="field-caption">资讯内容 <span class="required">*</span></label>
-          <textarea
-            v-model="newsForm.content"
-            :class="inputClass('news', 'content')"
-            placeholder="请输入资讯正文内容"
-            @input="clearError('news', 'content')"
-          />
-          <p v-if="formErrors.news.content" class="field-error">{{ formErrors.news.content }}</p>
-          <button class="btn-primary" @click="createNews">新增资讯</button>
           <div v-for="n in pagedNews" :key="n.newsId" class="mini-row news-review-row">
             <label class="news-row-check" :title="`选择：${n.title}`">
               <input
@@ -3044,15 +3137,15 @@ onBeforeUnmount(() => {
             <div class="row-actions">
               <button
                 class="btn-soft news-approve-btn"
-                :disabled="newsQuickReviewId === n.newsId || newsBatchReviewLoading || n.status === '1'"
-                @click="reviewNewsItem(n, '1')"
+                :disabled="newsReviewLoading || Boolean(newsPendingRead) || newsBatchReviewLoading || n.status === '1'"
+                @click="requestNewsReview(n, '1')"
               >
                 通过
               </button>
               <button
                 class="btn-soft"
-                :disabled="newsQuickReviewId === n.newsId || newsBatchReviewLoading || n.status === '2'"
-                @click="reviewNewsItem(n, '2')"
+                :disabled="newsReviewLoading || Boolean(newsPendingRead) || newsBatchReviewLoading || n.status === '2'"
+                @click="requestNewsReview(n, '2')"
               >
                 驳回
               </button>
@@ -3060,7 +3153,7 @@ onBeforeUnmount(() => {
               <button class="btn-danger" @click="deleteNews(n.newsId)">删除</button>
             </div>
           </div>
-          <p v-if="!pagedNews.length" class="muted">当前筛选下暂无资讯。</p>
+          <p v-if="!contentLoading && contentLoaded && !pagedNews.length" class="muted">当前筛选下暂无资讯。</p>
           <div class="pagination-bar compact">
             <button class="btn-soft" :disabled="contentPageState.news <= 1" @click="changeContentPage('news', contentPageState.news - 1, newsTotalPages)">上一页</button>
             <span class="muted">第 {{ contentPageState.news }} / {{ newsTotalPages }} 页</span>
@@ -3214,26 +3307,30 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
-    <div v-if="newsDetailVisible" class="news-detail-mask" @click.self="closeNewsDetail">
-      <div class="news-detail-modal">
-        <div class="news-detail-head">
-          <div>
-            <h3>资讯审核详情</h3>
-            <p>对比原始内容与 AI 结果，人工确认最终展示版本。</p>
-          </div>
-          <div class="news-detail-head-actions">
-            <button
-              class="btn-soft news-ai-refresh-btn"
-              :disabled="newsReprocessLoading || !newsEditForm.newsId"
-              @click="reprocessNewsAi"
-            >
-              {{ newsReprocessLoading ? 'AI 重跑中...' : '重跑 AI 结果' }}
-            </button>
-            <button class="btn-soft" @click="closeNewsDetail">关闭</button>
-          </div>
+    <SocialModal :visible="Boolean(noticePending)" title="确认公告状态" :locked="Boolean(noticeBusy)" @close="noticePending = null">
+      <p v-if="noticePending">「{{ noticePending.record.title }}」{{ noticePending.status === '0' ? '将显示在首页。' : '将不再在首页显示，公告内容会保留。' }}</p>
+      <div class="row-actions">
+        <button type="button" class="btn-soft" :disabled="Boolean(noticeBusy)" @click="noticePending = null">返回</button>
+        <button type="button" class="btn-primary" :disabled="Boolean(noticeBusy)" @click="toggleNoticeState">
+          {{ noticeBusy ? '处理中…' : noticePending?.status === '0' ? '确认发布公告' : '确认下线公告' }}
+        </button>
+      </div>
+    </SocialModal>
+    <SocialModal :visible="newsDetailVisible" title="资讯审核详情" wide :locked="newsReviewLoading || newsReprocessLoading" @close="closeNewsDetail">
+      <div class="news-detail-view">
+        <div class="news-detail-head-actions">
+          <p class="muted">核对原文与 AI 建议，先保存展示内容，再确认审核。</p>
+          <button type="button" v-if="activeNewsDetail" class="btn-soft news-ai-refresh-btn"
+            :disabled="newsEditDirty || newsReprocessLoading || newsReviewLoading || Boolean(newsPendingRead)" @click="reprocessNewsAi">
+            {{ newsReprocessLoading ? 'AI 重跑中…' : '更新 AI 建议' }}
+          </button>
         </div>
         <div class="news-detail-body">
-          <div v-if="newsDetailLoading" class="muted">正在加载资讯详情...</div>
+          <div v-if="newsDetailLoading" class="muted" role="status">正在加载资讯详情…</div>
+          <div v-else-if="newsDetailError">
+            <p role="alert" class="admin-publish-error">{{ newsDetailError }}</p>
+            <button type="button" class="btn-soft" @click="openNewsDetail(newsDetailTarget)">重试详情</button>
+          </div>
           <template v-else-if="activeNewsDetail">
             <div class="news-compare-grid">
               <div class="news-compare-card">
@@ -3250,14 +3347,14 @@ onBeforeUnmount(() => {
                   <pre>{{ cleanNewsText(newsEditForm.originContent) || '未保留原文内容' }}</pre>
                 </div>
                 <p><span>原文链接</span>
-                  <a v-if="newsEditForm.sourceUrl" :href="newsEditForm.sourceUrl" target="_blank" rel="noreferrer">{{ newsEditForm.sourceUrl }}</a>
+                  <a v-if="safeNewsLink(newsEditForm.sourceUrl)" :href="safeNewsLink(newsEditForm.sourceUrl)" target="_blank" rel="noreferrer">{{ newsEditForm.sourceUrl }}</a>
                   <template v-else>未提供</template>
                 </p>
                 <p><span>来源名称</span>{{ newsEditForm.sourceName || '未提供' }}</p>
               </div>
               <div class="news-compare-card ai-card">
                 <div class="news-card-label">AI 处理结果</div>
-                <p class="news-inline-tip">切换资讯模型后，可点击右上角“重跑 AI 结果”重新生成摘要、分类、翻译与标题优化。</p>
+                <p class="news-inline-tip">建议需要人工核实，未采用的内容不会进入展示版本。</p>
                 <p><span>AI 处理状态</span>{{ newsAiStatusLabel(newsEditForm.aiStatus) }}</p>
                 <p><span>AI 优化标题</span>{{ cleanInlineNewsText(newsEditForm.aiTitle) || '未生成' }}</p>
                 <p><span>AI 中文摘要</span>{{ cleanInlineNewsText(newsEditForm.aiSummary) || '未生成' }}</p>
@@ -3267,44 +3364,64 @@ onBeforeUnmount(() => {
                   <span>AI 翻译正文</span>
                   <pre>{{ cleanNewsText(newsEditForm.aiTranslatedContent) || '未生成翻译正文' }}</pre>
                 </div>
+                <button type="button" class="btn-soft" :disabled="newsReprocessLoading || newsReviewLoading || Boolean(newsPendingRead)"
+                  v-if="newsEditForm.aiTitle || newsEditForm.aiSummary || newsEditForm.aiTranslatedContent || newsEditForm.aiCategory"
+                  @click="takeNewsAi">把建议填入展示字段</button>
               </div>
             </div>
 
             <div class="card form-card news-edit-card">
-              <h4>人工最终展示内容</h4>
-              <p class="muted">这里保存的是站内最终展示版本，不会覆盖上方 AI 原始结果留档。待审核和已驳回资讯均不会在前台展示。</p>
-              <label class="field-caption">展示标题 <span class="required">*</span></label>
-              <input v-model="newsEditForm.title" :class="inputClass('news', 'title')" placeholder="请输入最终展示标题" />
-              <label class="field-caption">展示分类</label>
-              <select v-model="newsEditForm.category">
-                <option value="">请选择或留空</option>
-                <option v-for="option in newsCategoryOptions" :key="`edit-${option}`" :value="option">{{ option }}</option>
-              </select>
-              <label class="field-caption">审核状态</label>
-              <select v-model="newsEditForm.status">
-                <option value="0">待审核</option>
-                <option value="1">已通过</option>
-                <option value="2">已驳回</option>
-              </select>
-              <label class="field-caption">展示摘要</label>
-              <textarea v-model="newsEditForm.summary" placeholder="请输入最终展示摘要" />
-              <label class="field-caption">展示正文 <span class="required">*</span></label>
-              <textarea v-model="newsEditForm.content" :class="inputClass('news', 'content')" placeholder="请输入最终展示正文" />
-              <label class="field-caption">来源名称</label>
-              <input v-model="newsEditForm.sourceName" placeholder="请输入来源名称" />
-              <label class="field-caption">原文链接</label>
-              <input v-model="newsEditForm.sourceUrl" placeholder="请输入原文链接" />
+              <h3>最终展示版本</h3>
+              <p class="muted">{{ newsEditForm.status === '1' ? '当前版本已发布；保存修正后，前台展示也会更新。' : '保存只更新展示字段，不会更改审核状态。' }}</p>
+              <fieldset :disabled="newsReviewLoading || newsReprocessLoading || Boolean(newsPendingRead)" class="news-edit-fields">
+                <label>展示标题 <input v-model="newsEditForm.title" maxlength="200" required /></label>
+                <label>展示分类
+                  <select v-model="newsEditForm.category">
+                    <option value="">未指定</option>
+                    <option v-if="newsEditForm.category && !newsCategoryOptions.includes(newsEditForm.category)">{{ newsEditForm.category }}</option>
+                    <option v-for="option in newsCategoryOptions" :key="`edit-${option}`" :value="option">{{ option }}</option>
+                  </select>
+                </label>
+                <label>展示摘要 <textarea v-model="newsEditForm.summary" rows="3" maxlength="1000" /></label>
+                <label>展示正文 <textarea v-model="newsEditForm.content" rows="8" maxlength="50000" required /></label>
+                <details><summary>来源和封面</summary>
+                  <label>来源名称 <input v-model="newsEditForm.sourceName" maxlength="100" /></label>
+                  <label>原文链接 <input v-model="newsEditForm.sourceUrl" type="url" maxlength="500" /></label>
+                  <label>封面地址 <input v-model="newsEditForm.cover" type="url" maxlength="500" /></label>
+                </details>
+              </fieldset>
+              <p v-if="newsEditDirty" class="muted">有未保存修改。请先核对并保存，再审核发布。</p>
+              <p v-if="newsActionError && !newsDecision" role="alert" class="admin-publish-error">{{ newsActionError }}</p>
+              <p v-if="newsActionText" role="status">{{ newsActionText }}</p>
               <div class="news-detail-actions">
-                <button class="btn-primary" @click="saveNewsDetail">保存人工修正</button>
-                <button class="btn-soft" :disabled="newsReviewLoading" @click="reviewNews('1')">审核通过</button>
-                <button class="btn-soft" :disabled="newsReviewLoading" @click="reviewNews('2')">驳回</button>
-                <button class="btn-soft" @click="closeNewsDetail">取消</button>
+                <button type="button" class="btn-primary" :disabled="!newsEditDirty || newsReviewLoading || Boolean(newsPendingRead)" @click="saveNewsDetail">核对并保存修正</button>
+                <button type="button" class="btn-soft" :disabled="newsEditDirty || newsReviewLoading || Boolean(newsPendingRead) || newsEditForm.status === '1'" @click="requestNewsReview(newsEditForm, '1')">审核并发布</button>
+                <button type="button" class="btn-soft" :disabled="newsEditDirty || newsReviewLoading || Boolean(newsPendingRead) || newsEditForm.status === '2'" @click="requestNewsReview(newsEditForm, '2')">驳回</button>
+                <button type="button" v-if="newsPendingRead" class="btn-soft" @click="recheckNewsDecision">重新核对结果</button>
               </div>
             </div>
           </template>
         </div>
       </div>
-    </div>
+    </SocialModal>
+    <SocialModal :visible="Boolean(newsDecision)" title="核对资讯操作" :locked="newsReviewLoading" wide @close="closeNewsDecision">
+      <template v-if="newsDecision">
+        <p>{{ newsDecision.type === 'save' ? '确认保存以下展示版本，不改变审核状态。' : newsDecision.status === '1' ? '确认后，已保存的版本将对外公开。' : '确认后，该资讯将不再对外显示。' }}</p>
+        <div class="news-action-preview">
+          <strong>{{ newsDecision.title }}</strong>
+          <p v-if="newsDecision.payload?.summary">{{ newsDecision.payload.summary }}</p>
+          <p v-if="newsDecision.payload?.content">{{ newsDecision.payload.content }}</p>
+        </div>
+        <p v-if="newsActionError" role="alert" class="admin-publish-error">{{ newsActionError }}</p>
+        <div class="news-detail-actions">
+          <button type="button" class="btn-soft" :disabled="newsReviewLoading" @click="closeNewsDecision">返回</button>
+          <button v-if="newsPendingRead" type="button" class="btn-primary" :disabled="newsReviewLoading" @click="recheckNewsDecision">重新核对结果</button>
+          <button v-else type="button" class="btn-primary" :disabled="newsReviewLoading" @click="submitNewsDecision">
+            {{ newsReviewLoading ? '处理中…' : newsDecision.type === 'save' ? '确认保存修正' : newsDecision.status === '1' ? '确认审核并发布' : '确认驳回' }}
+          </button>
+        </div>
+      </template>
+    </SocialModal>
   </div>
 </template>
 
@@ -3321,14 +3438,14 @@ onBeforeUnmount(() => {
 }
 
 .admin-toast-item {
-  --toast-tone: #087a6d;
+  --toast-tone: var(--admin-accent);
   min-height: 48px;
-  border: 1px solid color-mix(in srgb, var(--toast-tone) 30%, #dce3df);
+  border: 1px solid color-mix(in srgb, var(--toast-tone) 30%, var(--admin-line));
   border-radius: 14px;
   padding: 10px 11px;
-  background: #fff;
+  background: var(--admin-surface);
   box-shadow: 0 14px 32px rgba(23, 33, 28, .16);
-  color: #2b3630;
+  color: var(--admin-text);
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
@@ -3336,12 +3453,12 @@ onBeforeUnmount(() => {
   pointer-events: auto;
 }
 
-.admin-toast-item.tone-danger { --toast-tone: #dc2626; }
-.admin-toast-item.tone-warning { --toast-tone: #f97316; }
-.admin-toast-item.tone-success { --toast-tone: #059669; }
-.admin-toast-item > span { width: 30px; height: 30px; border-radius: 10px; display: grid; place-items: center; background: var(--toast-tone); color: #fff; }
+.admin-toast-item.tone-danger { --toast-tone: var(--admin-danger); }
+.admin-toast-item.tone-warning { --toast-tone: var(--admin-warning); }
+.admin-toast-item.tone-success { --toast-tone: var(--admin-success); }
+.admin-toast-item > span { width: 30px; height: 30px; border-radius: 10px; display: grid; place-items: center; background: var(--toast-tone); color: var(--admin-on-tone); }
 .admin-toast-item p { margin: 0; font-size: 13px; line-height: 1.4; }
-.admin-toast-item button { width: 32px; height: 32px; border: 0; border-radius: 9px; background: transparent; color: #687067; display: grid; place-items: center; }
+.admin-toast-item button { width: 32px; height: 32px; border: 0; border-radius: 9px; background: transparent; color: var(--admin-muted); display: grid; place-items: center; }
 .admin-toast-enter-active, .admin-toast-leave-active { transition: 180ms ease; }
 .admin-toast-enter-from, .admin-toast-leave-to { opacity: 0; transform: translateY(-8px) scale(.98); }
 
@@ -3352,7 +3469,7 @@ onBeforeUnmount(() => {
 }
 
 .left-nav {
-  background: #fff;
+  background: var(--admin-surface);
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
   padding: 14px;
@@ -3380,7 +3497,7 @@ onBeforeUnmount(() => {
 
 .nav-group {
   padding: 10px 0 12px;
-  border-bottom: 1px solid #eef2f7;
+  border-bottom: 1px solid var(--admin-line);
 }
 
 .nav-group:last-child {
@@ -3397,7 +3514,7 @@ onBeforeUnmount(() => {
 }
 
 .nav-group-head strong {
-  color: #111827;
+  color: var(--admin-text);
   font-size: 13px;
 }
 
@@ -3429,8 +3546,8 @@ onBeforeUnmount(() => {
 }
 
 .nav-btn.active {
-  border-color: #cbd5e1;
-  box-shadow: inset 3px 0 0 #111827;
+  border-color: var(--admin-line);
+  box-shadow: inset 3px 0 0 var(--admin-text);
 }
 
 .nav-btn-text {
@@ -3467,8 +3584,8 @@ onBeforeUnmount(() => {
   height: 22px;
   padding: 0 7px;
   border-radius: 999px;
-  background: #111827;
-  color: #fff;
+  background: var(--admin-strong);
+  color: var(--admin-on-tone);
   font-size: 12px;
   font-style: normal;
   display: inline-grid;
@@ -3501,8 +3618,8 @@ onBeforeUnmount(() => {
   margin-bottom: 6px;
   padding: 3px 9px;
   border-radius: 999px;
-  background: #f1f5f9;
-  color: #475569;
+  background: var(--admin-soft);
+  color: var(--admin-muted);
   font-size: 12px;
   font-weight: 700;
 }
@@ -3528,16 +3645,16 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  border: 1px solid #d8dee8;
+  border: 1px solid var(--admin-line);
   border-radius: 999px;
   padding: 5px 10px;
-  background: #f8fafc;
+  background: var(--admin-soft);
   color: var(--text-soft);
   font-size: 12px;
 }
 
 .summary-pill strong {
-  color: #111827;
+  color: var(--admin-text);
 }
 
 .admin-head-actions {
@@ -3561,7 +3678,7 @@ onBeforeUnmount(() => {
 .quick-admin-btn {
   border: 1px solid var(--line);
   border-radius: 10px;
-  background: #fff;
+  background: var(--admin-surface);
   color: var(--text);
   padding: 9px 10px;
   display: grid;
@@ -3575,8 +3692,8 @@ onBeforeUnmount(() => {
 
 .quick-admin-btn:hover,
 .quick-admin-btn.active {
-  border-color: #94a3b8;
-  background: #f8fafc;
+  border-color: var(--admin-muted);
+  background: var(--admin-soft);
 }
 
 .quick-admin-btn span {
@@ -3614,7 +3731,7 @@ onBeforeUnmount(() => {
 .module-section-head h3 {
   margin: 0;
   font-size: 18px;
-  color: #111827;
+  color: var(--admin-text);
 }
 
 .module-section-head p {
@@ -3649,7 +3766,7 @@ onBeforeUnmount(() => {
   place-items: center;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: #fff;
+  background: var(--admin-surface);
 }
 
 .stat-value {
@@ -3669,7 +3786,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   padding: 12px;
-  background: #fff;
+  background: var(--admin-surface);
 }
 
 .viz-card h3 {
@@ -3696,14 +3813,14 @@ onBeforeUnmount(() => {
 .bar-track {
   height: 8px;
   border-radius: 999px;
-  background: #e5e7eb;
+  background: var(--admin-line);
   overflow: hidden;
 }
 
 .bar-fill {
   height: 100%;
   border-radius: 999px;
-  background: #111827;
+  background: var(--admin-strong);
 }
 
 .analytics-panel {
@@ -3743,7 +3860,7 @@ onBeforeUnmount(() => {
 .review-kpi-card {
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
-  background: #fff;
+  background: var(--admin-surface);
   padding: 12px;
 }
 
@@ -3773,7 +3890,7 @@ onBeforeUnmount(() => {
   padding: 8px 10px;
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
-  background: #f8fafc;
+  background: var(--admin-soft);
 }
 
 .review-check-all,
@@ -3787,7 +3904,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   padding: 12px;
-  background: #fff;
+  background: var(--admin-surface);
   display: grid;
   gap: 10px;
 }
@@ -3880,7 +3997,7 @@ onBeforeUnmount(() => {
 .review-drawer {
   width: min(640px, 92vw);
   height: 100vh;
-  background: #fff;
+  background: var(--admin-surface);
   border-left: 1px solid var(--line);
   display: grid;
   grid-template-rows: auto 1fr auto;
@@ -3922,7 +4039,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--line);
   border-radius: 10px;
   padding: 10px;
-  background: #f8fafc;
+  background: var(--admin-soft);
 }
 
 .review-drawer-block strong {
@@ -3951,14 +4068,14 @@ onBeforeUnmount(() => {
   border: 1px solid rgba(15, 118, 110, 0.24);
   border-radius: 999px;
   background: rgba(240, 253, 250, 0.86);
-  color: #0f766e;
+  color: var(--admin-accent);
   font-size: 12px;
   font-weight: 800;
   cursor: pointer;
 }
 
 .template-chip:hover {
-  background: #ccfbf1;
+  background: var(--admin-success-bg);
 }
 
 .review-drawer-actions {
@@ -3974,8 +4091,8 @@ onBeforeUnmount(() => {
 }
 
 .current-comment-block {
-  background: #fff8e8;
-  border-color: #f1d9a6;
+  background: var(--admin-warning-bg);
+  border-color: var(--admin-warning-line);
 }
 
 .context-comment-row {
@@ -3995,20 +4112,20 @@ onBeforeUnmount(() => {
 
 .context-comment-row p {
   margin: 4px 0 0;
-  color: #1f2937;
+  color: var(--admin-text);
 }
 
 .context-comment-row.active {
   border-radius: 10px;
-  border: 1px solid #f1d9a6;
-  background: #fff8e8;
+  border: 1px solid var(--admin-warning-line);
+  background: var(--admin-warning-bg);
   padding: 9px 10px;
 }
 
 .moderation-block,
 .moderation-inline-panel {
-  background: #fffdf7;
-  border-color: #eadfb7;
+  background: var(--admin-surface);
+  border-color: var(--admin-warning-line);
 }
 
 .moderation-points {
@@ -4055,7 +4172,7 @@ onBeforeUnmount(() => {
 .analytics-details summary {
   min-height: 44px;
   padding: 12px 14px;
-  color: #45514a;
+  color: var(--admin-muted);
   cursor: pointer;
   font-size: 13px;
   font-weight: 800;
@@ -4078,7 +4195,7 @@ onBeforeUnmount(() => {
 }
 
 .simple-table thead th {
-  background: #f8fafc;
+  background: var(--admin-soft);
 }
 
 .overview-list {
@@ -4129,9 +4246,9 @@ onBeforeUnmount(() => {
 }
 
 .post-batch-bar {
-  border: 1px solid #d8dee8;
+  border: 1px solid var(--admin-line);
   border-radius: 12px;
-  background: #f8fafc;
+  background: var(--admin-soft);
   padding: 10px 12px;
   display: flex;
   align-items: center;
@@ -4147,7 +4264,7 @@ onBeforeUnmount(() => {
   display: grid;
   grid-template-columns: 28px minmax(0, 1fr) auto;
   gap: 12px;
-  background: #fff;
+  background: var(--admin-surface);
 }
 
 .post-review-main {
@@ -4164,7 +4281,7 @@ onBeforeUnmount(() => {
 }
 
 .post-review-head strong {
-  color: #111827;
+  color: var(--admin-text);
   font-size: 16px;
 }
 
@@ -4178,7 +4295,7 @@ onBeforeUnmount(() => {
 }
 
 .post-preview {
-  color: #1f2937;
+  color: var(--admin-text);
   font-size: 14px;
 }
 
@@ -4198,26 +4315,26 @@ onBeforeUnmount(() => {
 }
 
 .post-risk-chip.risk-unknown {
-  background: #f8fafc;
+  background: var(--admin-soft);
   color: var(--text-soft);
 }
 
 .post-risk-chip.risk-low {
-  background: #eefaf2;
-  border-color: #bfd9c8;
-  color: #18603b;
+  background: var(--admin-success-bg);
+  border-color: var(--admin-success-line);
+  color: var(--admin-success);
 }
 
 .post-risk-chip.risk-medium {
-  background: #fff8e8;
-  border-color: #f1d9a6;
-  color: #8a5a00;
+  background: var(--admin-warning-bg);
+  border-color: var(--admin-warning-line);
+  color: var(--admin-warning);
 }
 
 .post-risk-chip.risk-high {
-  background: #fff1f2;
-  border-color: #fecdd3;
-  color: #b42318;
+  background: var(--admin-danger-bg);
+  border-color: var(--admin-danger-line);
+  color: var(--admin-danger);
 }
 
 .post-risk-panel {
@@ -4261,9 +4378,9 @@ onBeforeUnmount(() => {
 }
 
 .comment-batch-bar {
-  border: 1px solid #d8dee8;
+  border: 1px solid var(--admin-line);
   border-radius: 12px;
-  background: #f8fafc;
+  background: var(--admin-soft);
   padding: 10px 12px;
   display: flex;
   align-items: center;
@@ -4279,7 +4396,7 @@ onBeforeUnmount(() => {
   display: grid;
   grid-template-columns: 28px minmax(0, 1fr) auto;
   gap: 12px;
-  background: #fff;
+  background: var(--admin-surface);
 }
 
 .comment-card-main {
@@ -4296,7 +4413,7 @@ onBeforeUnmount(() => {
 }
 
 .comment-card-head strong {
-  color: #111827;
+  color: var(--admin-text);
 }
 
 .comment-meta,
@@ -4310,14 +4427,14 @@ onBeforeUnmount(() => {
 }
 
 .comment-parent {
-  border-left: 3px solid #d8dee8;
+  border-left: 3px solid var(--admin-line);
   padding: 6px 9px;
-  background: #f8fafc;
+  background: var(--admin-soft);
   border-radius: 8px;
 }
 
 .comment-content {
-  color: #1f2937;
+  color: var(--admin-text);
   font-size: 14px;
 }
 
@@ -4340,7 +4457,7 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   align-items: center;
   gap: 12px;
-  background: #fff;
+  background: var(--admin-surface);
 }
 
 .data-row p {
@@ -4392,7 +4509,7 @@ onBeforeUnmount(() => {
 }
 
 .required {
-  color: #dc2626;
+  color: var(--admin-danger);
   margin-left: 2px;
 }
 
@@ -4405,11 +4522,11 @@ onBeforeUnmount(() => {
 .field-error {
   margin: -2px 0 2px;
   font-size: 12px;
-  color: #dc2626;
+  color: var(--admin-danger);
 }
 
 .input-error {
-  border-color: #ef4444;
+  border-color: var(--admin-danger);
   box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.12);
 }
 
@@ -4447,9 +4564,9 @@ onBeforeUnmount(() => {
 }
 
 .news-approve-btn {
-  border-color: #bfd9c8;
-  background: #eefaf2;
-  color: #18603b;
+  border-color: var(--admin-success-line);
+  background: var(--admin-success-bg);
+  color: var(--admin-success);
 }
 
 .news-sync-floating {
@@ -4458,7 +4575,7 @@ onBeforeUnmount(() => {
   bottom: 24px;
   z-index: 80;
   width: min(360px, calc(100vw - 32px));
-  border: 1px solid #bfd9c8;
+  border: 1px solid var(--admin-success-line);
   border-radius: 18px;
   background: rgba(255, 255, 255, 0.97);
   box-shadow: 0 20px 60px rgba(15, 23, 42, 0.16);
@@ -4475,7 +4592,7 @@ onBeforeUnmount(() => {
 }
 
 .news-sync-floating-head strong {
-  color: #0f172a;
+  color: var(--admin-text);
   font-size: 15px;
 }
 
@@ -4484,9 +4601,9 @@ onBeforeUnmount(() => {
   align-items: center;
   padding: 4px 10px;
   border-radius: 999px;
-  background: #eefaf2;
-  border: 1px solid #bfd9c8;
-  color: #18603b;
+  background: var(--admin-success-bg);
+  border: 1px solid var(--admin-success-line);
+  color: var(--admin-success);
   font-size: 12px;
 }
 
@@ -4508,9 +4625,9 @@ onBeforeUnmount(() => {
   align-items: center;
   padding: 6px 10px;
   border-radius: 999px;
-  background: #f8fafc;
+  background: var(--admin-soft);
   border: 1px solid var(--line);
-  color: #475569;
+  color: var(--admin-muted);
   font-size: 12px;
 }
 
@@ -4542,7 +4659,7 @@ onBeforeUnmount(() => {
 .news-audit-chip {
   border: 1px solid var(--line);
   border-radius: 14px;
-  background: #fff;
+  background: var(--admin-surface);
   padding: 12px 14px;
   display: grid;
   gap: 4px;
@@ -4553,7 +4670,7 @@ onBeforeUnmount(() => {
 .news-audit-chip strong {
   font-size: 22px;
   line-height: 1;
-  color: #0f172a;
+  color: var(--admin-text);
 }
 
 .news-audit-chip span {
@@ -4562,23 +4679,23 @@ onBeforeUnmount(() => {
 }
 
 .news-audit-chip.active {
-  border-color: #111827;
+  border-color: var(--admin-text);
   box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08);
 }
 
 .news-audit-chip.pending {
-  background: #fff8e8;
-  border-color: #f1d9a6;
+  background: var(--admin-warning-bg);
+  border-color: var(--admin-warning-line);
 }
 
 .news-audit-chip.approved {
-  background: #eefaf2;
-  border-color: #bfd9c8;
+  background: var(--admin-success-bg);
+  border-color: var(--admin-success-line);
 }
 
 .news-audit-chip.rejected {
-  background: #fff1f2;
-  border-color: #fecdd3;
+  background: var(--admin-danger-bg);
+  border-color: var(--admin-danger-line);
 }
 
 .news-audit-filter-row {
@@ -4602,9 +4719,9 @@ onBeforeUnmount(() => {
 }
 
 .news-batch-bar {
-  border: 1px solid #d8dee8;
+  border: 1px solid var(--admin-line);
   border-radius: 12px;
-  background: #f8fafc;
+  background: var(--admin-soft);
   padding: 10px 12px;
   display: flex;
   align-items: center;
@@ -4632,7 +4749,7 @@ onBeforeUnmount(() => {
 .news-row-check input {
   width: 16px;
   height: 16px;
-  accent-color: #1f2937;
+  accent-color: var(--admin-text);
 }
 
 .compact-btn {
@@ -4658,23 +4775,23 @@ onBeforeUnmount(() => {
 
 .news-status-badge.is-pending,
 .news-status-inline.is-pending {
-  background: #fff8e8;
-  border-color: #f1d9a6;
-  color: #8a5a00;
+  background: var(--admin-warning-bg);
+  border-color: var(--admin-warning-line);
+  color: var(--admin-warning);
 }
 
 .news-status-badge.is-approved,
 .news-status-inline.is-approved {
-  background: #eefaf2;
-  border-color: #bfd9c8;
-  color: #18603b;
+  background: var(--admin-success-bg);
+  border-color: var(--admin-success-line);
+  color: var(--admin-success);
 }
 
 .news-status-badge.is-rejected,
 .news-status-inline.is-rejected {
-  background: #fff1f2;
-  border-color: #fecdd3;
-  color: #b42318;
+  background: var(--admin-danger-bg);
+  border-color: var(--admin-danger-line);
+  color: var(--admin-danger);
 }
 
 .news-detail-mask {
@@ -4691,7 +4808,7 @@ onBeforeUnmount(() => {
   width: min(1080px, 100%);
   max-height: 88vh;
   overflow: auto;
-  background: #fff;
+  background: var(--admin-surface);
   border: 1px solid var(--line);
   border-radius: 18px;
   box-shadow: 0 24px 80px rgba(15, 23, 42, 0.18);
@@ -4741,40 +4858,40 @@ onBeforeUnmount(() => {
 .news-compare-card {
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
-  background: #f8fafc;
+  background: var(--admin-soft);
   padding: 14px;
   display: grid;
   gap: 10px;
 }
 
 .news-compare-card.ai-card {
-  background: #fcfcf7;
-  border-color: #e7dfbf;
+  background: var(--admin-soft);
+  border-color: var(--admin-warning-line);
 }
 
 .news-ai-refresh-btn {
-  border-color: #d9c88f;
-  background: #fff8df;
-  color: #7a5a00;
+  border-color: var(--admin-warning-line);
+  background: var(--admin-warning-bg);
+  color: var(--admin-warning);
 }
 
 .news-sync-btn {
-  border-color: #bfd9c8;
-  background: #eefaf2;
-  color: #18603b;
+  border-color: var(--admin-success-line);
+  background: var(--admin-success-bg);
+  color: var(--admin-success);
 }
 
 .news-sync-summary {
-  border: 1px solid #cfe6d6;
-  background: #f3fbf5;
+  border: 1px solid var(--admin-success-line);
+  background: var(--admin-success-bg);
   border-radius: 12px;
   padding: 10px 12px;
-  color: #1f5131;
+  color: var(--admin-success);
 }
 
 .news-sync-summary p {
   margin: 6px 0 0;
-  color: #42634d;
+  color: var(--admin-success);
   font-size: 13px;
 }
 
@@ -4786,7 +4903,7 @@ onBeforeUnmount(() => {
 
 .news-sync-source-item {
   margin: 0;
-  color: #335942;
+  color: var(--admin-success);
   line-height: 1.6;
 }
 
@@ -4799,7 +4916,7 @@ onBeforeUnmount(() => {
   width: fit-content;
   padding: 4px 10px;
   border-radius: 999px;
-  background: #fff;
+  background: var(--admin-surface);
   border: 1px solid var(--line);
   font-size: 12px;
   color: var(--text-soft);
@@ -4814,10 +4931,10 @@ onBeforeUnmount(() => {
 
 .news-inline-tip {
   padding: 8px 10px;
-  border: 1px dashed #decf9b;
+  border: 1px dashed var(--admin-warning-line);
   border-radius: 10px;
   background: rgba(255, 248, 223, 0.72);
-  color: #7a5a00;
+  color: var(--admin-warning);
   font-size: 12px;
   line-height: 1.6;
 }
@@ -4841,7 +4958,7 @@ onBeforeUnmount(() => {
 }
 
 .news-edit-card {
-  background: #fff;
+  background: var(--admin-surface);
 }
 
 .news-detail-actions {
@@ -4900,8 +5017,8 @@ onBeforeUnmount(() => {
   border-radius: 999px;
   padding: 2px 10px;
   font-size: 12px;
-  color: #334155;
-  background: #f8fafc;
+  color: var(--admin-muted);
+  background: var(--admin-soft);
 }
 
 @media (max-width: 1120px) {
@@ -5090,8 +5207,9 @@ onBeforeUnmount(() => {
 @media (max-width: 680px) {
   .brand-block { display: none; }
   .left-nav { padding: 9px; }
-  .nav-btn { justify-content: center; padding: 9px; }
-  .nav-btn-text { display: none; }
+  .nav-btn { justify-content: flex-start; padding: 8px 10px; white-space: nowrap; }
+  .nav-btn-text { display: grid; }
+  .nav-btn-text strong { font-size: 13px; }
   .nav-badge { min-width: 19px; height: 19px; padding: 0 5px; font-size: 10px; }
 
   .quick-admin-actions {

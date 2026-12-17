@@ -286,51 +286,53 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="home-wrap" :data-anchors-ready="anchorsReady">
-    <section class="hero-stage" aria-labelledby="home-title"
-      @mouseenter="syncCarouselHover(true)" @mouseleave="syncCarouselHover(false)"
-      @focusin="syncCarouselFocus" @focusout="syncCarouselFocus">
-      <div class="home-intro">
-        <p class="home-kicker"><span></span>滑板交流社区</p>
-        <h1 id="home-title" tabindex="-1">第一脚，<br />滑出自己的路。</h1>
-        <p class="home-intro-copy">先练会停下，再去找同城板友。<br />动作、训练与装备，都从下一步开始。</p>
-        <div class="home-intro-actions">
-          <RouterLink class="home-pill primary" to="/skate?tab=tricks">开始第一次练习 <span aria-hidden="true">↗</span></RouterLink>
-          <RouterLink class="home-pill" :to="venueUrl">看同城场地</RouterLink>
-        </div>
-        <form role="search" aria-label="全站搜索" class="unified-search-box" @submit.prevent="openSearch(true)">
-          <input v-model="searchKeyword" aria-label="搜索帖子、活动、场地、视频和动作" maxlength="50"
-            placeholder="试试搜索脚刹、护具或滑板场" autocomplete="off" />
-          <button type="submit" aria-label="搜索" aria-haspopup="dialog">搜</button>
-        </form>
-      </div>
-      <div class="carousel-main" role="group" aria-label="推荐内容">
-        <Transition name="carousel-fade">
-          <img :key="currentBanner.imageUrl" :src="currentBanner.imageUrl" alt="" fetchpriority="high" decoding="async"
-            @load="markBannerImageLoaded(currentBanner.imageUrl); preloadNearbyBanner(currentSlide)"
-            @error="localImageFallback($event, localCover)" />
-        </Transition>
-        <div v-if="activeBanners.length > 1" class="carousel-tools lg-glass">
-          <button type="button" aria-label="上一张" @click="prevBanner"><AppIcon name="arrow-left" /></button>
-          <span aria-hidden="true">{{ String(currentSlide + 1).padStart(2, '0') }} / {{ activeBanners.length }}</span>
-          <button type="button" aria-label="下一张" @click="nextBanner"><AppIcon name="arrow-right" /></button>
-          <button v-if="!prefersStill" type="button" :aria-label="autoplayPaused ? '继续轮播' : '暂停轮播'" @click="toggleAutoplay">
-            <span aria-hidden="true">{{ autoplayPaused ? '▶' : 'Ⅱ' }}</span>
-          </button>
-        </div>
-        <div class="hero-caption">
-          <a v-if="bannerLink.startsWith('http')" :href="bannerLink" target="_blank" rel="noopener noreferrer">
-            {{ currentBanner.title || '查看推荐' }} <span aria-hidden="true">↗</span>
-          </a>
-          <RouterLink v-else-if="bannerLink" :to="bannerLink">{{ currentBanner.title || '查看推荐' }} <span aria-hidden="true">↗</span></RouterLink>
-          <span v-else>{{ currentBanner.title }}</span>
-          <div v-if="activeBanners.length > 1" class="dots">
-            <button v-for="(banner, index) in activeBanners" :key="banner.bannerId ?? index"
-              type="button" :aria-label="'切换到第' + (index + 1) + '张：' + (banner.title || '轮播内容')"
-              :aria-current="index === currentSlide ? 'true' : undefined" @click="setCurrentSlide(index)" />
+    <div class="home-lead">
+      <section class="hero-stage" aria-labelledby="home-title"
+        @mouseenter="syncCarouselHover(true)" @mouseleave="syncCarouselHover(false)"
+        @focusin="syncCarouselFocus" @focusout="syncCarouselFocus">
+        <div class="home-intro">
+          <p class="home-kicker"><span></span>滑板交流社区</p>
+          <h1 id="home-title" tabindex="-1">第一脚，<br />滑出自己的路。</h1>
+          <p class="home-intro-copy">先练会停下，再去找同城板友。<span class="hero-desktop-copy"><br />动作、训练与装备，都从下一步开始。</span></p>
+          <div class="home-intro-actions">
+            <RouterLink class="home-pill primary" to="/skate?tab=tricks">开始第一次练习 <span aria-hidden="true">↗</span></RouterLink>
+            <RouterLink class="home-pill" :to="venueUrl">看同城场地</RouterLink>
           </div>
         </div>
-      </div>
-    </section>
+        <div class="carousel-main" role="group" aria-label="推荐内容">
+          <Transition name="carousel-fade">
+            <img :key="currentBanner.imageUrl" :src="currentBanner.imageUrl" alt="" fetchpriority="high" decoding="async"
+              @load="markBannerImageLoaded(currentBanner.imageUrl); preloadNearbyBanner(currentSlide)"
+              @error="localImageFallback($event, localCover)" />
+          </Transition>
+          <div v-if="activeBanners.length > 1" class="carousel-tools lg-glass">
+            <button type="button" aria-label="上一张" @click="prevBanner"><AppIcon name="arrow-left" /></button>
+            <span class="carousel-count" aria-hidden="true">{{ String(currentSlide + 1).padStart(2, '0') }} / {{ activeBanners.length }}</span>
+            <button type="button" aria-label="下一张" @click="nextBanner"><AppIcon name="arrow-right" /></button>
+            <button v-if="!prefersStill" type="button" :aria-label="autoplayPaused ? '继续轮播' : '暂停轮播'" @click="toggleAutoplay">
+              <span aria-hidden="true">{{ autoplayPaused ? '▶' : 'Ⅱ' }}</span>
+            </button>
+          </div>
+          <div class="hero-caption">
+            <a v-if="bannerLink.startsWith('http')" :href="bannerLink" target="_blank" rel="noopener noreferrer">
+              {{ currentBanner.title || '查看推荐' }} <span aria-hidden="true">↗</span>
+            </a>
+            <RouterLink v-else-if="bannerLink" :to="bannerLink">{{ currentBanner.title || '查看推荐' }} <span aria-hidden="true">↗</span></RouterLink>
+            <span v-else>{{ currentBanner.title }}</span>
+            <div v-if="activeBanners.length > 1" class="dots">
+              <button v-for="(banner, index) in activeBanners" :key="banner.bannerId ?? index"
+                type="button" :aria-label="'切换到第' + (index + 1) + '张：' + (banner.title || '轮播内容')"
+                :aria-current="index === currentSlide ? 'true' : undefined" @click="setCurrentSlide(index)" />
+            </div>
+          </div>
+        </div>
+      </section>
+      <form role="search" aria-label="全站搜索" class="unified-search-box" @submit.prevent="openSearch(true)">
+        <input v-model="searchKeyword" aria-label="搜索帖子、活动、场地、视频和动作" maxlength="50"
+          placeholder="试试搜索：脚刹、护具、场地" autocomplete="off" />
+        <button type="submit" aria-label="搜索" aria-haspopup="dialog"><AppIcon name="search" :size="19" /></button>
+      </form>
+    </div>
 
     <section class="home-practice" aria-labelledby="home-practice-title">
       <div class="home-heading">
@@ -464,6 +466,7 @@ onBeforeUnmount(() => {
   font-weight: 740;
 }
 .home-wrap h2:focus-visible { outline: 3px solid var(--lg-focus); outline-offset: 4px; border-radius: 6px; }
+.home-lead { position: relative; display: grid; min-width: 0; }
 .hero-stage {
   position: relative;
   isolation: isolate;
@@ -519,6 +522,10 @@ onBeforeUnmount(() => {
 .home-intro-actions .primary:hover { background: #dff3ae; }
 .hero-stage :is(a, button, h1):focus-visible { outline: 3px solid #ebffbf; outline-offset: 3px; }
 .unified-search-box {
+  position: absolute;
+  z-index: 2;
+  bottom: 26px;
+  left: clamp(28px, 3.5vw, 47px);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -529,7 +536,7 @@ onBeforeUnmount(() => {
   padding: 3px 5px 3px 13px;
 }
 .unified-search-box:focus-within { outline: 3px solid #ebffbf; outline-offset: 3px; }
-.hero-stage .unified-search-box input {
+.home-lead .unified-search-box input {
   flex: 1;
   width: 0;
   min-width: 0;
@@ -542,7 +549,7 @@ onBeforeUnmount(() => {
   box-shadow: none;
   outline: none;
 }
-.hero-stage .unified-search-box input::placeholder { color: #c8dbcd; }
+.home-lead .unified-search-box input::placeholder { color: #c8dbcd; }
 .unified-search-box button {
   background: #e2edda;
   color: #1e352a;
@@ -681,24 +688,60 @@ onBeforeUnmount(() => {
 @media (max-width: 980px) {
   .home-wrap { gap: 32px; }
   .hero-stage { min-height: auto; }
-  .home-intro { min-width: 396px; padding: 32px 0 30px 24px; }
+  .home-intro { min-width: 396px; padding: 30px 0 86px 24px; }
+  .unified-search-box { bottom: 24px; left: 24px; }
   .carousel-main { left: 40%; }
   .hero-caption { width: 60%; }
   .practice-grid { grid-template-columns: 1.45fr 1fr; }
 }
 @media (max-width: 755px) {
-  .hero-stage { border-radius: 24px; }
-  .home-intro { width: auto; min-width: 0; padding: 24px 20px 16px; }
-  .home-intro h1 { font-size: clamp(34px, 8vw, 42px); }
-  .home-intro-copy { font-size: 15px; }
-  .home-intro-actions { gap: 8px; margin-block: 14px; }
-  .home-pill { padding-inline: 13px; font-size: 13px; }
-  .carousel-main { position: relative; inset: auto; min-height: 206px; padding: 8px 12px 10px; }
-  .carousel-main::after { background: linear-gradient(180deg, #102b24, transparent 25%, #091a11c9 100%); }
-  .hero-caption { width: 100%; }
+  .home-wrap { gap: 24px; }
+  .home-lead { gap: 10px; }
+  .hero-stage { border-radius: 20px; }
+  .home-intro { width: auto; min-width: 0; padding: 20px 16px 68px; }
+  .home-intro h1 { margin: 8px 0 6px; font-size: clamp(30px, 8vw, 40px); line-height: 1.1; }
+  .home-intro-copy { font-size: 14px; line-height: 1.5; }
+  .hero-desktop-copy { display: none; }
+  .home-kicker, .eyebrow { font-size: 12px; }
+  .home-intro-actions { gap: 8px; margin: 12px 0 0; }
+  .home-pill { padding-inline: 11px; font-size: 13px; }
+  .carousel-main { inset: 0; padding: 0 10px 9px 16px; display: grid; grid-template-columns: minmax(0,1fr) auto; align-content: end; align-items: end; gap: 8px; }
+  .carousel-main img { object-position: 67% center; }
+  .carousel-main::after {
+    background:
+      linear-gradient(90deg,#0b221cf7 4%,#0b221cc9 47%,#0b221c61 100%),
+      linear-gradient(0deg,#0b221ce6 0%,transparent 40%);
+  }
+  .carousel-main .carousel-tools { grid-column: 2; grid-row: 1; border: 0; box-shadow: none; backdrop-filter: none; }
+  .hero-caption { grid-column: 1; grid-row: 1; width: 100%; min-width: 0; align-self: end; text-align: left; justify-items: start; font-size: 12px; letter-spacing: 0; }
+  .hero-caption :is(a,span:not([aria-hidden])) {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    max-width: 100%;
+    overflow: hidden;
+    line-height: 16px;
+  }
+  .hero-caption a { padding: 5px 0; }
+  .hero-caption .dots { display: none; }
+  .hero-stage:has(.carousel-tools) .hero-caption { justify-self: start; }
+  .unified-search-box {
+    position: static;
+    width: 100%;
+    background: var(--lg-surface);
+    border-color: var(--lg-input-border);
+    border-radius: 14px;
+  }
+  .home-lead .unified-search-box input { color: var(--lg-text); }
+  .home-lead .unified-search-box input::placeholder { color: var(--lg-muted); }
+  .unified-search-box button { background: var(--lg-soft); color: var(--lg-text); }
+  .unified-search-box:focus-within { outline-color: var(--lg-focus); }
   .home-feed-grid, .practice-grid, .shortcuts { grid-template-columns: minmax(0, 1fr); }
   .home-heading { gap: 8px; }
-  .surface { padding: 18px; border-radius: 20px; }
+  .home-wrap h2, .first-ride h3 { font-size: 21px; }
+  .surface { padding: 14px; border-radius: 16px; }
+  .digest.surface { padding: 4px 12px; }
+  .digest-row { min-height: 62px; }
   .shortcuts { gap: 0; }
   .event-row { display: grid; grid-template-columns: 1fr auto; row-gap: 4px; }
   .event-state { grid-column: 2; grid-row: 1; }

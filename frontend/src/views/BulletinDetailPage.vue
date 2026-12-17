@@ -60,29 +60,31 @@ async function submitReport() {
 
 <template>
   <section class="editorial ed-reader">
-    <div class="ed-toolbar">
-      <button type="button" class="ed-back" @click="goBack"><AppIcon name="arrow-left" />{{ label }}</button>
-      <button v-if="detail" type="button" class="ed-btn report-trigger" :aria-disabled="sent" @click="openReport">
-        {{ sent ? '已提交举报' : '举报快讯' }}
-      </button>
-    </div>
-    <p v-if="loading" class="ed-surface ed-hint" role="status">正在加载快讯…</p>
-    <div v-else-if="!detail" class="ed-surface ed-state">
-      <p role="alert">{{ failed ? '暂时无法读取这条快讯。' : '这条快讯不存在或暂未公开。' }}</p>
-      <button v-if="failed" class="ed-btn" type="button" @click="load">重新加载</button>
-    </div>
-    <article v-else class="ed-surface ed-article">
-      <p v-if="sent" class="report-success ed-hint" role="status">举报已提交，管理员将核查这条快讯。</p>
-      <p class="ed-kicker">{{ detail.bulletinType || '社区快讯' }}</p>
-      <h1>{{ detail.title }}</h1>
-      <p class="ed-meta">
-        <span>{{ absoluteDate(detail.createTime) }}{{ isHistoricalBulletin(detail) ? ' · ' + bulletinStatus(detail) : '' }}</span>
-        <span>· {{ detail.publisherName || '匿名发布' }}</span>
-      </p>
-      <p v-if="isHistoricalBulletin(detail)" class="period-note ed-hint">这条快讯已按发布时间归档。出发前，请向发布方核实时间和地点。</p>
-      <p class="ed-body">{{ detail.content }}</p>
-      <img v-for="(image, index) in images" :key="index" :src="image" class="ed-image"
-        :alt="'快讯配图 ' + (index + 1)" loading="lazy" decoding="async" />
+    <article class="ed-surface ed-article">
+      <div class="ed-toolbar">
+        <button type="button" class="ed-back" @click="goBack"><AppIcon name="arrow-left" />{{ label }}</button>
+        <button v-if="detail" type="button" class="ed-btn report-trigger" :aria-disabled="sent" @click="openReport">
+          {{ sent ? '已提交举报' : '举报快讯' }}
+        </button>
+      </div>
+      <p v-if="loading" class="ed-hint" role="status">正在加载快讯…</p>
+      <div v-else-if="!detail" class="ed-state">
+        <p role="alert">{{ failed ? '暂时无法读取这条快讯。' : '这条快讯不存在或暂未公开。' }}</p>
+        <button v-if="failed" class="ed-btn" type="button" @click="load">重新加载</button>
+      </div>
+      <template v-else>
+        <p v-if="sent" class="report-success ed-hint" role="status">举报已提交，管理员将核查这条快讯。</p>
+        <p class="ed-kicker">{{ detail.bulletinType || '社区快讯' }}</p>
+        <h1>{{ detail.title }}</h1>
+        <p class="ed-meta">
+          <span>{{ absoluteDate(detail.createTime) }}{{ isHistoricalBulletin(detail) ? ' · ' + bulletinStatus(detail) : '' }}</span>
+          <span>· {{ detail.publisherName || '匿名发布' }}</span>
+        </p>
+        <p v-if="isHistoricalBulletin(detail)" class="period-note ed-hint">往期消息，出发前请向发布方核实时间和地点。</p>
+        <p class="ed-body">{{ detail.content }}</p>
+        <img v-for="(image, index) in images" :key="index" :src="image" class="ed-image"
+          :alt="'快讯配图 ' + (index + 1)" loading="lazy" decoding="async" />
+      </template>
     </article>
 
     <SocialModal v-if="detail" :visible="reporting" title="举报快讯" :locked="busy" @close="reporting = false">
@@ -107,10 +109,10 @@ async function submitReport() {
 </template>
 
 <style scoped>
-.report-trigger { background: transparent; color: var(--ed-muted); }
+.report-trigger { background: transparent; color: var(--ed-muted); border-color: transparent; padding-inline: 6px; }
 .report-trigger[aria-disabled=true] { cursor: default; }
 .report-success { margin-bottom: 16px; }
-.period-note { margin-top: 18px; padding: 12px 16px; border-radius: 12px; background: var(--ed-soft); }
+.period-note { margin-top: 12px; padding: 9px 11px; border-radius: 10px; background: var(--ed-soft); }
 .bulletin-report { display: grid; gap: 10px; }
 .bulletin-report label { margin-top: 6px; font-size: 15px; font-weight: 640; }
 .report-actions { display: flex; justify-content: end; gap: 10px; margin-top: 8px; }

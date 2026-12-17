@@ -23,6 +23,18 @@ describe('login continuation', () => {
     expect(safeLoginReturn('/activities/publish')).toBe('/activities/publish')
   })
 
+  it('resumes a known private profile subsection without allowing untrusted queries or hashes', () => {
+    expect(safeLoginReturn('/profile?tab=content&view=watchLater'))
+      .toBe('/profile?tab=content&view=watchLater')
+    expect(safeLoginReturn('/profile?tab=creation#profile-video-library'))
+      .toBe('/profile?tab=creation#profile-video-library')
+    expect(safeLoginReturn('/profile?tab=notifications&view=watchLater&next=https://example.org'))
+      .toBe('/profile?tab=notifications')
+    expect(safeLoginReturn('/profile?tab=content&view=unrecognized')).toBe('/profile?tab=content')
+    expect(safeLoginReturn('/profile?tab=content#profile-video-library')).toBe('')
+    expect(safeLoginReturn('/profile?tab=creation#other')).toBe('')
+  })
+
   it('allows only explicit board destinations and preserves stage and trick identifiers', () => {
     expect(safeLoginReturn('/board-assistant')).toBe('/board-assistant')
     expect(safeLoginReturn('/profile/board-plans')).toBe('/profile/board-plans')

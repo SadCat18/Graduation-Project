@@ -2,6 +2,7 @@
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { warmRouteChunk } from '../utils/routePrefetch'
+import AppIcon from './AppIcon.vue'
 
 defineProps({ mobile: Boolean })
 const emit = defineEmits(['home'])
@@ -10,10 +11,10 @@ const router = useRouter()
 const root = ref(null)
 const open = ref('')
 const groups = [
-  { title: '社区', links: [['帖子广场', '/community'], ['社区快讯', '/bulletins'], ['滑板资讯', '/#skate-news'], ['平台公告', '/#site-notices']] },
-  { title: '学滑板', links: [['学习路径及动作库', '/skate?tab=tricks'], ['训练计划', '/skate?tab=training'], ['我的训练指导', '/training-guidance'], ['AI滑板老师', '/ai-coach']] },
-  { title: '选装备', links: [['选板助手', '/board-assistant'], ['装备知识', '/skate?tab=equipment'], ['我的方案', '/profile/board-plans']] },
-  { title: '去滑板', links: [['同城约板', '/activities'], ['同城场地', '/activities?panel=map#city-places'], ['赛事活动', '/skate?tab=events']] }
+  { title: '社区', icon: 'community', links: [['帖子广场', '/community'], ['社区快讯', '/bulletins'], ['滑板资讯', '/#skate-news'], ['平台公告', '/#site-notices']] },
+  { title: '学滑板', icon: 'skateboard', links: [['学习路径及动作库', '/skate?tab=tricks'], ['训练计划', '/skate?tab=training'], ['我的训练指导', '/training-guidance'], ['AI滑板老师', '/ai-coach']] },
+  { title: '选装备', icon: 'box', links: [['选板助手', '/board-assistant'], ['装备知识', '/skate?tab=equipment'], ['我的方案', '/profile/board-plans']] },
+  { title: '去滑板', icon: 'location', links: [['同城约板', '/activities'], ['同城场地', '/activities?panel=map#city-places'], ['赛事活动', '/skate?tab=events']] }
 ]
 
 function close(restore = false) {
@@ -54,16 +55,16 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', outside))
 </script>
 
 <template>
-  <nav ref="root" class="site-navigation lg-glass" :class="{ 'site-navigation-mobile': mobile }"
+  <nav ref="root" class="site-navigation" :class="mobile ? 'site-navigation-mobile' : 'lg-glass'"
     :aria-label="mobile ? '移动端主导航' : '主导航'" @keydown.esc.prevent.stop="close(true)">
     <RouterLink to="/" custom v-slot="{ href }">
       <a :href="href" class="site-personal" :aria-current="isCurrent('/') ? 'page' : undefined"
-        @click="emit('home', $event)">首页</a>
+        @click="emit('home', $event)"><AppIcon v-if="mobile" name="home" :size="17" />首页</a>
     </RouterLink>
     <div v-for="group in groups" :key="group.title" class="site-nav-group" @focusout="leaveGroup($event, group.title)">
       <button type="button" :data-group="group.title" :class="{ 'has-current': activeGroup(group) }"
         :aria-expanded="open === group.title" :aria-controls="(mobile ? 'mobile' : 'desktop') + '-nav-' + group.title"
-        @click="open === group.title ? close(true) : open = group.title">{{ group.title }}</button>
+        @click="open === group.title ? close(true) : open = group.title"><AppIcon v-if="mobile" :name="group.icon" :size="17" />{{ group.title }}</button>
       <div v-if="open === group.title" :id="(mobile ? 'mobile' : 'desktop') + '-nav-' + group.title" class="site-subnav">
         <RouterLink v-for="[label, to] in group.links" :key="to" :to="to" custom v-slot="{ href, navigate }">
           <a :href="href" :aria-current="isCurrent(to) ? 'page' : undefined" @mouseenter="prefetch(to)"
@@ -139,20 +140,38 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', outside))
   .site-navigation-mobile {
     display: flex;
     position: fixed;
-    bottom: max(10px, env(safe-area-inset-bottom));
+    bottom: max(8px, env(safe-area-inset-bottom));
     left: 50%;
     transform: translateX(-50%);
     z-index: 40;
     width: min(460px, 100% - 20px);
     justify-content: space-between;
-    gap: 0;
+    gap: 2px;
+    padding: 4px;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: var(--lg-surface);
+    border: 1px solid var(--lg-border);
+    box-shadow: 0 5px 18px #10291e18;
+    border-radius: 18px;
   }
   .site-navigation-mobile > * { flex: 1; }
   .site-navigation-mobile :is(.site-personal, .site-nav-group > button) {
     justify-content: center;
-    padding-inline: 4px;
-    font-size: clamp(12px, 3.5vw, 14px);
+    flex-direction: column;
+    gap: 3px;
+    min-height: 47px;
+    padding: 4px 2px;
+    color: var(--lg-muted);
+    font-size: 12px;
+    line-height: 1.25;
+    border-radius: 13px;
     width: 100%;
+  }
+  .site-navigation-mobile.site-navigation > .site-personal[aria-current],
+  .site-navigation-mobile.site-navigation .site-nav-group > button.has-current {
+    background: var(--lg-tone);
+    color: var(--lg-text);
   }
   .site-navigation-mobile .site-nav-group { position: static; }
   .site-navigation-mobile .site-subnav {

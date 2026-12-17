@@ -15,13 +15,15 @@ import './explore.css'
 
 const router = useRouter()
 const step = ref(0), message = ref(''), problem = ref(''), errorField = ref('')
-const heading = ref(null), aiButton = ref(null), aiDialog = ref(null), aiHeading = ref(null)
+const heading = ref(null), suggestedHeading = ref(null), aiButton = ref(null), aiDialog = ref(null), aiHeading = ref(null)
 const steps = ['基本信息', '集合地点', '确认预览']
 const aiMaterial = ref(''), placeHint = ref(''), mapLoading = ref(false)
 const directory = ref([]), placeSearch = ref(''), placeLoadError = ref(false)
 const draftOwner = getName()
 const draftKey = draftOwner ? `skate_activity_draft:${draftOwner}` : ''
 const draftAvailable = ref(false)
+const pendingSubmitKey = draftKey ? draftKey + ':submission-pending' : ''
+const submissionUncertain = ref(false)
 const clockWarning = computed(() => hasDifferentTime(form.activityTime, form.activityDesc, form.content))
 let aiController, poiRequest = 0
 const searchingPoi = ref(false)
@@ -337,14 +339,27 @@ function resetMessages() {
   message.value = ''
 }
 
+function storeDraft() {
+  sessionStorage.setItem(draftKey, JSON.stringify({ form, material: aiMaterial.value, placeId: selectedPlaceId.value }))
+  draftAvailable.value = true
+}
 function saveDraft() {
   resetMessages()
   if (!draftKey || getName() !== draftOwner) return showProblem('请重新登录后再保存草稿。')
   try {
-    sessionStorage.setItem(draftKey, JSON.stringify({ form, material: aiMaterial.value, placeId: selectedPlaceId.value }))
-    draftAvailable.value = true
+    storeDraft()
     message.value = '草稿已存到当前标签页，关闭标签页后不再保留。'
   } catch (_) { showProblem('未能保存草稿，请检查浏览器的会话存储权限。') }
+}
+function clearSubmissionMarker() {
+  try { if (pendingSubmitKey) sessionStorage.removeItem(pendingSubmitKey) } catch (_) { /* storage unavailable */ }
+  submissionUncertain.value = false
+}
+function allowAnotherSubmission() {
+  if (submitting.value || !submissionUncertain.value) return
+  clearSubmissionMarker()
+  resetMessages()
+  message.value = '已解除暂停。请核对预览后再提交。'
 }
 async function restoreDraft() {
   if (!draftKey || getName() !== draftOwner || submitting.value || generatingCopy.value) return
@@ -454,7 +469,7 @@ async function goStep(index) {
 }
 
 async function publishActivity() {
-  if (step.value !== 2 || submitting.value || generatingCopy.value || disposed) return
+  if (step.value !== 2 || submitting.value || generatingCopy.value || submissionUncertain.value || disposed) return
   resetMessages()
   if (!getToken() || getName() !== draftOwner) { router.push('/login'); return }
   if (!validateBasics()) { step.value = 0; return }
@@ -467,16 +482,27 @@ async function publishActivity() {
     latitude: form.latitude, activityTime: form.activityTime, maxNum: form.maxNum
   }
   submitting.value = true
+  submissionUncertain.value = true
+  // A timeout, lost response or reload does not prove the service didn't write.
+  // Do not send again without a separate acknowledgment, even after reloading a draft.
   try {
-    await api.createActivity(payload)
+    if (pendingSubmitKey) sessionStorage.setItem(pendingSubmitKey, 'true')
+    if (draftKey) storeDraft()
+  } catch (_) { /* guard is still active in memory */ }
+  try {
+    const receipt = await api.createActivity(payload)
+    const activityId = Number(receipt?.activityId)
+    if (!Number.isSafeInteger(activityId) || activityId <= 0) throw new Error('缺少提交凭据')
+    // A newer route instance may already be displaying or editing that draft.
     if (disposed) return
+    clearSubmissionMarker()
     try { if (draftKey) sessionStorage.removeItem(draftKey) } catch (_) { /* already accepted */ }
     draftAvailable.value = false
     step.value = 3
     await nextTick()
     heading.value?.focus()
   } catch (_) {
-    if (!disposed) showProblem('未能确认提交结果，请先到个人主页查看已发布活动，避免重复提交。')
+    if (!disposed) showProblem('未能确认提交结果，已暂停再次提交。')
   } finally { submitting.value = false }
 }
 
@@ -486,7 +512,10 @@ watch(() => form.city, city => {
 
 onMounted(async () => {
   if (!isLoggedIn.value) { router.push('/login'); return }
-  try { draftAvailable.value = Boolean(draftKey && sessionStorage.getItem(draftKey)) } catch (_) { /* manual entry remains available */ }
+  try {
+    draftAvailable.value = Boolean(draftKey && sessionStorage.getItem(draftKey))
+    submissionUncertain.value = Boolean(pendingSubmitKey && sessionStorage.getItem(pendingSubmitKey) === 'true')
+  } catch (_) { /* manual entry remains available */ }
   void loadRegions()
   void cityDirectory().then(data => { if (!disposed) directory.value = data }).catch(() => {})
   try {
@@ -523,31 +552,43 @@ onBeforeUnmount(() => {
         </li>
       </ol>
       <div class="ex-columns">
-        <section class="ex-panel ex-stack">
+        <section class="ex-panel ex-stack publish-form-card">
           <div class="ex-row">
             <h2 ref="heading" tabindex="-1">{{ steps[step] || '已提交审核' }}</h2>
             <button v-if="step === 0 && draftAvailable" class="ex-link" @click="restoreDraft">恢复草稿</button>
           </div>
           <p v-if="problem" id="event-problem" role="alert" class="ex-alert" tabindex="-1">{{ problem }}</p>
           <p v-if="message" class="ex-note" role="status">{{ message }}</p>
+          <div v-if="submissionUncertain && !submitting" class="ex-note ex-stack">
+            <p>上次提交可能已经完成。先到个人主页查看「我发布的活动」，有记录就不要重发。</p>
+            <div class="ex-actions">
+              <RouterLink class="ex-button" to="/profile">查看个人主页</RouterLink>
+              <button type="button" @click="allowAnotherSubmission">已核对，没有发布记录</button>
+            </div>
+          </div>
           <div v-show="step === 0" class="ex-stack">
-            <label>活动标题<input id="event-title" v-model="form.title" maxlength="100" placeholder="例：周末平地练脚刹" :aria-invalid="errorField === 'event-title'" /></label>
-            <label>开始时间（北京时间）<input id="event-time" v-model="form.activityTime" type="datetime-local" :aria-invalid="errorField === 'event-time'" /></label>
-            <div class="ex-two">
+            <div class="ex-two publish-title-time">
+              <label>活动标题<input id="event-title" v-model="form.title" maxlength="100" placeholder="例：周末平地练脚刹" :aria-invalid="errorField === 'event-title'" /></label>
+              <label>开始时间（北京时间）<input id="event-time" v-model="form.activityTime" type="datetime-local" :aria-invalid="errorField === 'event-time'" /></label>
+            </div>
+            <div class="ex-two event-parameters">
               <label>活动类型<input id="event-type" v-model="form.activityType" maxlength="30" placeholder="平地、街式、碗池…" :aria-invalid="errorField === 'event-type'" /></label>
               <label>人数上限（2–6 人）<input id="event-capacity" v-model.number="form.maxNum" type="number" min="2" max="6" :aria-invalid="errorField === 'event-capacity'" /></label>
             </div>
             <label>集合与安全说明（必填，至少 10 字）
               <textarea id="event-desc" v-model="form.activityDesc" maxlength="2000" placeholder="集合标志、适合人群、护具要求和天气预案" :aria-invalid="errorField === 'event-desc'" />
             </label>
-            <label>补充信息（选填，随活动发布）
-              <textarea id="event-extra" v-model="form.content" maxlength="10000" placeholder="练习安排、费用等" />
-            </label>
-            <details class="ex-note">
-              <summary>AI 生成素材（选填，不会发布）</summary>
-              <label>给 AI 的要点<textarea id="event-notes" v-model="aiMaterial" maxlength="2000" placeholder="补充你希望写进文案的信息" /></label>
+            <details class="event-options">
+              <summary>补充信息或提供 AI 素材（选填）</summary>
+              <div class="ex-stack">
+                <label>补充信息（会随活动发布）
+                  <textarea id="event-extra" v-model="form.content" maxlength="10000" placeholder="练习安排、费用等" />
+                </label>
+                <label>AI 生成素材（不会发布）
+                  <textarea id="event-notes" v-model="aiMaterial" maxlength="2000" placeholder="补充你希望写进文案的信息" />
+                </label>
+              </div>
             </details>
-            <div><button ref="aiButton" :disabled="generatingCopy" @click="generateActivityCopy">AI 生成文案</button></div>
             <section v-if="aiResult" class="ex-note ex-stack">
               <h3 ref="aiHeading" tabindex="-1">文案建议</h3>
               <div v-if="aiResult.title" class="ex-stack"><strong>{{ aiResult.title }}</strong><button @click="applyAi('title')">仅应用标题</button></div>
@@ -557,7 +598,10 @@ onBeforeUnmount(() => {
             </section>
           </div>
           <div v-show="step === 1" class="ex-stack">
-            <p class="muted">可以直接填地址、选推荐场地，或在地图上点选集合位置。</p>
+            <div class="ex-row">
+              <p class="muted">可直接填地址，也可从推荐场地或地图选点。</p>
+              <button v-if="availablePlaces.length" class="ex-link" type="button" @click="focusContent(suggestedHeading)">去选推荐场地 ↓</button>
+            </div>
             <p v-if="loadingRegions" role="status">地区资料加载中…</p>
             <div v-if="regionError" class="ex-stack">
               <div class="ex-row">地区列表暂不可用，可手动填写。<button @click="loadRegions()">重新加载地区</button></div>
@@ -601,13 +645,14 @@ onBeforeUnmount(() => {
             <p v-if="[form.activityDesc,form.content].some(text => text.includes('待定'))" class="ex-note">文案仍有“待定”，请确认实际安排已写清楚。</p>
           </div>
           <p v-if="step === 3" role="status">活动已提交，审核通过后会出现在同城活动中。</p>
-          <div v-if="step < 3" class="ex-row">
+          <div v-if="step < 3" class="ex-row publish-actions">
             <div class="ex-actions">
               <button v-if="step" :disabled="submitting" @click="goStep(step-1)">上一步</button>
               <button class="ex-link" :disabled="submitting || generatingCopy" @click="saveDraft">保存草稿</button>
+              <button v-if="step === 0" ref="aiButton" :disabled="generatingCopy" @click="generateActivityCopy">AI 生成文案</button>
             </div>
             <button v-if="step < 2" class="btn-primary" :disabled="generatingCopy" @click="goStep(step+1)">{{ step === 0 ? '下一步：集合地点' : '预览活动' }}</button>
-            <button v-else class="btn-primary" :disabled="submitting || generatingCopy" @click="publishActivity">{{ submitting ? '提交中…' : '确认发布活动' }}</button>
+            <button v-else class="btn-primary" :disabled="submitting || generatingCopy || submissionUncertain" @click="publishActivity">{{ submitting ? '提交中…' : '确认发布活动' }}</button>
           </div>
         </section>
         <aside v-if="step < 3" class="ex-stack">
@@ -620,7 +665,7 @@ onBeforeUnmount(() => {
             <div v-show="mapLoading || mapReady" ref="mapRef" class="ex-map"></div>
           </section>
           <section v-show="step === 1" class="ex-panel ex-stack">
-            <h2>推荐场地</h2>
+            <h2 ref="suggestedHeading" tabindex="-1">推荐场地</h2>
             <label>查找场地<input v-model="placeSearch" type="search" placeholder="输入名称或地址" /></label>
             <p v-if="placeLoadError" class="muted">场地暂不可用，可直接填写地址。</p>
             <p v-else-if="!availablePlaces.length" class="muted">没有匹配的场地，可手动填写。</p>
@@ -629,14 +674,9 @@ onBeforeUnmount(() => {
               <button @click="selectRecommendPlace(item)">使用</button>
             </div>
           </section>
-          <section v-if="step !== 1" class="ex-panel ex-stack">
-            <p class="ex-kicker">{{ step === 2 ? '提交前' : '活动概览' }}</p>
-            <template v-if="!step">
-              <h2>{{ form.title || '这次想练什么？' }}</h2>
-              <p>{{ form.activityTime ? formatChinaTime(form.activityTime) : '还没定时间' }}</p>
-              <p>{{ form.place || '下一步选择集合地点' }}</p>
-            </template>
-            <p class="muted">{{ step === 2 ? '请核对集合时间、具体地点和安全要求。提交后需要等待审核。' : '请写明适合的水平、是否收费、需要携带的护具。' }}</p>
+          <section v-if="step !== 1" class="ex-note ex-stack">
+            <p class="ex-kicker">{{ step === 2 ? '提交前' : '活动须知' }}</p>
+            <p>{{ step === 2 ? '核对集合时间、地点及安全要求。提交后需等待审核。' : '把适合的水平、集合标志、护具要求写清楚，板友才能判断是否参加。' }}</p>
           </section>
         </aside>
       </div>
@@ -646,6 +686,12 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .publish-shell { max-width: 1140px; width: 100%; margin-inline: auto; }
+.publish-shell .publish-form-card, .publish-form-card .ex-stack { gap: 12px; }
+.publish-shell .publish-form-card textarea { min-height: 88px; }
+.event-options { border-top: 1px solid var(--ex-line); border-bottom: 1px solid var(--ex-line); padding-block: 6px; }
+.event-options[open] { padding-bottom: 12px; }
+.event-options > .ex-stack { margin-top: 6px; }
+.publish-actions { gap: 8px; }
 .publish-shell .ex-columns { grid-template-columns: minmax(0,1.78fr) minmax(300px,1fr); }
 .event-steps { display: flex; align-items: center; gap: clamp(12px,3vw,36px); padding: 0; list-style: none; }
 .event-steps li { display: flex; align-items: center; gap: 8px; color: var(--ex-muted); font-size: 15px; }
@@ -657,8 +703,14 @@ onBeforeUnmount(() => {
 @media (max-width: 980px) {
   .publish-shell .ex-columns { grid-template-columns: minmax(0,1fr); }
 }
+@media (max-width: 620px) {
+  .event-parameters { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+  .publish-actions .ex-actions :is(button,.ex-link) { padding-inline: 8px; font-size: 14px; }
+}
 @media (max-width: 570px) {
-  .event-steps li { flex-direction: column; text-align: center; font-size: 14px; }
-  .event-steps { justify-content: space-between; }
+  .event-steps { justify-content: space-between; gap: 4px; }
+  .event-steps li { gap: 4px; font-size: 13px; }
+  .event-steps span { width: 23px; height: 23px; flex: 0 0 23px; }
+  .publish-shell .event-options summary { font-size: 14px; }
 }
 </style>

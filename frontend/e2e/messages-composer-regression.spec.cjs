@@ -50,7 +50,8 @@ async function mockThread(page, viewport) {
       const message = { ...history[59], messageId: history.length + 1, content: request.postDataJSON().content, readStatus: '0' }
       history.push(message)
       data = { message }
-    } else if (url.pathname === '/api/messages/unread-count') data = { unreadCount: 0 }
+    } else if (url.pathname === thread + '/spark' && request.method() === 'GET') data = {days:0,todayState:'NONE',throughDate:null,capped:false}
+    else if (url.pathname === '/api/messages/unread-count') data = { unreadCount: 0 }
     else if (url.pathname === thread + '/read' && request.method() === 'POST') {
       reads.push(request.postDataJSON().lastReadMessageId)
       data = {}

@@ -45,3 +45,11 @@ export function mapSearchLink(item) {
   const text = [item?.city, item?.name || item?.place, item?.address].map(clean).filter(Boolean).join(' ')
   return text ? `https://uri.amap.com/search?keyword=${encodeURIComponent(text)}&callnative=0` : ''
 }
+
+// Keep a distinct meeting venue but don't repeat region prefixes already in an address.
+export function activityAddressLabel(item) {
+  const primary = [...new Set([clean(item?.place), clean(item?.address)].filter(Boolean))]
+  const region = [...new Set([clean(item?.city), clean(item?.district)].filter(Boolean))]
+    .filter(name => !primary.some(text => text.includes(name)))
+  return [...region, ...primary].join(' · ')
+}

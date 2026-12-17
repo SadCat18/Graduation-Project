@@ -5,6 +5,7 @@ import com.skatehub.pojo.message.ConversationCreateRequest;
 import com.skatehub.pojo.message.MessageSendRequest;
 import com.skatehub.pojo.message.PrivateConversationPageResponse;
 import com.skatehub.pojo.message.PrivateConversationReadRequest;
+import com.skatehub.pojo.message.PrivateHistoryView;
 import com.skatehub.pojo.message.PrivateMessagePageResponse;
 import com.skatehub.pojo.message.PrivateMessageSendResponse;
 import com.skatehub.pojo.message.PrivateUnreadCountResponse;
@@ -106,6 +107,27 @@ public class PrivateMessageController {
             @RequestParam(defaultValue = "30") int size) {
         CurrentUser currentUser = SecurityUtils.currentUser();
         return ApiResponse.success(privateMessageService.listMessages(currentUser, conversationId, beforeMessageId, size));
+    }
+
+    // POST keeps private search terms out of address bars and normal access-log URLs; it never changes message states.
+    @PostMapping("/conversations/{conversationId}/history/search")
+    public ResponseEntity<ApiResponse<PrivateHistoryView.Results>> searchHistory(
+            @PathVariable @Positive Long conversationId, @RequestBody PrivateHistoryView.SearchRequest request) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore().cachePrivate()).body(ApiResponse.success(
+                privateMessageService.searchHistory(SecurityUtils.currentUser(), conversationId, request)));
+    }
+
+    @GetMapping("/conversations/{conversationId}/history/{messageId}")
+    public ResponseEntity<ApiResponse<java.util.List<PrivateHistoryView.Hit>>> historyContext(
+            @PathVariable @Positive Long conversationId, @PathVariable @Positive Long messageId) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore().cachePrivate()).body(ApiResponse.success(
+                privateMessageService.historyContext(SecurityUtils.currentUser(), conversationId, messageId)));
+    }
+
+    @GetMapping("/conversations/{conversationId}/spark")
+    public ResponseEntity<ApiResponse<PrivateHistoryView.Spark>> spark(@PathVariable @Positive Long conversationId) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore().cachePrivate()).body(ApiResponse.success(
+                privateMessageService.spark(SecurityUtils.currentUser(), conversationId)));
     }
 
     @PostMapping("/conversations/{conversationId}/send")

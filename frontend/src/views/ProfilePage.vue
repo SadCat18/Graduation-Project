@@ -35,9 +35,10 @@ const profileTabs = [
   ['community', '社区关系'], ['growth', '成长中心'], ['notifications', '通知中心'],
   ['creation', '创作中心'], ['settings', '账号设置']
 ]
-const profileGroups = [
-  ['我的账号', [0, 3, 4]], ['内容与活动', [1, 2, 5, 6]], ['设置', [7]]
-].map(([name, indexes]) => ({ name, links: indexes.map(index => profileTabs[index]) }))
+const primaryProfileTabs = profileTabs.slice(0, 3)
+const secondaryProfileTabs = profileTabs.slice(3)
+const profileSectionsOpen = ref(false)
+const profileSectionsToggle = ref(null)
 const videos = ref([])
 const signedActivities = ref([])
 const role = getRole()
@@ -83,6 +84,7 @@ const videoUploading = ref(false)
 
 const myContentLoading = ref(false)
 const profileTab = ref(PROFILE_TAB_KEYS.has(String(route.query.tab || '')) ? String(route.query.tab) : 'overview')
+const activeSecondaryLabel = computed(() => secondaryProfileTabs.find(([key]) => key === profileTab.value)?.[1])
 const profileTabHost = ref(null)
 const profileTabSwitching = ref(false)
 const profileTabEntering = ref(false)
@@ -724,6 +726,17 @@ async function switchProfileTab(tab) {
   })
 }
 
+function closeProfileSections(restoreFocus = false) {
+  if (!profileSectionsOpen.value) return
+  profileSectionsOpen.value = false
+  if (restoreFocus) profileSectionsToggle.value?.focus({ preventScroll: true })
+}
+
+function chooseProfileSection(tab) {
+  closeProfileSections(true)
+  return switchProfileTab(tab)
+}
+
 function switchToTab(tab) {
   switchProfileTab(tab)
 }
@@ -799,30 +812,38 @@ onBeforeUnmount(() => {
         </button>
         <div class="identity-main">
           <p class="identity-kicker">个人中心</p>
-          <h1>{{ profile.username || (overviewLoading ? '正在载入资料…' : '我的滑板主页') }}</h1>
-          <button v-if="selectedAvatarFile && !processingAvatar" type="button" class="btn-soft" :disabled="savingProfile" @click="saveAvatar">重试头像上传</button>
-          <p v-if="profile.skateStyle" class="profile-style">{{ profile.skateStyle }}</p>
-          <p class="identity-bio">{{ profile.bio || (overviewLoading ? '' : '还没有简介，可以在个人资料里补一段。') }}</p>
-          <div class="identity-actions">
-            <button class="btn-primary" type="button" @click="switchToTab('settings')">编辑资料</button>
-            <RouterLink v-if="currentUserId" class="profile-quiet-link" :to="`/users/${currentUserId}`">查看公开主页 <span aria-hidden="true">↗</span></RouterLink>
+          <div class="identity-title">
+            <h1>{{ profile.username || (overviewLoading ? '正在载入资料…' : '我的滑板主页') }}</h1>
+            <p v-if="profile.skateStyle" class="profile-style">{{ profile.skateStyle }}</p>
           </div>
+          <p v-if="profile.bio" class="identity-bio">{{ profile.bio }}</p>
+          <button v-if="selectedAvatarFile && !processingAvatar" type="button" class="btn-soft" :disabled="savingProfile" @click="saveAvatar">重试头像上传</button>
         </div>
-        <div v-if="!overviewLoading && !overviewErrors.includes('个人资料')" class="identity-level">
-          <span>滑板等级</span>
+        <div class="identity-actions">
+          <button class="btn-primary" type="button" @click="switchToTab('settings')">编辑资料</button>
+          <RouterLink v-if="currentUserId" class="profile-quiet-link" :to="'/users/' + currentUserId">查看公开主页 <span aria-hidden="true">↗</span></RouterLink>
+        </div>
+        <div v-if="!overviewLoading && !overviewErrors.includes('个人资料')" class="identity-level" aria-label="滑板等级">
           <strong>Lv {{ profile.level }}</strong>
-          <p>当前 {{ profile.exp }} XP<span v-if="profile.remainToNextLevel > 0"> · 距下一级 {{ profile.remainToNextLevel }} XP</span></p>
+          <p>{{ profile.exp }} XP<span v-if="profile.remainToNextLevel > 0" class="remaining-xp"> · 距下一级 {{ profile.remainToNextLevel }} XP</span></p>
           <button class="profile-quiet-link" type="button" @click="switchToTab('growth')">查看成长记录 <span aria-hidden="true">↗</span></button>
         </div>
       </header>
 
-      <nav class="main-tabs-wrap" aria-label="个人中心栏目">
-        <div v-for="group in profileGroups" :key="group.name" class="profile-nav-group">
-          <p>{{ group.name }}</p>
-          <div class="main-tabs">
-            <button v-for="[key, label] in group.links" :key="key" type="button" :class="{ active: profileTab === key }"
-              :aria-pressed="profileTab === key" @click="switchProfileTab(key)">{{ label }}</button>
-          </div>
+      <nav class="main-tabs-wrap" aria-label="个人中心栏目" @keydown.esc.stop="closeProfileSections(true)">
+        <div class="main-tabs primary-profile-tabs">
+          <button v-for="[key, label] in primaryProfileTabs" :key="key" type="button" :class="{ active: profileTab === key }"
+            :aria-pressed="profileTab === key" @click="chooseProfileSection(key)">{{ label }}</button>
+          <button ref="profileSectionsToggle" class="profile-sections-toggle" type="button"
+            :class="{ active: activeSecondaryLabel }" :aria-expanded="profileSectionsOpen"
+            :aria-label="activeSecondaryLabel ? '更多栏目，当前' + activeSecondaryLabel : '更多栏目'"
+            aria-controls="other-profile-sections" @click="profileSectionsOpen = !profileSectionsOpen">
+            {{ activeSecondaryLabel || '更多栏目' }} <span aria-hidden="true">⌄</span>
+          </button>
+        </div>
+        <div id="other-profile-sections" class="main-tabs secondary-profile-tabs" :class="{ 'is-open': profileSectionsOpen }">
+          <button v-for="[key, label] in secondaryProfileTabs" :key="key" type="button" :class="{ active: profileTab === key }"
+            :aria-pressed="profileTab === key" @click="chooseProfileSection(key)">{{ label }}</button>
         </div>
       </nav>
 
@@ -1938,25 +1959,66 @@ onBeforeUnmount(() => {
   }
 }
 
-.profile-page { max-width: 1176px; margin-inline: auto; }
-.profile-workbench { display: grid; grid-template-columns: minmax(180px, 220px) minmax(0, 1fr); gap: 14px 24px; align-items: start; }
-.profile-workbench > .identity-card { grid-column: 1 / -1; margin: 0; min-height: 134px; padding: 22px; border-radius: 24px; background: var(--lg-surface, var(--surface)); box-shadow: none; }
-.profile-workbench .identity-avatar { width: 64px; height: 64px; }
-.profile-workbench .identity-main h1 { font-size: clamp(24px, 3vw, 34px); line-height: 1.2; }
-.profile-workbench .identity-bio { margin: 5px 0 8px; }
-.profile-workbench .identity-level { padding: 8px 0 8px 16px; border: none; border-left: 1px solid var(--lg-border, var(--line)); border-radius: 0; background: none; }
-.profile-workbench .identity-level > strong { font-size: 22px; }
-.main-tabs-wrap { top: var(--lg-anchor-offset, 100px); grid-column: 1; grid-row: 2 / span 2; margin: 0; padding: 12px; border-radius: 18px; background: var(--lg-surface, var(--surface)); }
-.profile-tab-host, .profile-load-notice { grid-column: 2; margin: 0; }
-.profile-nav-group + .profile-nav-group { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--lg-border, var(--line)); }
-.profile-nav-group > p { margin: 0 0 4px 8px; color: var(--lg-muted, var(--text-muted)); font-size: 12px; line-height: 18px; font-weight: 700; }
-.main-tabs { display: grid; gap: 3px; }
-.main-tabs button { text-align: left; min-height: 42px; border-color: transparent; box-shadow: none; background: transparent; }
+/* One identity header, a single section switcher, then the actual content. */
+.profile-page { max-width: 1160px; margin-inline: auto; }
+.profile-workbench { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+.profile-workbench > .identity-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: "avatar identity actions" "level level level";
+  align-items: center;
+  gap: 12px 18px;
+  margin: 0;
+  padding: 18px;
+  border-radius: 20px;
+  background: var(--lg-surface, var(--surface));
+  box-shadow: none;
+}
+.profile-workbench .identity-avatar { grid-area: avatar; width: 62px; height: 62px; }
+.profile-workbench .identity-main { grid-area: identity; min-width: 0; }
+.identity-title { display: flex; align-items: baseline; gap: 4px 10px; flex-wrap: wrap; }
+.profile-workbench .identity-main h1 { font-size: clamp(23px, 3vw, 31px); line-height: 1.2; max-width: 100%; }
+.profile-workbench .profile-style { margin: 0; border: 0; padding: 2px 7px; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.profile-workbench .identity-kicker { margin: 0 0 3px; }
+.profile-workbench .identity-bio { margin: 3px 0 0; font-size: 14px; line-height: 1.45; }
+.profile-workbench .identity-actions { grid-area: actions; gap: 5px 12px; }
+.profile-workbench .identity-actions .btn-primary { padding: 6px 12px; }
+.profile-workbench .identity-actions .profile-quiet-link { padding: 6px 2px; min-height: 44px; }
+.profile-workbench .identity-level {
+  grid-area: level;
+  display: flex;
+  align-items: center;
+  gap: 0 9px;
+  min-height: 42px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--lg-soft, var(--surface-muted));
+}
+.profile-workbench .identity-level > strong { flex: none; color: var(--lg-accent, var(--accent)); font-size: 15px; font-weight: 750; }
+.profile-workbench .identity-level > p { margin: 0; font-size: 13px; }
+.remaining-xp { display: inline-block; white-space: nowrap; }
+.profile-workbench .identity-level > button { margin-left: auto; min-height: 44px; white-space: nowrap; }
+.main-tabs-wrap {
+  position: static;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin: 0;
+  padding: 4px;
+  border-radius: 14px;
+  background: var(--lg-surface, var(--surface));
+}
+.main-tabs { display: flex; gap: 3px; min-width: 0; padding: 0; overflow: visible; }
+.main-tabs button { flex: none; min-height: 44px; padding: 5px 12px; border: 0; border-radius: 10px; box-shadow: none; background: transparent; font-size: 14px; white-space: nowrap; }
+.secondary-profile-tabs { padding-inline-start: 8px; border-inline-start: 1px solid var(--lg-border, var(--line)); }
+.main-tabs button.profile-sections-toggle { display: none; }
 .main-tabs button:hover { transform: none; background: var(--lg-soft, var(--surface-muted)); }
-.main-tabs button.active { background: var(--lg-primary, var(--primary)); border-color: var(--lg-primary, var(--primary)); color: var(--lg-on-primary, #fff); }
+.main-tabs button.active { background: var(--lg-tone); color: var(--lg-text); font-weight: 750; }
 .main-tabs button:focus-visible, .tabs button:focus-visible, .activity-center-filters button:focus-visible { outline: 2px solid var(--lg-focus, var(--accent)); outline-offset: 2px; }
-.profile-workbench .profile-tab-view .card { padding: 18px; border-radius: 20px; background: var(--lg-surface, var(--surface)); box-shadow: none; }
-.profile-workbench .profile-tab-view .card h3 { font-size: 20px; line-height: 28px; }
+.profile-workbench .profile-tab-view .card { padding: 18px; border-radius: 16px; background: var(--lg-surface, var(--surface)); box-shadow: none; }
+.profile-workbench .profile-tab-view .card h3 { font-size: 19px; line-height: 26px; }
 .profile-field, .notify-toolbar label { display: grid; gap: 6px; min-width: 0; font-size: 14px; font-weight: 700; }
 .profile-field input, .profile-field textarea, .notify-toolbar select, .notify-toolbar button { min-height: 44px; min-width: 0; }
 .profile-field input, .profile-field textarea { width: 100%; }
@@ -1965,16 +2027,71 @@ onBeforeUnmount(() => {
 .notify-toolbar { align-items: end; }
 .notify-help { margin-top: 0; font-size: 13px; }
 .notification-item { min-height: 64px; }
-@media (max-width: 840px) {
-  .profile-workbench { grid-template-columns: minmax(0, 1fr); gap: 12px; }
-  .main-tabs-wrap { grid-column: 1; grid-row: auto; position: relative; top: 0; }
-  .profile-nav-group + .profile-nav-group { margin-top: 5px; padding-top: 5px; }
-  .main-tabs { display: flex; flex-wrap: wrap; overflow: visible; }
-  .main-tabs button { min-height: 38px; }
-  .profile-tab-host, .profile-load-notice { grid-column: 1; }
+.profile-shortcuts { gap: 6px; }
+.overview-snapshot-grid {
+  gap: 0;
+  background: var(--lg-surface, var(--surface));
+  border: 1px solid var(--lg-border, var(--line));
+  border-radius: 16px;
 }
-@media (max-width: 540px) {
-  .profile-workbench > .identity-card { padding: 16px; }
-  .profile-workbench .identity-level { border-left: 0; padding-left: 0; }
+.profile-workbench .overview-snapshot-grid > .card {
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  background: none;
+  border-radius: 0;
+}
+.profile-workbench .overview-snapshot-grid .compact-item {
+  padding: 8px 0 2px;
+  border: 0;
+  border-top: 1px solid var(--lg-border, var(--line));
+  border-radius: 0;
+  background: none;
+}
+.overview-snapshot-grid .item-title-row .tag { flex: none; white-space: nowrap; }
+.profile-workbench .overview-snapshot-grid > .card + .card { border-inline-start: 1px solid var(--lg-border, var(--line)); }
+@media (max-width: 840px) {
+  .profile-workbench { gap: 10px; }
+  .profile-workbench .overview-snapshot-grid { grid-template-columns: minmax(0, 1fr); }
+  .profile-workbench .overview-snapshot-grid > .card + .card { border-inline-start: 0; border-block-start: 1px solid var(--lg-border, var(--line)); }
+}
+@media (max-width: 640px) {
+  .profile-workbench > .identity-card {
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas: "avatar identity" "actions actions" "level level";
+    gap: 8px 10px;
+    padding: 12px;
+    border-radius: 16px;
+  }
+  .profile-workbench .identity-avatar { width: 52px; height: 52px; }
+  .profile-workbench .identity-bio {
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+  .profile-workbench .identity-level { gap: 0 7px; padding-inline: 8px; }
+  .profile-workbench .identity-level > p { flex: 1; font-size: 12px; line-height: 1.35; }
+  .profile-workbench .identity-level > button { padding: 4px 0; font-size: 12px; }
+  .main-tabs-wrap { gap: 0; display: grid; }
+  .primary-profile-tabs { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 2px; }
+  .main-tabs button { padding: 5px 4px; font-size: 13px; }
+  .main-tabs button.profile-sections-toggle { display: block; }
+  .profile-sections-toggle span { padding-inline-start: 2px; }
+  .secondary-profile-tabs { display: none; padding: 5px 0 0; border-inline-start: 0; }
+  .secondary-profile-tabs.is-open {
+    display: grid;
+    grid-template-columns: repeat(3,minmax(0,1fr));
+    border-top: 1px solid var(--lg-border, var(--line));
+    margin-top: 5px;
+  }
+  .overview-stat-grid { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px; }
+  .overview-stat-card { min-height: 60px; gap: 1px; justify-items: center; text-align: center; padding: 6px 2px; }
+  .overview-stat-card span { font-size: 12px; }
+  .profile-shortcuts :is(a,button) { padding: 4px 6px; gap: 2px; min-height: 44px; }
+  .profile-shortcuts svg { display: none; }
+}
+@media (max-width: 360px) {
+  .profile-workbench .identity-level > button span, .profile-sections-toggle span { display: none; }
 }
 </style>

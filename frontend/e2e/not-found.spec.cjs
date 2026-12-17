@@ -1,0 +1,17 @@
+const { test, expect } = require('@playwright/test')
+
+test('a stale link shows recovery in narrow dark mode instead of an empty main', async ({page}) => {
+  await page.setViewportSize({width:320,height:568})
+  await page.addInitScript(() => localStorage.setItem('skatehub.color-mode','dark'))
+  await page.route('**/api/**', r => r.fulfill({json:{code:200,data:[]}}))
+  await page.goto('/old-community-bookmark')
+  await expect(page.getByRole('heading',{name:'这个页面找不到了'})).toBeVisible()
+  await expect(page).toHaveTitle(/页面不存在/)
+  await expect(page.locator('.app-shell')).toHaveAttribute('data-color-mode','dark')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+  const recovery=page.getByRole('link',{name:'去社区',exact:true})
+  await recovery.click()
+  await expect(page).toHaveURL(/\/community$/)
+  await page.goBack()
+  await expect(page.getByRole('link',{name:'返回首页',exact:true})).toBeVisible()
+})

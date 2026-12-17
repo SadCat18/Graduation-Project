@@ -7,6 +7,7 @@ import { buildActivityPlaceRecommendations } from './activityPlaceRecommendation
 import { absoluteDate, bulletinTiming, placeTagLabel, sourceLinkLabel } from './publicDisplay'
 import { localImageFallback } from './imageFallback'
 import { api } from '../api'
+import { activityAddressLabel } from './venueRegion'
 import http from '../api/http'
 const response = data => ({ok:true,json:async()=>data})
 afterEach(()=>{vi.unstubAllGlobals();vi.useRealTimers()})
@@ -75,6 +76,13 @@ describe('public contract truthfulness',()=>{
  it('preserves successful empty contracts separately from failures',async()=>{
   const old=http.defaults.adapter;http.defaults.adapter=async config=>({status:200,data:{code:200,data:config.url.includes('posts')?{filterOptions:[],createOptions:[],aliasMap:{}}:[]},headers:{},config})
   try{expect(await api.equipmentCategories()).toEqual([]);expect(await api.postCategories()).toEqual({filterOptions:[],createOptions:[],aliasMap:{}})}finally{http.defaults.adapter=old}
+ })
+ it('keeps a distinct meeting place and missing region context without repeating a full address prefix',()=>{
+  const primary={city:'成都市',district:'成华区',place:'东郊滑板公园',address:'成都市成华区东郊记忆北门'}
+  expect(activityAddressLabel(primary)).toBe('东郊滑板公园 · 成都市成华区东郊记忆北门')
+  expect(activityAddressLabel({...primary,address:null})).toBe('成都市 · 成华区 · 东郊滑板公园')
+  expect(activityAddressLabel({place:'北门',address:'北门'})).toBe('北门')
+  expect(activityAddressLabel({})).toBe('')
  })
  it('fallback changes image once then hides, including initial local image failure',()=>{
   const img=document.createElement('img');img.src='https://example.invalid/avatar';localImageFallback({currentTarget:img},'/fallback/avatar.svg');expect(img.getAttribute('src')).toBe('/fallback/avatar.svg');localImageFallback({currentTarget:img},'/fallback/avatar.svg');expect(img.hidden).toBe(true)

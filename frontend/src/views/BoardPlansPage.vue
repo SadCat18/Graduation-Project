@@ -54,7 +54,7 @@ onBeforeUnmount(() => gate.invalidate())
       <div>
         <p class="gear-kicker">选装备 / 选板助手</p>
         <h1>我的方案</h1>
-        <p class="muted">保存时的价格与最新估价分开展示，重新计算不会改动原方案。</p>
+        <p class="muted">查看保存价格与最新估价，原方案不会被改写。</p>
       </div>
       <RouterLink to="/board-assistant">继续选板</RouterLink>
     </header>

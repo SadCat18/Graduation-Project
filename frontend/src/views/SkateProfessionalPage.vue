@@ -26,7 +26,7 @@ function navigateTab(tab) {
   return router.push({ path: '/skate', query })
 }
 const positiveId = value => typeof value === 'string' && /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value)) ? Number(value) : null
-const moduleHeading = ref(null), trickHeading = ref(null), navRef = ref(null)
+const trickHeading = ref(null), navRef = ref(null)
 const uploads = new Map(), checkinFile = ref(null), trainingFile = ref(null)
 const practiceFileError = ref(''), trainingFileError = ref('')
 const trickFilter = ref(''), trickLevel = ref('')
@@ -345,7 +345,6 @@ async function syncSkateRoute() {
     : tab === 'equipment' && equipmentId ? document.getElementById('equipment-' + equipmentId)
     : null
   if (detail && (origin !== 'inline' || window.innerWidth <= 850)) focusContent(detail)
-  else if (!origin && !navRef.value?.contains(document.activeElement) && document.activeElement === document.body) focusContent(moduleHeading.value, false)
 }
 
 async function submitCheckin() {
@@ -561,10 +560,10 @@ async function loadVideos() {
 function buildLearningStages() {
   const configs = [
     { key:'basics', label:'上板基础', names:['站姿','regular','goofy','push','蹬地','推行'], themes:['摔倒保护','护具穿戴','第一块滑板'], task:'确认前脚，熟悉站位和上下板。', guide:['先选干燥、平坦且没有车流的位置，戴好护具。','原地上板，双膝微屈；能稳稳上下板，再尝试低速推行。'] },
-    { key:'balance', label:'低速滑行与转弯', names:['tic tac','kickturn','carving','摆板','踢转','压弯'], themes:['低速控板'], task:'用低速滑行练习重心移动和转向。', guide:['保持低速，先练小角度转向。','目视行进方向，能稳定转向以后再逐渐加大弧度。'] },
+    { key:'balance', label:'低速滑行与转弯', navLabel:'低速转向', names:['tic tac','kickturn','carving','摆板','踢转','压弯'], themes:['低速控板'], task:'用低速滑行练习重心移动和转向。', guide:['保持低速，先练小角度转向。','目视行进方向，能稳定转向以后再逐渐加大弧度。'] },
     { key:'braking', label:'刹车控制', names:['foot brake','脚刹'], themes:['脚刹','低速控板'], task:'学习脚刹，先轻触地面，再逐步刹停。', guide:['重心留在前脚，后脚轻触地面。','从最低可控速度逐步减速；失稳或不适时暂停练习。'] },
     { key:'ollie', label:'Ollie 基础', names:['ollie','豚跳'], themes:['ollie','豚跳'], task:'把点板、刷板和落地拆开练。', guide:['先确认能稳定滑行、转向和刹停。','从平地分解动作开始，不着急增加高度。'] },
-    { key:'street', label:'第一组街式动作', names:['shuvit','shove','横转'], themes:['街式动作','横转'], task:'已经能稳定控板，再选择一个低风险的平地动作。', guide:['先在平地练，避开车流和人群。','把落地和控板练稳，再考虑台阶或障碍。'] }
+    { key:'street', label:'第一组街式动作', navLabel:'街式入门', names:['shuvit','shove','横转'], themes:['街式动作','横转'], task:'已经能稳定控板，再选择一个低风险的平地动作。', guide:['先在平地练，避开车流和人群。','把落地和控板练稳，再考虑台阶或障碍。'] }
   ]
   return configs.map((stage,index) => ({
     ...stage, order:index + 1,
@@ -637,7 +636,7 @@ onMounted(async () => { await loadAll(); await syncSkateRoute() })
       <div>
         <p class="eyebrow">SKATEHUB · 学滑板</p>
         <h1>滑板专业</h1>
-        <p class="hero-copy">一点点学、一次次练。找到下一项适合你的动作。</p>
+        <p class="hero-copy">循序练习动作，也可查看训练计划、赛事和装备。</p>
       </div>
       <RouterLink to="/training-guidance" class="btn-soft hero-link">我的训练</RouterLink>
     </header>
@@ -656,33 +655,42 @@ onMounted(async () => { await loadAll(); await syncSkateRoute() })
     <div v-for="tab in tabs" :key="'panel-' + tab.key" :id="'skate-panel-' + tab.key" :hidden="activeTab !== tab.key" role="tabpanel"
       :aria-labelledby="'skate-tab-' + tab.key" class="skate-tab-panel">
     <template v-if="activeTab === tab.key">
-    <h2 :ref="element => { if (element) moduleHeading = element }" class="module-heading">{{ tab.key === 'tricks' ? '学习路径' : tab.label }}</h2>
+    <h2 class="module-heading">{{ tab.key === 'tricks' ? '学习路径' : tab.label }}</h2>
     <p v-if="routeNotice" role="status" class="muted">{{ routeNotice }}</p>
 
     <section v-if="activeTab === 'tricks'" class="learning-path-panel" aria-label="学习路径">
+      <label class="learning-stage-picker">练习阶段
+        <select :value="currentStage.key" @change="selectStage($event.target.value)">
+          <option v-for="stage in learningStages" :key="stage.key" :value="stage.key">{{ stage.order }}. {{ stage.label }}</option>
+        </select>
+      </label>
       <nav class="learning-rail" aria-label="学习阶段">
         <button v-for="stage in learningStages" :key="stage.key" type="button" :aria-current="currentStage.key === stage.key ? 'step' : undefined" @click="selectStage(stage.key)">
-          <span>0{{ stage.order }}</span>{{ stage.label }}
+          <span>0{{ stage.order }}</span><strong>{{ stage.navLabel || stage.label }}</strong>
         </button>
       </nav>
       <article class="lesson-preview">
         <p class="eyebrow">第 {{ currentStage.order }} / {{ learningStages.length }} 阶段</p>
         <h3>{{ currentStage.label }}</h3>
         <p>{{ currentStage.task }}</p>
-        <ol class="stage-steps"><li v-for="point in currentStage.guide" :key="point">{{ point }}</li></ol>
-        <div class="stage-links">
-          <button v-for="video in currentStage.videos" :key="'video-' + video.videoId" type="button" class="btn-soft" @click="openStageVideo(video, currentStage)">{{ lessonMedia(video.url).direct || lessonMedia(video.url).external ? '看课' : '读课程' }} · {{ video.title }}</button>
-          <button v-for="trick in currentStage.tricks" :key="'trick-' + trick.trickId" type="button" class="btn-soft" @click="chooseTrick(trick.trickId)">{{ trick.trickName }}</button>
-        </div>
         <div class="stage-actions">
           <a class="btn-primary" :href="currentStage.tricks[0] ? '#action-record' : '/training-guidance'"
             @click.prevent="currentStage.tricks[0] ? chooseTrick(currentStage.tricks[0].trickId) : router.push('/training-guidance')">{{ currentStage.tricks.length ? '开始记录这项练习' : '建立训练计划' }}</a>
-          <button type="button" class="btn-soft" @click="askCoachForStage(currentStage)">向 AI 提问</button>
+          <button type="button" class="stage-coach" @click="askCoachForStage(currentStage)">向 AI 提问</button>
         </div>
+        <details v-if="currentStage.guide.length" :key="currentStage.key" class="stage-notes">
+          <summary>练习要点（{{ currentStage.guide.length }} 条）</summary>
+          <ol class="stage-steps"><li v-for="point in currentStage.guide" :key="point">{{ point }}</li></ol>
+        </details>
+        <nav v-if="currentStage.videos.length || currentStage.tricks.length" class="stage-links" aria-label="本阶段课程和动作">
+          <button v-for="video in currentStage.videos" :key="'video-' + video.videoId" type="button" class="btn-soft" @click="openStageVideo(video, currentStage)">{{ lessonMedia(video.url).direct || lessonMedia(video.url).external ? '看课' : '读课程' }} · {{ video.title }}</button>
+          <button v-for="trick in currentStage.tricks" :key="'trick-' + trick.trickId" type="button" class="btn-soft" @click="chooseTrick(trick.trickId)">{{ trick.trickName }}</button>
+        </nav>
       </article>
     </section>
     <section v-if="activeTab === 'tricks'" class="module-grid action-workbench" aria-label="动作库">
       <aside class="module-list" aria-label="动作列表">
+        <h3 class="action-list-title">动作库 <span>{{ shownTricks.length }} 项</span></h3>
         <div class="trick-filters">
           <label>查找动作<input v-model="trickFilter" type="search" placeholder="名称或分类" /></label>
           <label>难度<select v-model="trickLevel"><option value="">所有难度</option><option v-for="level in [1,2,3,4]" :key="level" :value="String(level)">Lv.{{ level }}</option></select></label>
@@ -782,7 +790,7 @@ onMounted(async () => { await loadAll(); await syncSkateRoute() })
         <p v-else class="muted">当前没有可继续的任务。</p>
         <button class="btn-soft" type="button" :disabled="actionLoading" @click="quitCurrentTraining">退出当前训练计划</button>
       </template>
-      <p v-else class="muted">尚未加入训练计划。请选择下方可开始的计划，或建立个人计划。</p>
+      <p v-else class="muted">还未加入计划，可从下方选一套开始。</p>
     </section>
 
     <div v-if="activeTab === 'training'" class="module-grid">
@@ -831,7 +839,7 @@ onMounted(async () => { await loadAll(); await syncSkateRoute() })
     </div>
 
     <div v-if="activeTab === 'events'" class="stack-panel">
-      <form class="filter-bar" @submit.prevent="loadEvents">
+      <form class="filter-bar event-filters" @submit.prevent="loadEvents">
         <label>城市<input v-model="eventFilter.city" placeholder="例如成都"></label>
         <select v-model="eventFilter.eventType" aria-label="赛事类型">
           <option value="">全部类型</option>
@@ -848,13 +856,13 @@ onMounted(async () => { await loadAll(); await syncSkateRoute() })
           <option value="ENDED">已结束</option>
         </select>
         <button type="submit">筛选赛事</button>
-        <button type="button" @click="resetEvents">清除赛事筛选</button>
+        <button v-if="eventFilter.city || eventFilter.eventType || eventFilter.status" type="button" @click="resetEvents">清除赛事筛选</button>
       </form>
       <p v-if="eventLoading" role="status">正在更新赛事…</p>
       <p v-else-if="eventError" role="alert">{{ eventError }} <button type="button" @click="loadEvents">重试</button></p>
       <p v-else-if="!loading && !events.length" class="muted">暂无符合筛选条件的赛事。</p>
       <h3 v-else-if="historicalEvents">历史赛事资料</h3>
-      <div class="card-grid">
+      <div class="card-grid event-grid">
         <article v-for="item in events" :key="item.event.eventId" class="feature-card">
           <img v-if="item.event.coverUrl" :src="item.event.coverUrl" alt="" loading="lazy" decoding="async">
           <div>
@@ -884,7 +892,7 @@ onMounted(async () => { await loadAll(); await syncSkateRoute() })
           <option value="新手/进阶">新手/进阶</option>
           <option value="进阶">进阶</option>
         </select>
-        <button type="button" @click="loadEquipments">筛选装备</button>
+        <button type="submit">筛选装备</button>
         <button v-if="equipmentFilter.category || equipmentFilter.suitableLevel" type="button" @click="resetEquipment">清除筛选</button>
       </form>
 
@@ -1003,7 +1011,60 @@ onMounted(async () => { await loadAll(); await syncSkateRoute() })
 .gear-price small{color:var(--lg-muted,#536862);font-weight:500}
 .source-note{font-size:13px;color:var(--lg-muted,#536862)}
 .external-link{display:inline-flex;align-items:center;font-size:13px;text-decoration:none;margin-left:0}
-@media(max-width:850px){.learning-path-panel,.module-grid{grid-template-columns:minmax(0,1fr)}.card-grid,.gear-list{grid-template-columns:repeat(2,minmax(0,1fr))}.learning-rail{display:flex;flex-wrap:wrap}}
-@media(max-width:600px){.card-grid,.gear-list{grid-template-columns:minmax(0,1fr)}.lesson-preview,.stack-panel,.module-panel{padding:16px}.task-row{grid-template-columns:49px minmax(0,1fr)}.task-row em{grid-column:2}}
+/* One visual priority: the selected practice is stronger than tabs and supporting links. */
+.learn-hero{align-items:center}
+.learn-hero .eyebrow{display:none}
+.learn-hero h1{font-size:clamp(28px,3vw,42px)}
+.hero-copy{margin:4px 0 0}
+.stage-notes{margin-top:10px;border-top:1px solid var(--lg-border,#d9e2dc)}
+.stage-notes summary{display:list-item;min-height:44px;padding:11px 0;cursor:pointer;color:var(--lg-text,#162621);font-weight:620}
+.stage-notes[open] summary{padding-bottom:4px}
+.stage-notes .stage-steps{margin:3px 0 12px}
+.stage-links{gap:6px}
+.stage-links button,.stage-actions .stage-coach{background:transparent;border-color:transparent;padding-inline:4px 8px;color:var(--lg-accent,#217261);overflow-wrap:anywhere;white-space:normal}
+.stage-links button:hover,.stage-actions .stage-coach:hover{background:var(--lg-tone,var(--lg-soft,#edf5ee))}
+.action-list-title{margin:4px 7px;display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:17px}
+.action-list-title span{font-size:13px;color:var(--lg-muted,#536862);font-weight:550}
+.stack-panel{background:transparent;border:0;padding:0}
+.stack-panel>.filter-bar{padding:12px;background:var(--lg-surface,#fff);border:1px solid var(--lg-border,#d9e2dc);border-radius:14px}
+.equipment-card :is(button,a){min-height:44px}
+.skate-page :is(h2,h3)[tabindex="-1"]:focus{outline:none}
+.skate-page .learning-stage-picker{display:none}
+@media(max-width:850px){.learning-path-panel,.module-grid{grid-template-columns:minmax(0,1fr)}.card-grid,.gear-list{grid-template-columns:repeat(2,minmax(0,1fr))}.learning-rail{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:600px){
+  .skate-page{gap:12px;padding-bottom:22px}
+  .learn-hero{gap:8px;padding:4px 0 0;display:grid;grid-template-columns:minmax(0,1fr) auto}
+  .hero-copy{display:none}
+  .hero-link{padding-inline:11px;font-size:13px}
+  .tab-strip{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:3px;width:100%;border-radius:16px;box-shadow:none}
+  .tab-button{justify-content:center;padding:6px 2px;gap:0;font-size:13px;white-space:nowrap;border-radius:11px}
+  .tab-button svg{display:none}
+  .skate-tab-panel{gap:10px}
+  .module-heading{font-size:21px;line-height:27px;margin:0}
+  .learning-path-panel,.module-grid{gap:12px}
+  .learning-rail{padding:5px;border-radius:13px;gap:2px 3px}
+  .learning-rail button{display:grid;grid-template-columns:auto minmax(0,1fr);gap:5px;min-height:44px;padding:5px;font-size:13px;line-height:18px}
+  .learning-rail button span{font-size:11px}
+  .learning-rail button strong{font-weight:650}
+  .lesson-preview,.module-panel{padding:13px 15px}
+  .lesson-preview h3{font-size:25px;line-height:32px;margin-bottom:4px}
+  .stage-actions{margin-top:9px}
+  .stage-links button{min-height:44px}
+  .card-grid,.gear-list{grid-template-columns:minmax(0,1fr);margin-top:10px}
+  .trick-filters{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr)}
+  .skate-page :is(input:not([type=checkbox]),select,textarea){font-size:16px}
+  .trick-scroll{max-height:min(31dvh,224px);overscroll-behavior:auto}
+  .task-row{grid-template-columns:49px minmax(0,1fr)}.task-row em{grid-column:2}
+  .form-grid,.filter-bar{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.filter-bar label{margin:0}
+  .event-filters>label{grid-column:1/-1}
+  .event-grid .feature-card>img{aspect-ratio:3.3;display:block}
+  .event-grid .action-row button{scroll-margin-bottom:84px;min-height:44px}
+  .equipment-card{grid-template-columns:66px minmax(0,1fr)}
+  .equipment-card :deep(svg){height:40px}
+}
+@media(max-width:360px){
+  .skate-page .learning-stage-picker{display:grid;align-items:center;grid-template-columns:auto minmax(0,1fr);gap:8px;margin:0}
+  .learning-rail{display:none}
+}
 @media(prefers-reduced-transparency:reduce){.tab-strip{backdrop-filter:none;background:var(--lg-surface,#fff)}}
 </style>

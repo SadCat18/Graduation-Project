@@ -140,6 +140,9 @@ export const api = {
   createConversation: (data) => http.post('/api/messages/conversations', data),
   privateConversations: (params) => http.get('/api/messages/conversations', { params }),
   privateMessages: (conversationId, params) => http.get(`/api/messages/conversations/${conversationId}/messages`, { params }),
+  searchPrivateHistory: (conversationId, data) => http.post(`/api/messages/conversations/${conversationId}/history/search`, data),
+  privateHistoryContext: (conversationId, messageId) => http.get(`/api/messages/conversations/${conversationId}/history/${messageId}`),
+  privateConversationSpark: (conversationId) => http.get(`/api/messages/conversations/${conversationId}/spark`),
   sendPrivateMessage: (conversationId, data) => http.post(`/api/messages/conversations/${conversationId}/send`, data),
   sendPrivateAttachment(conversationId, file, replyToMessageId, thumbnail) {
     const body = new FormData()

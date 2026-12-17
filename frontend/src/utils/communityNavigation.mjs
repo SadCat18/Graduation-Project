@@ -33,6 +33,18 @@ export const markCommunityListStale = () => { refreshVersion++ }
 const postSources = new Set(['profile-overview', 'profile-posts', 'profile-collections', 'profile-watch-later', 'public-user', 'home-search'])
 const positiveId = value => typeof value === 'string' && /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value))
 
+export function pickPostContext(query = {}) {
+  const source = typeof query.source === 'string' && postSources.has(query.source) ? query.source : ''
+  if (!source) return pickCommunityQuery(query)
+  if (source === 'public-user') return positiveId(query.user) ? { source, user: query.user } : pickCommunityQuery(query)
+  return { source }
+}
+
+export function postEditorLocation(postId, query) {
+  const post = communityPostLocation(postId)
+  return post && { path: `${post.path}/edit`, query: pickPostContext(query) }
+}
+
 export function postFromProfile(postId, tab, view) {
   const link = communityPostLocation(postId)
   if (!link) return null

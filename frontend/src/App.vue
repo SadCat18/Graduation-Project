@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
+import { computed, nextTick, readonly, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
 import { localImageFallback } from './utils/imageFallback'
 import AppIcon from './components/AppIcon.vue'
@@ -17,7 +17,6 @@ const router = useRouter()
 
 const isAuthPage = computed(() => ['/login', '/register'].includes(route.path))
 const useWideLayout = computed(() => route.meta.wideLayout === true)
-const streetTheme = computed(() => !route.path.startsWith('/admin'))
 const colorMode = ref(readColorMode())
 const solidMode = ref(readSolidMode())
 const appSearch = ref(null)
@@ -27,6 +26,7 @@ const accountOpen = ref(false)
 const openSearch = run => appSearch.value.open(run)
 provide('searchKeyword', ref(''))
 provide('openSearch', openSearch)
+provide('appColorMode', readonly(colorMode))
 
 function toggleSolidMode() {
   solidMode.value = !solidMode.value
@@ -144,9 +144,8 @@ watch(() => route.path, () => {
 </script>
 
 <template>
-  <div class="app-shell" :class="{ 'street-shell': streetTheme }"
-    :data-color-mode="streetTheme ? colorMode : undefined" :data-solid="solidMode ? 'on' : 'off'">
-    <header class="topbar" :class="{ 'auth-topbar': isAuthPage }">
+  <div class="app-shell street-shell" :data-color-mode="colorMode" :data-solid="solidMode ? 'on' : 'off'">
+    <header class="topbar" :class="{ 'auth-topbar': isAuthPage, 'compact-account-topbar': hasToken && !isAuthPage }">
       <RouterLink to="/" custom v-slot="{ href }">
         <a class="brand lg-glass" :href="href" aria-label="滑板知识网站首页" @click="goHome">
           <svg aria-hidden="true" class="brand-icon" viewBox="0 0 24 24" fill="currentColor">
@@ -160,7 +159,6 @@ watch(() => route.path, () => {
       <SiteNavigation v-if="!isAuthPage" @home="goHome" />
 
       <div class="nav-right lg-glass">
-        <template v-if="streetTheme">
           <button v-if="!isAuthPage" class="icon-action" type="button" aria-label="打开全站搜索"
             aria-haspopup="dialog" title="全站搜索" @click="openSearch()"><AppIcon name="search" :size="19" /></button>
           <button type="button" class="icon-action theme-switch" aria-label="深色模式"
@@ -173,7 +171,6 @@ watch(() => route.path, () => {
               <path d="M12 3.5a8.5 8.5 0 0 0 0 17Z" fill="currentColor" />
             </svg>
           </button>
-        </template>
         <template v-if="hasToken">
           <RouterLink class="icon-action inbox" to="/messages" :aria-label="privateUnreadCount ? '私信，' + privateUnreadCount + ' 条未读' : '私信'" title="私信">
             <AppIcon name="message" :size="20" />
@@ -185,10 +182,14 @@ watch(() => route.path, () => {
           <div ref="accountMenu" class="account" @focusout="closeAccount" @keydown.esc.prevent.stop="closeAccount">
             <button ref="accountButton" type="button" class="icon-action" aria-label="账户选项" aria-controls="account-menu"
               :aria-expanded="accountOpen" title="账户选项" @click="accountOpen = !accountOpen">
-              <AppIcon name="more" :size="18" />
+              <AppIcon class="account-more-icon" name="more" :size="18" />
+              <span class="account-mobile-avatar" aria-hidden="true">{{ Array.from(username || '我')[0] }}</span>
             </button>
             <div v-if="accountOpen" id="account-menu" class="account-menu">
-              <strong>{{ username }}</strong>
+              <strong v-if="username">{{ username }}</strong>
+              <RouterLink class="mobile-account-option" to="/profile"><AppIcon name="user" />个人中心</RouterLink>
+              <button class="mobile-account-option" type="button" :aria-pressed="solidMode"
+                @click="toggleSolidMode"><AppIcon name="circle" />降低透明度</button>
               <RouterLink v-if="role === 'ADMIN'" to="/admin"><AppIcon name="admin" />后台管理</RouterLink>
               <button type="button" @click="logout"><AppIcon name="logout" />退出登录</button>
             </div>
@@ -204,7 +205,7 @@ watch(() => route.path, () => {
     <main :class="['main-container', { 'main-container-wide': useWideLayout, 'main-container-messages': isMessagesPage }]">
       <RouterView v-slot="{ Component, route: viewRoute }">
         <KeepAlive include="HomePage,CommunityPage,ActivitiesPage,BulletinListPage">
-          <component :is="Component" :key="isAuthPage ? 'auth' : viewRoute.path" :data-route-path="viewRoute.path" />
+          <component :is="Component" :key="isAuthPage ? 'auth' : isMessagesPage ? 'messages' : viewRoute.path" :data-route-path="viewRoute.path" />
         </KeepAlive>
       </RouterView>
     </main>
@@ -377,6 +378,8 @@ watch(() => route.path, () => {
   font-size: 14px;
 }
 .account { display: flex; }
+.account .account-mobile-avatar, .account-menu .mobile-account-option { display: none; }
+.account-mobile-avatar { width: 30px; height: 30px; border-radius: 50%; place-items: center; background: var(--lg-primary); color: var(--lg-on-primary); font-weight: 750; }
 .account-menu {
   position: absolute;
   right: 0;
@@ -404,20 +407,31 @@ watch(() => route.path, () => {
 .main-container-messages { max-width: none; padding: 0; }
 @media (max-width: 980px) {
   .topbar { grid-template-columns: auto 1fr; gap: 8px; }
-  .app-shell:not(:has(.auth-topbar)) .site-footer { padding: 14px 14px calc(84px + env(safe-area-inset-bottom)); }
+  .app-shell:not(:has(.auth-topbar)) .site-footer { padding: 14px 14px calc(86px + env(safe-area-inset-bottom)); }
   .site-footer { font-size: 12px; gap: 6px; }
   .footer-divider { display: none; }
 }
+@media (max-width: 755px) {
+  .topbar { margin-top: 8px; margin-bottom: 12px; top: 8px; }
+  .topbar .brand, .topbar .nav-right { box-shadow: none; }
+  .topbar .brand { gap: 5px; padding: 0 2px 0 0; min-height: 44px; background: none; border: 0; backdrop-filter: none; -webkit-backdrop-filter: none; }
+  .topbar .brand-icon { width: 32px; height: 32px; }
+  .topbar .brand-name { font-size: 17px; }
+  .topbar .nav-right { gap: 0; }
+  .compact-account-topbar .nav-right > :is(.account-link, .transparency-switch),
+  .compact-account-topbar .account-more-icon { display: none; }
+  .compact-account-topbar .account .account-mobile-avatar { display: grid; }
+  .compact-account-topbar .account-menu .mobile-account-option { display: inline-flex; }
+}
 @media (max-width: 510px) {
-  .topbar:not(.auth-topbar) .brand-name { display: none; }
+  .topbar:not(.auth-topbar, .compact-account-topbar) .brand-name { display: none; }
   .topbar:not(.auth-topbar) .brand { padding-right: 4px; }
   .nav-right { gap: 0; }
   .auth-btn { padding-inline: 9px; }
 }
 @media (max-width: 365px) {
-  .icon-action { min-width: 38px; }
+  .icon-action { min-width: 44px; }
   .topbar { width: calc(100% - 16px); gap: 4px; }
-  .topbar .brand { padding: 3px; min-height: 44px; }
-  .brand-icon { width: 36px; height: 36px; }
+  .topbar .brand-name { font-size: 16px; }
 }
 </style>

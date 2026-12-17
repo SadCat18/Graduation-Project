@@ -127,33 +127,33 @@ async function submit() {
 
 <template>
   <section class="editorial bulletin-editor">
-    <div class="ed-toolbar">
-      <button class="ed-back" type="button" :disabled="submitting" @click="goBack"><AppIcon name="arrow-left" />{{ label }}</button>
-    </div>
     <form class="ed-surface compose" novalidate @submit.prevent="submit">
       <header>
+        <button class="ed-back" type="button" :disabled="submitting" @click="goBack"><AppIcon name="arrow-left" />{{ label }}</button>
         <h1>发布社区快讯</h1>
-        <p class="ed-hint">投稿需要快讯发布权限，审核通过后才会公开。</p>
+        <p class="ed-hint">需发布权限，审核通过后公开。</p>
       </header>
 
       <fieldset :disabled="submitting || sent">
-        <div class="field">
-          <label for="bulletin-title">标题</label>
-          <input id="bulletin-title" v-model="form.title" class="ed-field" maxlength="100" required
-            placeholder="例如：东郊滑板场周六开放时间调整" :aria-invalid="!!errors.title"
-            :aria-describedby="errors.title ? 'title-error' : undefined" />
-          <p v-if="errors.title" id="title-error" class="ed-error" role="alert">{{ errors.title }}</p>
-        </div>
+        <div class="compose-basics">
+          <div class="field">
+            <label for="bulletin-title">标题</label>
+            <input id="bulletin-title" v-model="form.title" class="ed-field" maxlength="100" required
+              placeholder="例如：东郊滑板场周六开放时间调整" :aria-invalid="!!errors.title"
+              :aria-describedby="errors.title ? 'title-error' : undefined" />
+            <p v-if="errors.title" id="title-error" class="ed-error" role="alert">{{ errors.title }}</p>
+          </div>
 
-        <div class="field">
-          <label for="bulletin-bulletinType">快讯类型</label>
-          <select id="bulletin-bulletinType" v-model="form.bulletinType" class="ed-field" required
-            :aria-invalid="!!errors.bulletinType" :aria-describedby="errors.bulletinType ? 'type-error' : undefined">
-            <option v-for="type in BULLETIN_TYPES" :key="type" :value="type">
-              {{ type === '官方公告' && getRole() !== 'ADMIN' ? '公告投稿（需审核）' : type }}
-            </option>
-          </select>
-          <p v-if="errors.bulletinType" id="type-error" class="ed-error" role="alert">{{ errors.bulletinType }}</p>
+          <div class="field">
+            <label for="bulletin-bulletinType">快讯类型</label>
+            <select id="bulletin-bulletinType" v-model="form.bulletinType" class="ed-field" required
+              :aria-invalid="!!errors.bulletinType" :aria-describedby="errors.bulletinType ? 'type-error' : undefined">
+              <option v-for="type in BULLETIN_TYPES" :key="type" :value="type">
+                {{ type === '官方公告' && getRole() !== 'ADMIN' ? '公告投稿（需审核）' : type }}
+              </option>
+            </select>
+            <p v-if="errors.bulletinType" id="type-error" class="ed-error" role="alert">{{ errors.bulletinType }}</p>
+          </div>
         </div>
 
         <section v-if="eventFields.length" class="event-fields" aria-label="时间和地区">
@@ -174,7 +174,7 @@ async function submit() {
             <span class="ed-meta">{{ result.payload.content.length }} / 5000</span>
           </div>
           <p v-if="intro" id="intro-preview" class="intro-preview ed-hint">{{ intro }}</p>
-          <textarea id="bulletin-content" v-model="form.content" class="ed-field" rows="6" maxlength="5000" required
+          <textarea id="bulletin-content" v-model="form.content" class="ed-field" rows="4" maxlength="5000" required
             placeholder="写清具体安排、参加方式和注意事项。" :aria-invalid="!!errors.content"
             :aria-describedby="errors.content ? 'content-error' : intro ? 'intro-preview' : undefined" />
           <p v-if="errors.content" id="content-error" class="ed-error" role="alert">{{ errors.content }}</p>
@@ -218,9 +218,10 @@ async function submit() {
 
 <style scoped>
 .bulletin-editor { max-width: 780px; margin-inline: auto; }
-.bulletin-editor .compose { padding: clamp(18px, 3vw, 34px); }
-.compose h1 { font-size: clamp(26px, 2.6vw, 32px); margin-bottom: 7px; }
-.compose, .compose fieldset { display: grid; gap: 22px; }
+.bulletin-editor .compose { padding: clamp(14px, 2.5vw, 26px); }
+.compose h1 { font-size: clamp(24px, 2.6vw, 32px); margin: 3px 0 5px; }
+.compose, .compose fieldset { display: grid; gap: 16px; }
+.compose-basics { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 170px); gap: 10px; }
 .compose fieldset { min-width: 0; border: none; padding: 0; margin: 0; }
 .field { display: grid; align-content: start; gap: 7px; min-width: 0; }
 .field-head, .upload-actions, .link-row, .submit-actions {
@@ -230,7 +231,7 @@ async function submit() {
   gap: 12px;
 }
 .field > label, .field-head label { font-size: 15px; font-weight: 650; }
-.event-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.event-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .event-hint { grid-column: 1 / -1; }
 .intro-preview { padding: 12px 16px; border-radius: 12px; background: var(--ed-soft); white-space: pre-line; }
 .upload-actions { justify-content: start; flex-wrap: wrap; }
@@ -239,10 +240,10 @@ async function submit() {
 .thumbnails button { color: var(--danger); width: 100%; border-color: transparent; }
 summary { cursor: pointer; font-size: 14px; font-weight: 600; color: var(--ed-accent); padding-block: 11px; }
 .link-row { margin-top: 6px; }
-.submit-actions { padding-top: 20px; justify-content: end; border-top: 1px solid var(--ed-line); }
+.submit-actions { padding-top: 13px; justify-content: end; border-top: 1px solid var(--ed-line); }
 .submit-actions .ed-primary { min-width: 124px; }
 @media (max-width: 600px) {
-  .event-fields { grid-template-columns: 1fr; }
+  .event-fields, .compose-basics { grid-template-columns: 1fr; }
   .submit-actions .ed-primary { width: 100%; }
 }
 </style>

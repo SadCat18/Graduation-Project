@@ -98,7 +98,7 @@ test('F04 same summary list/detail and failed reviews are not zero, raw tags rem
 })
 test('F05 full category keys, exact history filter and publish free suggestions remain usable',async({page})=>{
  let selected;const errors=await setup(page,u=>{if(u.pathname==='/api/public/posts'){selected=u.searchParams.get('category');return {total:0,list:[]}}})
- await page.goto('/community');await expect(page.getByRole('button',{name:'装备讨论',exact:true})).toBeVisible();await page.getByRole('button',{name:'装备讨论',exact:true}).click();await expect.poll(()=>selected).toBe('装备讨论');await page.getByRole('button',{name:'全部',exact:true}).click();await expect.poll(()=>selected).toBe('');expect(errors).toEqual([])
+ await page.goto('/community');await page.getByLabel('帖子分类').selectOption('装备讨论');await expect.poll(()=>selected).toBe('装备讨论');await page.getByLabel('帖子分类').selectOption('');await expect.poll(()=>selected).toBe('');expect(errors).toEqual([])
 })
 test('F07 image original/fallback failures stop, zero fans and official beian text/link retained',async({page})=>{
  const errors=await setup(page);let avatars=0,decoration=0

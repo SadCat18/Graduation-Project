@@ -68,46 +68,49 @@ function decodeEntities(value) {
 
 <template>
   <section class="editorial ed-reader news-detail-page">
-    <div class="ed-toolbar">
-      <button type="button" class="ed-back" @click="goBack"><AppIcon name="arrow-left" />{{ label }}</button>
-    </div>
-    <p v-if="loading" class="ed-surface ed-hint" role="status">正在加载资讯…</p>
-    <div v-else-if="!detail" class="ed-surface ed-state">
-      <p role="alert">{{ failed ? '暂时无法读取这篇资讯。' : '这篇资讯不存在或暂未公开。' }}</p>
-      <button v-if="failed" class="ed-btn" type="button" @click="load">重新加载</button>
-    </div>
-    <article v-else class="ed-surface ed-article">
-      <p class="ed-kicker">{{ category }}</p>
-      <h1>{{ displayTitle }}</h1>
-      <p class="ed-meta">
-        <span>{{ absoluteDate(detail.createTime) }}</span>
-        <span v-if="sourceName">· {{ sourceName }}</span>
-      </p>
-      <img v-if="cover" :src="cover" alt="" class="ed-image" decoding="async" fetchpriority="high" @error="coverFailed = true" />
-      <p v-if="summary" class="news-summary">{{ summary }}</p>
-      <div v-if="paragraphs.length" class="ed-body">
-        <p v-for="(paragraph, index) in paragraphs" :key="index">{{ paragraph }}</p>
+    <article class="ed-surface ed-article">
+      <div class="ed-toolbar">
+        <button type="button" class="ed-back" @click="goBack"><AppIcon name="arrow-left" />{{ label }}</button>
       </div>
-      <p v-else-if="!summary" class="ed-body">{{ sourceUrl ? '完整内容请见原文。' : '暂无可阅读的正文。' }}</p>
-      <a v-if="sourceUrl" :href="sourceUrl.href" class="ed-link source-link" target="_blank" rel="noopener noreferrer">
-        在 {{ sourceName }} 查看原文<span aria-hidden="true"> ↗</span>
-      </a>
+      <p v-if="loading" class="ed-hint" role="status">正在加载资讯…</p>
+      <div v-else-if="!detail" class="ed-state">
+        <p role="alert">{{ failed ? '暂时无法读取这篇资讯。' : '这篇资讯不存在或暂未公开。' }}</p>
+        <button v-if="failed" class="ed-btn" type="button" @click="load">重新加载</button>
+      </div>
+      <template v-else>
+        <p class="ed-kicker">{{ category }}</p>
+        <h1>{{ displayTitle }}</h1>
+        <p class="ed-meta">
+          <time :datetime="detail.createTime">{{ absoluteDate(detail.createTime) }}</time>
+          <span v-if="sourceName">· {{ sourceName }}</span>
+        </p>
+        <p v-if="summary" class="news-summary">{{ summary }}</p>
+        <div v-if="paragraphs.length" class="ed-body">
+          <p v-for="(paragraph, index) in paragraphs" :key="index">{{ paragraph }}</p>
+        </div>
+        <p v-else-if="!summary" class="ed-body">{{ sourceUrl ? '完整内容请见原文。' : '暂无可阅读的正文。' }}</p>
+        <a v-if="sourceUrl" :href="sourceUrl.href" class="ed-link source-link" target="_blank" rel="noopener noreferrer">
+          在 {{ sourceName }} 查看原文<span aria-hidden="true"> ↗</span>
+        </a>
+        <img v-if="cover" :src="cover" alt="" class="ed-image" loading="lazy" decoding="async" @error="coverFailed = true" />
+      </template>
     </article>
   </section>
 </template>
 
 <style scoped>
 .news-summary {
-  margin-top: 22px;
-  padding-left: 17px;
+  margin-top: 15px;
+  padding-left: 11px;
   border-left: 3px solid var(--ed-accent);
   color: var(--ed-muted);
   line-height: 1.75;
 }
+.news-detail-page .ed-image { max-height: min(34vh, 300px); margin-top: 15px; }
 .source-link {
   display: block;
-  margin-top: 24px;
-  padding-top: 18px;
+  margin-top: 16px;
+  padding-top: 10px;
   border-top: 1px solid var(--ed-line);
   min-height: 44px;
   font-size: 15px;

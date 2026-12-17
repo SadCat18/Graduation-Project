@@ -4,7 +4,8 @@ import AdminEmptyState from './AdminEmptyState.vue'
 
 defineProps({
   items: { type: Array, default: () => [] },
-  loading: { type: Boolean, default: false }
+  loading: { type: Boolean, default: false },
+  error: { type: String, default: '' }
 })
 
 defineEmits(['select', 'refresh'])
@@ -20,9 +21,10 @@ defineEmits(['select', 'refresh'])
       <span class="section-hint">按风险与等待时间排序</span>
     </header>
 
-    <div v-if="loading" class="priority-skeleton" aria-label="待办加载中">
+    <div v-if="loading" class="priority-skeleton" role="status" aria-label="待办加载中">
       <span v-for="index in 4" :key="index"></span>
     </div>
+    <p v-else-if="error && !items.length" class="muted">待办数据未确认，请在上方刷新工作台。</p>
     <AdminEmptyState
       v-else-if="!items.length"
       icon="notice"
@@ -56,10 +58,10 @@ defineEmits(['select', 'refresh'])
 
 <style scoped>
 .dashboard-card {
-  border: 1px solid #dde3df;
+  border: 1px solid var(--admin-line);
   border-radius: 14px;
   padding: 14px;
-  background: #fff;
+  background: var(--admin-surface);
 }
 
 .dashboard-section-head {
@@ -75,27 +77,27 @@ defineEmits(['select', 'refresh'])
   margin-bottom: 5px;
   border-radius: 999px;
   padding: 3px 8px;
-  background: #eef3f0;
-  color: #526159;
+  background: var(--admin-soft);
+  color: var(--admin-muted);
   font-size: 12px;
   font-weight: 800;
 }
 
-.dashboard-kicker.is-risk { background: #fff0e7; color: #bb4e0b; }
-.dashboard-section-head h2 { margin: 0; color: #17211c; font-size: 17px; }
-.section-hint { color: #687067; font-size: 12px; }
+.dashboard-kicker.is-risk { background: var(--admin-warning-bg); color: var(--admin-warning); }
+.dashboard-section-head h2 { margin: 0; color: var(--admin-text); font-size: 17px; }
+.section-hint { color: var(--admin-muted); font-size: 12px; }
 
 .priority-list { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 
 .priority-item {
-  --tone: #687067;
+  --tone: var(--admin-muted);
   min-width: 0;
   min-height: 82px;
-  border: 1px solid color-mix(in srgb, var(--tone) 24%, #dfe4e1);
+  border: 1px solid color-mix(in srgb, var(--tone) 24%, var(--admin-line));
   border-radius: 14px;
   padding: 11px;
-  background: color-mix(in srgb, var(--tone) 4%, #fff);
-  color: #28332d;
+  background: color-mix(in srgb, var(--tone) 4%, var(--admin-surface));
+  color: var(--admin-text);
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
@@ -103,10 +105,10 @@ defineEmits(['select', 'refresh'])
   text-align: left;
 }
 
-.priority-item.tone-danger { --tone: #dc2626; }
-.priority-item.tone-warning { --tone: #f97316; }
-.priority-item.tone-success { --tone: #059669; }
-.priority-item.tone-neutral { --tone: #687067; }
+.priority-item.tone-danger { --tone: var(--admin-danger); }
+.priority-item.tone-warning { --tone: var(--admin-warning); }
+.priority-item.tone-success { --tone: var(--admin-success); }
+.priority-item.tone-neutral { --tone: var(--admin-muted); }
 .priority-item:hover, .priority-item:focus-visible { transform: translateY(-1px); box-shadow: 0 8px 20px rgba(23, 33, 28, .08); }
 
 .priority-icon {
@@ -116,19 +118,19 @@ defineEmits(['select', 'refresh'])
   display: grid;
   place-items: center;
   background: var(--tone);
-  color: #fff;
+  color: var(--admin-on-tone);
 }
 
 .priority-main { min-width: 0; display: grid; gap: 5px; }
 .priority-title-row { display: flex; align-items: center; gap: 7px; }
 .priority-title-row strong { font-size: 14px; }
-.priority-title-row em { border-radius: 999px; padding: 2px 7px; background: var(--tone); color: #fff; font-size: 10px; font-style: normal; }
-.priority-main small { overflow: hidden; color: #687067; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.priority-title-row em { border-radius: 999px; padding: 2px 7px; background: var(--tone); color: var(--admin-on-tone); font-size: 10px; font-style: normal; }
+.priority-main small { overflow: hidden; color: var(--admin-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .priority-count { color: var(--tone); font-size: 28px; line-height: 1; }
 .priority-go { grid-column: 2 / -1; margin-top: -5px; color: var(--tone); font-size: 11px; font-weight: 700; }
 
 .priority-skeleton { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.priority-skeleton span { height: 82px; border-radius: 14px; background: linear-gradient(90deg, #eef1ef, #f8faf9, #eef1ef); background-size: 200% 100%; animation: pulse 1.4s infinite; }
+.priority-skeleton span { height: 82px; border-radius: 14px; background: linear-gradient(90deg, var(--admin-soft), var(--admin-tint), var(--admin-soft)); background-size: 200% 100%; animation: pulse 1.4s infinite; }
 @keyframes pulse { to { background-position: -200% 0; } }
 
 @media (max-width: 760px) {

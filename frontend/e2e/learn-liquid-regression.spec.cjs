@@ -232,3 +232,92 @@ test.describe('touch layouts at phone widths', () => {
     })
   }
 })
+
+test.describe('learning recovery paths',()=>{
+  test('coach leaves an empty successful-envelope response uncommitted and allows deliberate retry',async({page})=>{
+    let sent=0
+    const question='动作脚刹重心怎么练？'
+    await setup(page,{
+      '/api/ai/coach/sessions':[],
+      '/api/ai/coach/chat':()=> (++sent === 1 ? {sessionId:'unconfirmed',reply:'   '} : {sessionId:'confirmed',reply:'低速练习，先稳住重心。'})
+    })
+    await page.goto('/ai-coach')
+    const input=page.getByRole('textbox',{name:'向 AI 滑板老师提问'})
+    await input.fill(question)
+    await page.getByRole('button',{name:'发送问题'}).click()
+    await expect(page.getByRole('alert')).toContainText('问题已保留')
+    await expect(input).toHaveValue(question)
+    await expect(page.getByRole('log',{name:'对话内容'}).getByText(question,{exact:true})).toHaveCount(0)
+    expect(sent).toBe(1)
+    await page.getByRole('button',{name:'发送问题'}).click()
+    await expect(page.getByRole('log',{name:'对话内容'}).getByText('低速练习，先稳住重心。')).toBeVisible()
+    await expect(input).toHaveValue('')
+    expect(sent).toBe(2)
+  })
+
+  test('coach pending send does not delete its recoverable draft on reload',async({page})=>{
+    const question='连接不稳定，这条还未确认'
+    let pending
+    await setup(page,{ '/api/ai/coach/sessions':[] })
+    await page.route('**/api/ai/coach/chat',route=>{ pending=route })
+    await page.goto('/ai-coach')
+    const input=page.getByRole('textbox',{name:'向 AI 滑板老师提问'})
+    await input.fill(question)
+    await page.getByRole('button',{name:'发送问题'}).click()
+    await expect.poll(()=>!!pending).toBe(true)
+    await page.reload()
+    try { await pending.abort() } catch { /* reload cancels the request in some engines */ }
+    await expect(input).toHaveValue(question)
+    await expect(page.getByRole('button',{name:'发送问题'})).toBeEnabled()
+  })
+
+  test('video loading error offers recovery and preserves the learning return stage',async({page})=>{
+    let requests=0
+    await page.setViewportSize({width:390,height:844})
+    await page.addInitScript(() => Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async()=>{throw new Error('OFFLINE_CLIPBOARD_FIXTURE')}}}))
+    await setup(page)
+    await page.route('**/api/public/videos/2',route=> ++requests===1 ? route.abort() : response(route,video))
+    await page.goto('/videos/2?from=skate&stage=braking')
+    await expect(page.getByRole('heading',{name:'暂时找不到这节课'})).toBeVisible()
+    await expect(page.getByRole('group',{name:'视频操作'})).toHaveCount(0)
+    await page.getByRole('button',{name:'重新加载'}).click()
+    await expect(page.getByRole('heading',{name:video.title})).toBeVisible()
+    await page.getByRole('button',{name:'复制课程链接'}).click()
+    await expect(page.getByRole('status')).toContainText('未能复制')
+    await expect(page.getByText('已复制课程链接',{exact:true})).toHaveCount(0)
+    await expect(page.getByRole('link',{name:'学习路径',exact:true})).toHaveAttribute('href','/skate?tab=tricks&stage=braking')
+    await page.getByRole('link',{name:'学习路径',exact:true}).click()
+    await expect(page.getByRole('heading',{name:'刹车控制',exact:true})).toBeVisible()
+    expect(requests).toBe(2)
+  })
+})
+
+test('failed coach history is distinct from a verified empty list and can be retried',async({page})=>{
+  let reads=0
+  await page.setViewportSize({width:390,height:844})
+  await setup(page)
+  await page.route('**/api/ai/coach/sessions',route=>++reads===1 ?
+    route.fulfill({status:404,json:{message:'No static resource'}}) : response(route,[]))
+  await page.goto('/ai-coach')
+  await page.getByRole('button',{name:'会话列表',exact:true}).click()
+  await expect(page.getByRole('alert')).toContainText('历史会话暂不可用')
+  await expect(page.getByText('你还没有历史会话。',{exact:true})).toHaveCount(0)
+  await page.getByRole('button',{name:'重新加载会话'}).click()
+  await expect(page.getByText('你还没有历史会话。',{exact:true})).toBeVisible()
+  expect(reads).toBe(2)
+})
+
+test('first mobile event action stays above the navigation even with a poster',async({page})=>{
+  await page.setViewportSize({width:390,height:844})
+  await setup(page,{'/api/skate/events':{list:[{
+    event:{eventId:19,eventTitle:'公开练习活动',city:'成都',location:'滑板公园',startTime:'2026-12-19T15:00:00',coverUrl:'/favicon.ico',maxParticipants:20},
+    effectiveStatus:'SIGNUP_OPEN',canSignup:true,signedCount:8
+  }]}})
+  await page.goto('/skate?tab=events')
+  const action=page.getByRole('button',{name:'报名',exact:true})
+  const dock=page.getByRole('navigation',{name:'移动端主导航'})
+  await expect(action).toBeVisible()
+  const actionBox=await action.boundingBox(),dockBox=await dock.boundingBox()
+  expect(actionBox.y+actionBox.height).toBeLessThan(dockBox.y)
+  await action.click({trial:true})
+})

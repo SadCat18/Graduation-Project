@@ -198,6 +198,59 @@ test('search discards stale responses, exposes recovery and restores visited lin
 test.describe('touch navigation', () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 320, height: 660 } })
 
+  test('compact guest header keeps theme and login continuation within thumb reach', async ({ page }) => {
+    await offline(page)
+    await page.goto('/')
+    const viewportFits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)
+    expect(await viewportFits()).toBe(true)
+    const header = page.locator('.topbar')
+    const theme = header.getByRole('button', { name: '深色模式' })
+    await theme.tap()
+    await page.reload()
+    await expect(theme).toHaveAttribute('aria-pressed', 'true')
+    const dock = page.getByRole('navigation', { name: '移动端主导航' })
+    for (const label of ['社区', '学滑板', '选装备', '去滑板']) {
+      const trigger = dock.getByRole('button', { name: label, exact: true })
+      const bounds = await trigger.boundingBox()
+      expect(bounds.width).toBeGreaterThanOrEqual(44)
+      expect(bounds.height).toBeGreaterThanOrEqual(44)
+      await trigger.tap()
+      await expect(trigger).toHaveAttribute('aria-expanded', 'true')
+      await dock.getByRole('button', { name: '关闭' + label + '导航' }).tap()
+    }
+    await dock.getByRole('button', { name: '社区', exact: true }).tap()
+    await dock.getByRole('link', { name: '帖子广场', exact: true }).tap()
+    await page.getByRole('button', { name: '发布新帖子' }).tap()
+    await expect(page.getByRole('heading', { name: '登录', exact: true })).toBeVisible()
+    await page.locator('#account').fill('回归测试')
+    await page.locator('#password').fill('OfflineOnly7')
+    await page.locator('#captcha').fill('1234')
+    await page.getByRole('button', { name: '立即登录' }).tap()
+    await expect(page).toHaveURL(url => url.pathname === '/community/publish')
+    expect(await viewportFits()).toBe(true)
+    await header.getByRole('button', { name: '账户选项' }).tap()
+    await expect(header.getByRole('link', { name: '个人中心', exact: true })).toBeVisible()
+    await header.getByRole('button', { name: '降低透明度', exact: true }).tap()
+    await expect(header.getByRole('button', { name: '降低透明度', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  test('login returns to the exact profile subsection and its approved anchor', async ({ page }) => {
+    await offline(page)
+    const destination = '/profile?tab=creation#profile-video-library'
+    await page.goto(destination)
+    await expect(page.getByRole('heading', { name: '登录', exact: true })).toBeVisible()
+    expect(new URL(page.url()).searchParams.get('returnTo')).toBe(destination)
+    await page.locator('#account').fill('回归测试')
+    await page.locator('#password').fill('OfflineOnly7')
+    await page.locator('#captcha').fill('1234')
+    await page.getByRole('button', { name: '立即登录' }).tap()
+    await expect(page).toHaveURL(/\/profile\?tab=creation#profile-video-library$/)
+    await expect(page.locator('#profile-video-library')).toBeInViewport()
+    await page.goto('/profile?tab=content&view=watchLater')
+    await expect(page.getByRole('button', { name: '我的内容', exact: true })).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.getByRole('button', { name: '稍后再看', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  })
+
   test('explicit Home leaves search closed; browser Back still returns to the search results', async ({ page }) => {
     await offline(page, path => path === '/api/public/search'
       ? [{ id: 10, type: 'NEWS', routePath: '/news/10', title: '备战街式赛 0' }] : undefined)

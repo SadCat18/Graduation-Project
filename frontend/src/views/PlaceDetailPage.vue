@@ -37,7 +37,8 @@ const activityError = ref(false), videoError = ref(false), loadingRelated = ref(
 let sequence = 0
 function returnFromPlace() {
   if (router.options?.history?.state?.back) router.back()
-  else goActivities()
+  else if (place.value) goActivities()
+  else router.push('/activities')
 }
 async function copyAddress() {
   if (!place.value?.address) return
@@ -77,6 +78,7 @@ async function loadData() {
   try {
     const detail = await api.placeDetail(id)
     if (request !== sequence || id !== placeId.value) return
+    if (Number(detail?.placeId) !== id || typeof detail?.name !== 'string' || !detail.name.trim()) throw new Error('场地资料不可用')
     place.value = detail
     loading.value = false
     loadingRelated.value = true
@@ -233,77 +235,28 @@ onBeforeUnmount(() => { sequence++; reviewSequence++ })
     </header>
     <p v-if="loading" class="ex-note" role="status">场地加载中…</p>
     <p v-else-if="loadError" class="ex-alert" role="alert">{{ loadError }} <button @click="loadData">重试</button></p>
-    <div v-else-if="place" class="ex-columns">
-      <div class="ex-stack">
-        <section class="ex-panel ex-stack">
-          <h2><AppIcon name="location" :size="19" /> {{ place.address || '详细地址待确认' }}</h2>
-          <div class="ex-actions">
-            <button class="btn-primary" @click="goActivities">查看附近活动</button>
-            <button v-if="place.address" @click="copyAddress">复制地址</button>
-            <a v-if="mapSearchLink(place)" :href="mapSearchLink(place)" target="_blank" rel="noopener noreferrer" class="ex-link">在高德搜索 ↗</a>
-          </div>
-          <p v-if="copyMessage" class="muted" role="status">{{ copyMessage }}</p>
-          <p v-if="place.intro" class="ex-copy">{{ place.intro }}</p>
-          <div class="ex-actions">
-            <span class="ex-tag">{{ levelLabel(place.suitableLevel) }}</span>
-            <span v-for="tag in place.obstacleTags || []" :key="tag" class="ex-tag">{{ placeTagLabel(tag) }}</span>
-          </div>
-          <div class="ex-note">
-            <strong>练习前先看现场</strong>
-            <p v-for="tip in place.safetyTips || []" :key="tip">{{ placeTagLabel(tip) }}</p>
-            <p v-if="!place.safetyTips?.length">先看路面、人流和天气，再选练习区域。</p>
-            <p>自由练习前，请确认当天开放时间和入场要求。</p>
-          </div>
-        </section>
-        <p v-if="loadingRelated" class="muted" role="status">正在查找相关活动和视频…</p>
-        <p v-else-if="activityError || videoError" class="muted">
-          {{ activityError ? '相关活动暂不可用。' : '' }}{{ videoError ? '相关视频暂不可用。' : '' }}
-        </p>
-        <section v-if="relatedActivities.length" class="ex-panel ex-stack">
-          <h2>近期约板</h2>
-          <article v-for="item in relatedActivities" :key="item.activityId" class="ex-row">
-            <div><h3>{{ item.title }}</h3><p class="muted">{{ formatChinaTime(item.activityTime) }}</p></div>
-            <button @click="goActivity(item.activityId)">查看活动</button>
-          </article>
-        </section>
-        <section v-if="relatedVideos.length" class="ex-panel">
-          <div class="related-videos">
-            <h2>相关教学视频</h2>
-            <button v-for="item in relatedVideos" :key="item.videoId" class="ex-link" @click="goVideo(item.videoId)">
-              <img v-if="item.cover" :src="normalizeMediaUrl(item.cover)" alt="" loading="lazy" />
-              <AppIcon v-else name="play" :size="22" />{{ item.title }}
-            </button>
-          </div>
-        </section>
-        <section id="review-form" class="ex-panel ex-stack">
-          <h2>写下练习体验</h2>
-          <form v-if="isLoggedIn" class="ex-stack" @submit.prevent="submitReview">
-            <label>评分
-              <select v-model.number="form.score" :disabled="submitting">
-                <option v-for="n in [5,4,3,2,1]" :key="n" :value="n">{{ n }} 分</option>
-              </select>
-            </label>
-            <label>评价内容（选填）
-              <textarea v-model="form.content" :disabled="submitting" maxlength="1000" placeholder="路面是否平整，适合什么动作，什么时候人少？" />
-            </label>
-            <label>上传场地照片（选填）
-              <input type="file" multiple accept=".jpg,.jpeg,.png,.gif,.webp,.bmp" :disabled="imageUploading || submitting" @change="uploadImage" />
-            </label>
-            <p class="muted" role="status">{{ imageUploading ? '正在上传…' : '每张不超过 10 MB，可一次选择多张。' }}</p>
-            <div v-if="form.images.length" class="ex-actions">
-              <div v-for="(image,i) in form.images" :key="image + i" class="ex-stack">
-                <img :src="normalizeMediaUrl(image)" :alt="`已选照片 ${i+1}`" class="spot-preview" />
-                <button type="button" :disabled="submitting || imageUploading" :aria-label="`移除照片 ${i+1}`" @click="form.images.splice(i,1)">移除</button>
-              </div>
-            </div>
-            <p v-if="reviewError" role="alert" class="ex-alert">{{ reviewError }}</p>
-            <p v-if="updateMessage" role="status" class="ex-note">{{ updateMessage }}</p>
-            <button class="btn-primary" :disabled="submitting || imageUploading">{{ submitting ? '提交中…' : '发布评价' }}</button>
-          </form>
-          <RouterLink v-else class="ex-link" to="/login">登录后评价场地</RouterLink>
-        </section>
-      </div>
-      <aside class="ex-stack">
+    <div v-else-if="place" class="ex-columns spot-layout">
+      <section class="ex-panel ex-stack spot-overview">
+        <h2 class="spot-address"><AppIcon name="location" :size="19" /> {{ place.address || '详细地址待确认' }}</h2>
+        <div class="ex-actions spot-address-actions">
+          <button class="btn-primary" aria-label="查看附近活动" @click="goActivities">附近活动</button>
+          <button v-if="place.address" @click="copyAddress">复制地址</button>
+          <a v-if="mapSearchLink(place)" :href="mapSearchLink(place)" target="_blank" rel="noopener noreferrer" class="ex-button" aria-label="在高德搜索 ↗">高德地图 ↗</a>
+        </div>
+        <p v-if="copyMessage" class="muted" role="status">{{ copyMessage }}</p>
+        <p v-if="place.intro" class="ex-copy">{{ place.intro }}</p>
+        <div class="ex-actions">
+          <span class="ex-tag">{{ levelLabel(place.suitableLevel) }}</span>
+          <span v-for="tag in place.obstacleTags || []" :key="tag" class="ex-tag">{{ placeTagLabel(tag) }}</span>
+        </div>
+        <div class="ex-note">
+          <strong>练习前先看现场</strong>
+          <p v-for="tip in place.safetyTips || []" :key="tip">{{ placeTagLabel(tip) }}</p>
+          <p v-if="!place.safetyTips?.length">先看路面、人流和天气，再选练习区域。</p>
+          <p>自由练习前，请确认当天开放时间和入场要求。</p>
+        </div>
+      </section>
+      <aside class="ex-stack spot-community">
         <section v-if="gallery.length" class="ex-panel ex-stack">
           <h2>滑友实拍</h2>
           <div class="spot-gallery">
@@ -328,12 +281,66 @@ onBeforeUnmount(() => { sequence++; reviewSequence++ })
           <a class="ex-link" href="#review-form">写评价 ↓</a>
         </section>
       </aside>
+      <div v-if="loadingRelated || activityError || videoError || relatedActivities.length || relatedVideos.length" class="ex-stack spot-related">
+        <p v-if="loadingRelated" class="muted" role="status">正在查找相关活动和视频…</p>
+        <p v-else-if="activityError || videoError" class="muted">
+          {{ activityError ? '相关活动暂不可用。' : '' }}{{ videoError ? '相关视频暂不可用。' : '' }}
+        </p>
+        <section v-if="relatedActivities.length" class="ex-panel ex-stack">
+          <h2>近期约板</h2>
+          <article v-for="item in relatedActivities" :key="item.activityId" class="ex-row">
+            <div><h3>{{ item.title }}</h3><p class="muted">{{ formatChinaTime(item.activityTime) }}</p></div>
+            <button @click="goActivity(item.activityId)">查看活动</button>
+          </article>
+        </section>
+        <section v-if="relatedVideos.length" class="ex-panel">
+          <div class="related-videos">
+            <h2>相关教学视频</h2>
+            <button v-for="item in relatedVideos" :key="item.videoId" class="ex-link" @click="goVideo(item.videoId)">
+              <img v-if="item.cover" :src="normalizeMediaUrl(item.cover)" alt="" loading="lazy" />
+              <AppIcon v-else name="play" :size="22" />{{ item.title }}
+            </button>
+          </div>
+        </section>
+      </div>
+      <section id="review-form" class="ex-panel ex-stack">
+        <h2>写下练习体验</h2>
+        <form v-if="isLoggedIn" class="ex-stack" @submit.prevent="submitReview">
+          <label>评分
+            <select v-model.number="form.score" :disabled="submitting">
+              <option v-for="n in [5,4,3,2,1]" :key="n" :value="n">{{ n }} 分</option>
+            </select>
+          </label>
+          <label>评价内容（选填）
+            <textarea v-model="form.content" :disabled="submitting" maxlength="1000" placeholder="路面是否平整，适合什么动作，什么时候人少？" />
+          </label>
+          <label>上传场地照片（选填）
+            <input type="file" multiple accept=".jpg,.jpeg,.png,.gif,.webp,.bmp" :disabled="imageUploading || submitting" @change="uploadImage" />
+          </label>
+          <p class="muted" role="status">{{ imageUploading ? '正在上传…' : '每张不超过 10 MB，可一次选择多张。' }}</p>
+          <div v-if="form.images.length" class="ex-actions">
+            <div v-for="(image,i) in form.images" :key="image + i" class="ex-stack">
+              <img :src="normalizeMediaUrl(image)" :alt="`已选照片 ${i+1}`" class="spot-preview" />
+              <button type="button" :disabled="submitting || imageUploading" :aria-label="`移除照片 ${i+1}`" @click="form.images.splice(i,1)">移除</button>
+            </div>
+          </div>
+          <p v-if="reviewError" role="alert" class="ex-alert">{{ reviewError }}</p>
+          <p v-if="updateMessage" role="status" class="ex-note">{{ updateMessage }}</p>
+          <button class="btn-primary" :disabled="submitting || imageUploading">{{ submitting ? '提交中…' : '发布评价' }}</button>
+        </form>
+        <RouterLink v-else class="ex-link" to="/login">登录后评价场地</RouterLink>
+      </section>
     </div>
   </div>
 </template>
 
 <style scoped>
-.place-detail-page .ex-columns { grid-template-columns: minmax(0,2fr) minmax(300px,1fr); }
+.spot-layout { grid-template-columns: minmax(0,1.7fr) minmax(300px,1fr); grid-template-areas: 'overview community' 'related community' 'form community'; grid-template-rows: auto auto 1fr; }
+.spot-overview { grid-area: overview; }
+.spot-community { grid-area: community; }
+.spot-related { grid-area: related; }
+.spot-layout #review-form { grid-area: form; }
+.spot-address { text-wrap: wrap; font-size: clamp(18px,1.6vw,23px); }
 .place-detail-page .ex-heading > div { flex: 1 1 300px; }
 .place-detail-page h1 { font-size: clamp(28px,3vw,38px); }
 .spot-gallery { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
@@ -344,6 +351,10 @@ onBeforeUnmount(() => { sequence++; reviewSequence++ })
 .related-videos { display: grid; gap: 12px; justify-items: start; }
 .related-videos img { width: 84px; height: 52px; object-fit: cover; border-radius: 10px; }
 @media (max-width: 980px) {
-  .place-detail-page .ex-columns { grid-template-columns: minmax(0,1fr); }
+  .spot-layout { grid-template-columns: minmax(0,1fr); grid-template-areas: 'overview' 'community' 'related' 'form'; grid-template-rows: auto; gap: 12px; }
+}
+@media (max-width: 620px) {
+  .place-detail-page .spot-address-actions { gap: 6px; }
+  .spot-address-actions :is(button,.ex-button) { padding-inline: 7px; font-size: 14px; }
 }
 </style>

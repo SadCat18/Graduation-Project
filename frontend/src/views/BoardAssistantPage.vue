@@ -255,8 +255,8 @@ onMounted(async () => {
       </RouterLink>
     </header>
     <div class="gear-workbench">
-    <section class="card gear-demand">
-      <h2>
+    <section class="card gear-demand" aria-labelledby="board-demand-title">
+      <h2 id="board-demand-title">
         你的需求
       </h2>
       <BoardDemandForm :initial="resume?.demand" :busy="busy || saving" :locked="saving" shortcuts @edit="editDemand" @submit="recommend" />

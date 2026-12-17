@@ -7,6 +7,8 @@ import com.skatehub.pojo.PrivateConversation;
 import com.skatehub.pojo.PrivateMessage;
 import com.skatehub.pojo.User;
 import com.skatehub.pojo.message.MessageSendRequest;
+import com.skatehub.pojo.message.PrivateHistoryView;
+import com.skatehub.pojo.message.PrivateMessageTime;
 import com.skatehub.pojo.message.PrivateAttachmentView;
 import com.skatehub.pojo.message.PrivateConversationPageResponse;
 import com.skatehub.pojo.message.PrivateConversationView;
@@ -26,11 +28,13 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -152,6 +156,71 @@ public class PrivateMessageService {
                 .nextBeforeMessageId(nextBeforeMessageId)
                 .hasMore(messageSlice.hasNext())
                 .build();
+    }
+
+    public PrivateHistoryView.Results searchHistory(CurrentUser currentUser, Long conversationId,
+                                                    PrivateHistoryView.SearchRequest request) {
+        Long key = participantKey(currentUser);
+        requireParticipant(conversationId, key);
+        String keyword = request.keyword() == null ? "" : request.keyword().strip();
+        String kind = request.kind() == null ? "all" : request.kind();
+        if (!Set.of("all", "text", "media", "file", "voice").contains(kind)
+                || keyword.length() > 80 || (request.beforeMessageId() != null && request.beforeMessageId() < 1)
+                || (keyword.isEmpty() && Set.of("all", "text").contains(kind))) {
+            throw new BizException("请输入关键词或选择媒体类型");
+        }
+        var page = messageRepository.searchHistory(conversationId, request.beforeMessageId(), keyword, kind, PageRequest.of(0, 20));
+        List<PrivateHistoryView.Hit> list = page.stream().map(m -> historyHit(m, key)).toList();
+        return new PrivateHistoryView.Results(list, page.hasNext() && !list.isEmpty() ? list.get(list.size()-1).messageId() : null);
+    }
+
+    public List<PrivateHistoryView.Hit> historyContext(CurrentUser currentUser, Long conversationId, Long messageId) {
+        Long key = participantKey(currentUser);
+        requireParticipant(conversationId, key);
+        PrivateMessage anchor = messageRepository.findByConversationIdAndMessageId(conversationId, messageId)
+                .filter(m -> "NORMAL".equals(m.getStatus())).orElseThrow(() -> new BizException("这条消息已不可用"));
+        PageRequest size = PageRequest.of(0, 5);
+        List<PrivateMessage> list = new ArrayList<>(messageRepository.visiblePage(conversationId, messageId, size).getContent());
+        Collections.reverse(list);
+        list.add(anchor);
+        list.addAll(messageRepository.visibleAfter(conversationId, messageId, size));
+        return list.stream().map(m -> historyHit(m, key)).toList();
+    }
+
+    public PrivateHistoryView.Spark spark(CurrentUser currentUser, Long conversationId) {
+        Long key = participantKey(currentUser);
+        PrivateConversation conversation = requireParticipant(conversationId, key);
+        LocalDate today = PrivateMessageTime.now().toLocalDate();
+        var rows = messageRepository.conversationDays(conversationId, key, otherUserId(conversation, key),
+                today.minusDays(366).atStartOfDay(), today.plusDays(1).atStartOfDay());
+        return countSpark(today, key, rows);
+    }
+
+    private record ConversationDay(LocalDate date, int senders, long firstSender) {}
+
+    private static PrivateHistoryView.Spark countSpark(LocalDate today, Long key, List<Object[]> rows) {
+        var byDay = rows.stream().map(row -> new ConversationDay(
+                LocalDate.of(((Number) row[0]).intValue(), ((Number) row[1]).intValue(), ((Number) row[2]).intValue()),
+                ((Number) row[3]).intValue(), ((Number) row[4]).longValue()))
+                .collect(Collectors.toMap(ConversationDay::date, Function.identity()));
+        var todayRow = byDay.get(today);
+        boolean both = todayRow != null && todayRow.senders() == 2;
+        String state = both ? "BOTH" : todayRow == null ? "NONE" : key == todayRow.firstSender() ? "MINE" : "THEIRS";
+        LocalDate end = both ? today : today.minusDays(1);
+        int count = 0;
+        while (count < 366) {
+            var row = byDay.get(end.minusDays(count));
+            if (row == null || row.senders() != 2) break;
+            count++;
+        }
+        return new PrivateHistoryView.Spark(count, state, count == 0 ? null : end, count == 366);
+    }
+
+    private PrivateHistoryView.Hit historyHit(PrivateMessage message, Long key) {
+        String preview = !"text".equals(message.getMessageType()) && message.getAttachmentName() != null
+                ? message.getAttachmentName() : message.getContent();
+        return new PrivateHistoryView.Hit(message.getMessageId(), key.equals(message.getSenderId()),
+                message.getMessageType(), preview, message.getCreateTime());
     }
 
     @Transactional

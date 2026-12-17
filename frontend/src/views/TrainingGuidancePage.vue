@@ -28,6 +28,7 @@ const question = ref(''), aiContext = ref(null), aiReply = ref(null), stateActio
 const tabs = { today: '今日与任务', records: '练习历史', suggestions: '待确认建议', adjustments: '调整历史', plans: '计划历史', setup: '建立新计划' }
 const locked = computed(() => work.writing.value || !!work.busy.aiExplain)
 const writeLocked = computed(() => !work.ready.value || locked.value || !!work.pending.value)
+const hasOperationStatus = computed(() => !!(work.notice.value || work.writing.value || work.pending.value || work.failure.value || Object.values(work.errors).some(Boolean)))
 const planPath = () => `${root}/plans/${pathKey(plan.value.id)}`
 const currentDate = computed(() => plan.value?.today?.date || chinaDate())
 const allowedFeedback = computed(() => can(plan.value, 'FEEDBACK') && can(task.value, 'FEEDBACK'))
@@ -137,9 +138,9 @@ onMounted(async () => { await work.init(); await refresh() })
 </script>
 <template>
   <section class="training-page training-studio">
-    <header class="training-studio-head"><div><p class="training-eyebrow">每日练习 · TRAINING STUDIO</p><h1>我的训练</h1></div><div class="training-actions training-head-links"><RouterLink to="/skate?tab=training">训练计划库</RouterLink><RouterLink to="/ai-coach">向 AI 提问</RouterLink></div></header>
+    <header class="training-studio-head"><h1>我的训练</h1><RouterLink to="/skate?tab=training" class="training-library-link">训练计划库</RouterLink></header>
     <p v-if="getRole() !== 'USER'">本训练入口面向用户账号；管理员请使用训练内容管理入口。</p>
-    <TrainingStatus :work="work" :blocked="locked || !!work.busy.plan" @retry="retryWrite" @refresh="refresh" />
+    <TrainingStatus v-if="hasOperationStatus" :work="work" :blocked="locked || !!work.busy.plan" @retry="retryWrite" @refresh="refresh" />
     <nav class="training-tabs" aria-label="训练区域"><button v-for="(name,key) in tabs" :key="key" type="button" :aria-current="tab === key ? 'page' : undefined" :disabled="locked || !work.ready.value" @click="setTab(key)">{{ name }}</button></nav>
     <p v-if="Object.values(work.busy).some(Boolean)" role="status">正在读取训练资料…</p>
     <aside v-if="route.query.legacy === '1'" class="card training-legacy" aria-label="已加入的训练">
@@ -177,18 +178,21 @@ onMounted(async () => { await work.init(); await refresh() })
         <details v-if="templateDetail"><summary>查看模板与训练来源</summary><h3>{{ templateDetail.title }}</h3><p>{{ templateDetail.limitations }}</p><TrainingSources :sources="templateDetail.sources || []" /><details v-for="item in templateDetail.tasks || []" :key="item.id"><summary>教学内容：{{ item.title }}</summary><ol><li v-for="(step,index) in item.steps || []" :key="index">{{ step }}</li></ol><TrainingSources :sources="item.sources || []" /></details></details>
       </section>
     </section>
-    <section v-if="plan && tab !== 'setup' && tab !== 'plans'" class="card">
-      <h2>{{ plan.goal }} · {{ label(plan.status) }}</h2><p>{{ plan.template?.title }} · 模板版本 {{ plan.template?.version }} · 计划版本 {{ plan.version }} · 中国时间</p><p>用户自评：{{ label(plan.selfLevel) }}；每周 {{ plan.settings?.trainingDays?.join('、') }}，单次 {{ plan.settings?.sessionMinutes }} 分钟。</p>
+    <section v-if="plan && tab !== 'setup' && tab !== 'plans'" class="training-plan-summary" aria-label="当前训练计划">
+      <div><h2>{{ plan.goal }}</h2><p>计划版本 {{ plan.version }} · 中国时间</p></div>
+      <strong class="plan-state">{{ label(plan.status) }}</strong>
+      <div v-if="plan.safetyAlerts?.length || plan.contentAvailable === false || plan.blockedReasons?.length" class="training-plan-alerts">
       <p v-for="(alert,index) in plan.safetyAlerts || []" :key="index" class="training-warning">安全提醒：{{ displayText(alert) }}</p><p v-if="plan.contentAvailable === false" class="training-warning">所用教学内容当前不可用，请查看安全提醒与历史快照。</p><p v-for="reason in plan.blockedReasons || []" :key="reason">{{ label(reason) }}</p>
-      <TrainingStats :stats="stats" />
-      <div class="training-actions"><button v-for="action in ['PAUSE','RESUME','QUIT']" :key="action" :disabled="writeLocked || !can(plan,action)" @click="chooseState(action)">{{ label(action) }}计划</button></div>
-      <form v-if="stateAction" class="training-form" @submit.prevent="stateSubmit"><p>确认{{ label(stateAction) }}当前计划？历史记录将保留，不会自动叠加漏练量。</p><template v-if="stateAction === 'RESUME'"><label>恢复前重新自评<select v-model="resumeLevel" required><option value="">请明确选择</option><option v-for="level in ['BEGINNER','FOUNDATION','INTERMEDIATE']" :key="level" :value="level">{{ label(level) }}</option></select></label><label><input v-model="safetyAcknowledged" type="checkbox" required />我已重新自评并了解安全提醒（不表示症状消失或医疗许可）</label></template><button :disabled="writeLocked">确认{{ label(stateAction) }}</button><button type="button" :disabled="locked" @click="stateAction = ''">取消状态操作</button></form>
+      </div>
     </section>
-    <section v-if="plan && tab === 'today'" class="card">
-      <h2>今日与任务</h2><label>查看日期（中国时间）<input v-model="viewDate" type="date" :min="plan.settings.startDate" :disabled="locked" /></label><button :disabled="locked || viewDate < plan.settings.startDate" @click="loadToday">查看该日安排</button>
-      <p v-if="today">查看日期 {{ today.date }} · 中国时间</p><p v-if="today?.notStarted">计划尚未开始，将于 {{ today.startsOn }} 开始；不算漏练。</p><p v-if="today?.paused">计划已暂停；暂停期间不算漏练。</p><p v-else-if="!today?.notStarted && today?.restDay">这天是休息日，不算漏练。</p><p v-if="today && !today.notStarted && !today.tasks?.length">该日没有训练任务。</p>
+    <section v-if="plan && tab === 'today'" class="card task-board">
+      <header class="task-board-title"><h2>今日练习</h2><time v-if="today" :datetime="today.date">{{ today.date }}</time></header>
+      <p v-if="today?.notStarted">计划尚未开始，将于 {{ today.startsOn }} 开始；不算漏练。</p><p v-if="today?.paused">计划已暂停；暂停期间不算漏练。</p><p v-else-if="!today?.notStarted && today?.restDay">这天是休息日，不算漏练。</p><p v-if="today && !today.notStarted && !today.tasks?.length">该日没有训练任务。</p>
       <p v-if="today?.overdue?.length" class="training-warning">有 {{ today.overdue.length }} 项此前已安排但未完成的任务。不要自行叠加训练量，可查看建议。</p><div v-for="item in today?.overdue || []" :key="item.id">{{ item.title }} · {{ item.date }} · {{ label(item.status) }}</div>
-      <h3>当日任务</h3><button v-for="item in today?.tasks || []" :key="item.id" :disabled="locked" @click="selectTask(item)">今日任务：{{ item.title }} · {{ label(item.status) }}</button><h3>全部练习项目</h3><button v-for="item in plan.tasks || []" :key="item.id" :disabled="locked" @click="selectTask(item)">查看任务：{{ item.title }} · {{ label(item.status) }} · {{ label(item.selfAssessment) }}</button>
+      <div v-if="today?.tasks?.length" class="training-task-list is-today" aria-label="当日任务"><button v-for="item in today.tasks" :key="item.id" type="button" :disabled="locked" @click="selectTask(item)"><strong>今日任务：{{ item.title }}</strong><small>{{ label(item.status) }}</small></button></div>
+      <details class="task-date-control"><summary>查看其他日期</summary><div><label>查看日期（中国时间）<input v-model="viewDate" type="date" :min="plan.settings.startDate" :disabled="locked" /></label><button type="button" :disabled="locked || viewDate < plan.settings.startDate" @click="loadToday">查看该日安排</button></div></details>
+      <h3 class="training-all-tasks">全部练习项目</h3>
+      <div class="training-task-list"><button v-for="item in plan.tasks || []" :key="item.id" type="button" :disabled="locked" @click="selectTask(item)"><strong>查看任务：{{ item.title }}</strong><small>{{ label(item.status) }} · {{ label(item.selfAssessment) }}</small></button></div>
       <section v-if="task" aria-label="任务教学与反馈" class="training-item"><h3>{{ task.title }}</h3><p>{{ task.goal }}</p><p>执行：{{ label(task.status) }}；动作自评：{{ label(task.selfAssessment) }}</p><p>前置：{{ (task.prerequisites || []).map(key => plan.tasks.find(item => item.definitionId === key)?.title || key).join('、') || '无额外前置' }}</p><ol><li v-for="(step,index) in task.steps || []" :key="index">{{ step }}</li></ol><p>{{ task.suggestedPractice }} · 资料建议 {{ task.suggestedMinutes }} 分钟</p><p v-for="(note,index) in task.safetyNotes || []" :key="index" class="training-warning">{{ note }}</p><p>{{ task.limitations }}</p><p>推进条件说明：{{ task.advanceCondition }}；实际允许操作仍由服务端决定。</p><TrainingSources :sources="task.sources || []" /><details><summary>查看困难对应的固定指导</summary><p v-for="(text,key) in task.guidance || {}" :key="key">{{ label(key) }}：{{ text }}</p></details><p v-for="reason in task.blockedReasons || []" :key="reason">{{ label(reason) }}</p><p v-for="segment in task.segments || []" :key="segment.id">安排 {{ segment.date }} · {{ segment.minutes }} 分钟 · {{ label(segment.status) }}（只读）</p><TrainingFeedback :key="`${task.id}-${plan.version}`" :task="task" :date="currentDate" :disabled="writeLocked || !allowedFeedback" @submit="feedback" /></section>
     </section>
     <section v-if="['plans','records','suggestions','adjustments'].includes(tab)" class="card">
@@ -206,20 +210,32 @@ onMounted(async () => { await work.init(); await refresh() })
       <section v-if="aiContext" aria-label="AI上下文预览"><h3>请确认后再请求AI解释</h3><p>问题：{{ aiContext.question }}</p><p>上下文：{{ displayText(aiContext.contextSummary) }}</p><p>计划版本 {{ aiContext.planVersion }}</p><p v-for="(alert,index) in aiContext.safetyAlerts || []" :key="index" class="training-warning">{{ displayText(alert) }}</p><TrainingSources :sources="aiContext.references || []" /><p v-if="aiContext.contentAvailable === false || !aiContext.references?.length">缺少当前可用依据，不能伪造引用。</p><button :disabled="locked || !aiContext.contextHash || aiContext.contentAvailable === false || !aiContext.references?.length" @click="explainAi">确认请求AI解释</button></section>
       <section v-if="aiReply" aria-label="AI解释"><p>{{ aiReply.reply }}</p><p>{{ displayText(aiReply.limitations) }}</p><TrainingSources :sources="aiReply.references || []" /></section>
     </section>
+    <details v-if="plan && tab !== 'setup' && tab !== 'plans'" class="card training-admin">
+      <summary>训练统计与计划管理</summary>
+      <p>{{ plan.template?.title }} · 模板版本 {{ plan.template?.version }}</p>
+      <p>用户自评：{{ label(plan.selfLevel) }}；每周 {{ plan.settings?.trainingDays?.join('、') }}，单次 {{ plan.settings?.sessionMinutes }} 分钟。</p>
+      <TrainingStats :stats="stats" />
+      <div class="training-actions"><button v-for="action in ['PAUSE','RESUME','QUIT']" :key="action" :disabled="writeLocked || !can(plan,action)" @click="chooseState(action)">{{ label(action) }}计划</button></div>
+      <form v-if="stateAction" class="training-form" @submit.prevent="stateSubmit"><p>确认{{ label(stateAction) }}当前计划？历史记录将保留，不会自动叠加漏练量。</p><template v-if="stateAction === 'RESUME'"><label>恢复前重新自评<select v-model="resumeLevel" required><option value="">请明确选择</option><option v-for="level in ['BEGINNER','FOUNDATION','INTERMEDIATE']" :key="level" :value="level">{{ label(level) }}</option></select></label><label><input v-model="safetyAcknowledged" type="checkbox" required />我已重新自评并了解安全提醒（不表示症状消失或医疗许可）</label></template><button :disabled="writeLocked">确认{{ label(stateAction) }}</button><button type="button" :disabled="locked" @click="stateAction = ''">取消状态操作</button></form>
+    </details>
+    <div class="training-secondary">
+      <button v-if="!hasOperationStatus" type="button" :disabled="locked || !!work.busy.plan" @click="refresh">刷新训练资料</button>
+      <RouterLink to="/ai-coach">向 AI 提问</RouterLink>
+    </div>
     <p class="muted">教学来自已维护文字；自查是用户自报，不能作为视频动作理解、医学诊断或专业能力认证。</p>
   </section>
 </template>
 
 <style scoped>
 .training-studio{max-width:1280px;padding:6px 0 30px;gap:18px;color:var(--lg-text,#152622)}
-.training-studio-head{display:flex;align-items:flex-end;flex-wrap:wrap;gap:12px;justify-content:space-between;padding:12px 0 7px}
-.training-studio-head h1{font-size:36px;line-height:44px;letter-spacing:-.03em}
+.training-studio-head{display:flex;align-items:center;gap:8px;justify-content:space-between;padding:4px 0}
+.training-studio-head h1{font-size:clamp(28px,3.1vw,40px);line-height:1.15;letter-spacing:-.03em}
 .training-eyebrow{margin:0 0 5px;color:var(--lg-accent,#22715c);font-size:12px;line-height:18px;font-weight:740;letter-spacing:.12em}
-.training-head-links a,.training-tabs button{display:inline-flex;align-items:center;min-height:44px;padding:7px 14px;border:1px solid var(--lg-border,#d9e4de);border-radius:13px;color:var(--lg-text,#152622);background:var(--lg-surface,#fff);text-decoration:none;font:inherit}
+.training-library-link,.training-tabs button{display:inline-flex;align-items:center;min-height:44px;padding:7px 14px;border:1px solid var(--lg-border,#d9e4de);border-radius:13px;color:var(--lg-text,#152622);background:var(--lg-surface,#fff);text-decoration:none;font:inherit}
 .training-tabs{padding:5px;display:flex;gap:5px;width:fit-content;border-radius:18px;border:1px solid var(--lg-border,#d9e4de);background:var(--lg-glass,var(--lg-surface,#fff));backdrop-filter:blur(16px)}
 .training-tabs button{box-shadow:none;background:transparent;border-color:transparent;text-align:left}
 .training-tabs button[aria-current]{background:var(--lg-primary,#205b49);color:var(--lg-on-primary,#fff)}
-.training-studio .card{padding:22px 24px;background:var(--lg-surface,#fff);border:1px solid var(--lg-border,#d9e4de);border-radius:20px;box-shadow:none}
+.training-studio .card{padding:18px 22px;background:var(--lg-surface,#fff);border:1px solid var(--lg-border,#d9e4de);border-radius:20px;box-shadow:none}
 .training-studio .card h2{margin:0 0 10px;font-size:24px;line-height:32px}
 .training-studio .card h3{font-size:20px;line-height:28px;margin:0 0 7px;scroll-margin-top:95px}
 .training-studio .card p{line-height:26px;margin:4px 0 10px}
@@ -229,6 +245,33 @@ onMounted(async () => { await work.init(); await refresh() })
 .preview-days li p {color:var(--lg-muted,#52665d);font-variant-numeric:tabular-nums}
 .training-empty{min-height:185px;background:var(--lg-soft,#edf5ed)!important}
 .training-studio .training-warning{background:var(--lg-soft,#edf5ed);color:var(--lg-text,#152622)}
+.training-library-link{flex:none}
+.training-plan-summary{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:13px 16px;border-radius:15px;background:var(--lg-soft,#edf5ed);overflow-wrap:anywhere}
+.training-plan-summary h2,.task-board-title h2{margin:0;font-size:21px;line-height:1.25}
+.training-plan-summary p{margin:4px 0 0;color:var(--lg-muted,#52665d);font-size:13px}
+.plan-state{font-size:13px;color:var(--lg-accent,#22715c);font-weight:680}
+.training-plan-alerts{flex-basis:100%}
+.task-board-title{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.task-board-title time{font-size:13px;color:var(--lg-muted,#52665d);white-space:nowrap}
+.task-date-control{margin:0 0 8px!important}
+.task-date-control summary,.training-admin>summary{display:list-item;color:var(--lg-accent,#22715c);min-height:44px;padding-block:10px;font-weight:650}
+.task-date-control>div{display:flex;align-items:flex-end;flex-wrap:wrap;gap:8px}
+.training-task-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:4px 0 14px}
+.training-task-list button{min-height:60px;text-align:left;display:grid;gap:3px;background:var(--lg-surface,#fff);color:var(--lg-text,#152622);box-shadow:none;border:1px solid var(--lg-border,#d9e4de);padding:8px 10px;overflow-wrap:anywhere}
+.training-task-list.is-today button{background:var(--lg-soft,#edf5ed)}
+.training-task-list small,.training-secondary{color:var(--lg-muted,#52665d)}
+.training-studio .card .training-all-tasks{font-size:17px;line-height:24px;margin-top:10px}
+.training-secondary{display:flex;align-items:center;justify-content:space-between;gap:8px;border-top:1px solid var(--lg-border,#d9e4de);padding-top:4px}
+.training-secondary :is(a,button){min-height:44px;display:inline-flex;align-items:center;color:var(--lg-accent,#22715c);background:transparent;border:0;box-shadow:none;padding:5px;font:inherit}
+.training-studio :is(h2,h3)[tabindex="-1"]:focus{outline:none}
 @media(max-width:900px){.training-setup-grid{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){
+  .training-studio{gap:11px}
+  .training-studio .card{padding:13px 14px}
+  .training-tabs{display:grid;width:100%;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px}
+  .training-tabs button{padding-inline:5px;font-size:13px;justify-content:center;white-space:nowrap}
+  .training-task-list{grid-template-columns:minmax(0,1fr)}
+  .training-studio :deep(:is(input:not([type=checkbox]),select,textarea)){font-size:16px}
+}
 @media(prefers-reduced-transparency:reduce){.training-tabs{background:var(--lg-surface,#fff);backdrop-filter:none}}
 </style>

@@ -75,6 +75,7 @@ const currentTitle = ref('新对话')
 const messages = ref([welcomeMessage()])
 const messagesLoading = ref(false)
 const messagesError = ref('')
+const historyMessageError = ref(false)
 const inputValue = ref('')
 const sending = ref(false)
 const mobilePanel = ref('chat')
@@ -293,7 +294,7 @@ function resetConversation() {
   activeSessionId.value = ''
   currentTitle.value = '新对话'
   messages.value = [welcomeMessage()]
-  messagesError.value = ''
+  messagesError.value = ''; historyMessageError.value = false
   inputValue.value = readDraft('')
   relatedContent.value = emptyRelated()
 }
@@ -354,12 +355,9 @@ async function loadSessions(keepCurrent = true) {
     }
   } catch (error) {
     if (disposed || request !== sessionRequest) return
-    if (isCoachHistoryApiUnavailable(error)) {
-      sessions.value = []
-      sessionsError.value = ''
-    } else {
-      sessionsError.value = error?.message || '历史会话加载失败，请稍后重试。'
-    }
+    sessionsError.value = isCoachHistoryApiUnavailable(error)
+      ? '历史会话暂不可用，不能确认是否有历史记录。'
+      : '历史会话加载失败，请检查网络后重试。'
   } finally {
     if (request === sessionRequest) sessionsLoading.value = false
   }
@@ -373,7 +371,7 @@ async function openSession(sessionId) {
   inputValue.value = readDraft(sessionId)
   currentTitle.value = sessions.value.find(item => item.sessionId === sessionId)?.title || '历史对话'
   messagesLoading.value = true
-  messagesError.value = ''
+  messagesError.value = ''; historyMessageError.value = false
   relatedContent.value = emptyRelated()
   if (isMobile.value) {
     mobilePanel.value = 'chat'
@@ -401,10 +399,11 @@ async function openSession(sessionId) {
     }
   } catch (error) {
     if (disposed || request !== messageRequest) return
+    historyMessageError.value = true
     messagesError.value = isCoachHistoryApiUnavailable(error)
-      ? ''
-      : (error?.message || '历史消息加载失败，请稍后重试。')
-    messages.value = [welcomeMessage()]
+      ? '这段历史消息暂不可用。'
+      : '历史消息加载失败，请检查网络后重试。'
+    messages.value = []
   } finally {
     if (request === messageRequest) {
       messagesLoading.value = false
@@ -418,12 +417,12 @@ async function sendMessage(text = inputValue.value) {
   if (!canSendText(content)) return
 
   const before = activeSessionId.value, request = ++messageRequest
+  const previousRelated = relatedContent.value
   relatedRequest++; latestAnswer.value = null
   const userMessage = createMessage('user',content)
   messages.value.push(userMessage)
-  inputValue.value = ''
   sending.value = true
-  messagesError.value = ''
+  messagesError.value = ''; historyMessageError.value = false
   relatedContent.value = emptyRelated()
   await scrollToBottom()
 
@@ -433,6 +432,9 @@ async function sendMessage(text = inputValue.value) {
       sessionId: before || undefined
     })
     if (disposed || request !== messageRequest) return
+    const reply = typeof result?.reply === 'string' ? result.reply.trim() : ''
+    if (!reply) throw new Error('AI_RESPONSE_EMPTY')
+    inputValue.value = '' // Clear the original session draft only after a usable answer.
     trackProductEvent('ASK_AI_COACH')
 
     if (result?.sessionId) {
@@ -442,14 +444,14 @@ async function sendMessage(text = inputValue.value) {
     messages.value.push(
       createMessage(
         'assistant',
-        result?.reply || '我这次没有成功组织出有效回答，你可以换一个更具体的问题再试试。',
+        reply,
         { suggestions: result?.suggestions || [], references: result?.references || [] }
       )
     )
 
     latestAnswer.value = messages.value.at(-1)?.id
     applyRelatedContent(result || {})
-    void loadRelatedContentAsync(content, result?.reply || '', activeSessionId.value)
+    void loadRelatedContentAsync(content, reply, activeSessionId.value)
     await loadSessions(false)
     if (disposed || request !== messageRequest) return
     if (activeSessionId.value) {
@@ -460,8 +462,8 @@ async function sendMessage(text = inputValue.value) {
   } catch {
     if (disposed || request !== messageRequest) return
     messages.value = messages.value.filter(item => item.id !== userMessage.id)
-    inputValue.value = content
-    messagesError.value = '这次未收到回答，问题已保留。可以在历史会话核对后再试。'
+    relatedContent.value = previousRelated
+    messagesError.value = '这次未收到可用回答，问题已保留。可以在历史会话核对后再试。'
   } finally {
     if (request === messageRequest) {
       sending.value = false
@@ -564,20 +566,19 @@ onBeforeUnmount(() => {
 <template>
   <div class="coach-studio">
     <header class="coach-hero">
-      <div><p class="hero-kicker">SKATEHUB · AI COACH</p><h1>AI 滑板老师</h1>
+      <div><h1>AI 滑板老师</h1>
         <p class="hero-text">说说你正在练什么，顺着站内资料学下一步。</p>
       </div>
       <RouterLink class="coach-lesson-link" to="/skate?tab=tricks">学习路径</RouterLink>
+      <div class="mobile-switch" role="group" aria-label="切换教练工作区">
+        <button type="button" class="btn-soft" :class="{ active: mobilePanel === 'sessions' }" :aria-pressed="mobilePanel === 'sessions'" @click="mobilePanel = 'sessions'">
+          会话列表
+        </button>
+        <button type="button" class="btn-soft" :class="{ active: mobilePanel === 'chat' }" :aria-pressed="mobilePanel === 'chat'" @click="mobilePanel = 'chat'">
+          当前对话
+        </button>
+      </div>
     </header>
-
-    <div class="mobile-switch">
-      <button type="button" class="btn-soft" :class="{ active: mobilePanel === 'sessions' }" @click="mobilePanel = 'sessions'">
-        会话列表
-      </button>
-      <button type="button" class="btn-soft" :class="{ active: mobilePanel === 'chat' }" @click="mobilePanel = 'chat'">
-        当前对话
-      </button>
-    </div>
 
     <div class="coach-layout">
       <aside v-show="!isMobile || mobilePanel === 'sessions'" class="card session-card">
@@ -593,7 +594,10 @@ onBeforeUnmount(() => {
         </div>
 
         <p v-if="sessionsLoading" class="muted">正在加载历史会话...</p>
-        <p v-else-if="sessionsError" class="error">{{ sessionsError }}</p>
+        <div v-else-if="sessionsError">
+          <p role="alert" class="error">{{ sessionsError }}</p>
+          <button type="button" class="btn-soft" @click="loadSessions()">重新加载会话</button>
+        </div>
 
         <div v-else-if="!sessions.length" class="empty-state session-empty">
           <p>你还没有历史会话。</p>
@@ -643,6 +647,7 @@ onBeforeUnmount(() => {
 
             <p v-if="messagesLoading" class="muted" role="status">正在载入历史消息…</p>
             <p v-if="messagesError" class="error" role="alert">{{ messagesError }}</p>
+            <button v-if="historyMessageError && activeSessionId && !messagesLoading" type="button" class="btn-soft" @click="openSession(activeSessionId)">重新加载历史消息</button>
 
             <template v-if="!messagesLoading">
               <div
@@ -765,7 +770,9 @@ onBeforeUnmount(() => {
           </div>
 
           <div class="composer">
-            <TransitionGroup v-if="showStarterQuestions"
+            <details v-if="showStarterQuestions" :key="isMobile" :open="!isMobile" class="quick-start">
+              <summary>试试这些问题</summary>
+            <TransitionGroup
               name="quick-suggestion"
               tag="div"
               class="quick-strip"
@@ -793,6 +800,7 @@ onBeforeUnmount(() => {
                 换一批
               </button>
             </TransitionGroup>
+            </details>
 
             <textarea
               ref="composerInput"
@@ -800,7 +808,7 @@ onBeforeUnmount(() => {
               :maxlength="draftLimit"
               v-model="inputValue"
               :disabled="sending || messagesLoading"
-              placeholder="例如：我刚开始练 Ollie，总是前脚带不起来，应该先改哪个动作？"
+              placeholder="说说你在练什么，哪里卡住了"
               @focus="alignEditingComposer"
               @keydown.enter="handleEnter"
             />
@@ -887,6 +895,8 @@ onBeforeUnmount(() => {
 .composer{grid-row:4;border-top:1px solid var(--lg-border,#dce6de);padding:11px 16px;display:grid;gap:8px;background:var(--lg-surface,#fff);min-width:0}
 .composer textarea{display:block;min-height:64px;height:64px;max-height:180px;resize:vertical;width:100%;max-width:100%;padding:9px 11px;font-size:16px;line-height:24px;box-sizing:border-box;background:var(--lg-surface,#fff);color:var(--lg-text,#152622);border:1px solid var(--lg-border,#dce6de);border-radius:12px}
 .composer-bar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px}
+.quick-start summary{font-size:13px;color:var(--lg-muted,#50635c);cursor:pointer}
+.quick-start[open] .quick-strip{margin-top:5px}
 .quick-pill{display:grid;align-content:center}
 .refresh-pill{display:flex;align-items:center;justify-content:center;gap:4px}
 .related-card{width:min(100%,780px);margin:0 auto;background:var(--lg-surface,#fff);border:1px solid var(--lg-border,#dce6de);border-radius:14px;padding:14px;min-width:0}
@@ -899,12 +909,18 @@ onBeforeUnmount(() => {
 @media(min-width:961px) and (max-width:980px){.coach-layout{height:max(480px,calc(100dvh - 294px))}}
 @media(max-width:960px){.coach-studio{padding-bottom:38px}.coach-layout{grid-template-columns:minmax(0,1fr);height:max(420px,calc(100dvh - 330px))}.mobile-switch{display:flex;gap:6px}.mobile-switch button.active{background:var(--lg-primary,#205b49);color:var(--lg-on-primary,#fff)}}
 @media(max-width:520px){
-  .coach-layout{height:max(408px,calc(100dvh - 345px))}
-  .coach-hero h1{font-size:28px;line-height:36px}
+  .coach-layout{height:max(365px,calc(100dvh - 239px))}
+  .coach-hero{gap:7px;align-items:center}
+  .coach-hero h1{font-size:25px;line-height:32px}
+  .hero-text,.chat-head .tag{display:none}
+  .mobile-switch{gap:3px;padding:3px;border:1px solid var(--lg-border,#dce6de);border-radius:12px}
+  .mobile-switch button{font-size:12px;padding:5px 7px;min-height:44px;white-space:nowrap;box-shadow:none}
   .chat-head,.chat-body,.composer{padding-left:10px;padding-right:10px}
   .avatar-chip{display:none}
   .message-row,.message-row.message-user{grid-template-columns:minmax(0,1fr)}
-  .quick-strip{grid-column:1/-1;max-height:96px;overflow:auto}
+  .quick-start{grid-column:1/-1}
+  .quick-start summary{min-height:44px;padding:9px 1px;cursor:pointer;color:var(--lg-accent,#217261);font-weight:630}
+  .quick-strip{max-height:96px;overflow:auto}
   .coach-lesson-link{display:none}
   .composer{grid-template-columns:minmax(0,1fr) auto;align-items:center}
   .composer-bar .muted,.composer-actions .send-btn svg{display:none}

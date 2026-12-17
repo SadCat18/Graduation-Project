@@ -34,6 +34,7 @@ const routes = [
   { path: '/', component: HomePage },
   { path: '/community', component: CommunityPage },
   { path: '/community/post/:id', component: PostDetailPage },
+  { path: '/community/post/:id/edit', component: PostPublishPage, meta: { requiresAuth: true } },
   { path: '/community/publish', component: PostPublishPage, meta: { requiresAuth: true } },
   { path: '/activities', component: ActivitiesPage },
   { path: '/activities/publish', component: ActivityPublishPage, meta: { requiresAuth: true } },
@@ -50,7 +51,8 @@ const routes = [
   { path: '/messages/:conversationId', component: MessagesPage, meta: { requiresAuth: true, wideLayout: true } },
   { path: '/ai-coach', component: AiCoachPage, meta: { requiresAuth: true } },
   { path: '/profile', component: ProfilePage, meta: { requiresAuth: true } },
-  { path: '/admin', component: AdminPage, meta: { requiresAuth: true, adminOnly: true, wideLayout: true } }
+  { path: '/admin', component: AdminPage, meta: { requiresAuth: true, adminOnly: true, wideLayout: true } },
+  { path: '/:pathMatch(.*)*', name: 'not-found', component: () => import('../views/NotFoundPage.vue') }
 ]
 
 const router = createRouter({
@@ -82,7 +84,7 @@ router.beforeEach((to, from) => {
 
 const pageTitles = {
   '/': '首页', '/login': '登录', '/register': '注册',
-  '/community': '帖子广场', '/community/post/:id': '帖子详情', '/community/publish': '发布帖子',
+  '/community': '帖子广场', '/community/post/:id': '帖子详情', '/community/post/:id/edit': '编辑帖子', '/community/publish': '发布帖子',
   '/bulletins': '社区快讯', '/bulletins/:id': '快讯详情', '/bulletins/publish': '发布快讯',
   '/activities': '同城约板', '/activities/publish': '发布活动', '/activities/:id': '活动详情',
   '/news/:id': '滑板资讯', '/places/:id': '场地详情', '/videos/:id': '视频教学',
@@ -97,7 +99,7 @@ router.afterEach((to, from, failure) => {
   const key = to.matched[0]?.path
   const tab = { training: '训练计划', events: '赛事活动', equipment: '装备知识' }
   const section = { '#site-notices': '平台公告', '#skate-news': '滑板资讯', '#home-bulletins': '社区快讯' }
-  let title = pageTitles[key] || 'SkateHub'
+  let title = to.name === 'not-found' ? '页面不存在' : pageTitles[key] || 'SkateHub'
   if (key === '/') title = section[to.hash] || title
   if (key === '/skate') title = Object.hasOwn(tab, to.query.tab) ? tab[to.query.tab] : '学习路径及动作库'
   document.title = title + '｜滑板知识网站'

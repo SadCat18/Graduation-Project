@@ -2,7 +2,7 @@ const { test, expect } = require('@playwright/test')
 
 const category = '技巧交流'
 const oldPost = { postId: 10, title: 'Ollie 练习记录', category, content: '合成测试数据' }
-const newPost = { postId: 41, title: 'Ollie 发布验证', category, content: '合成测试数据' }
+const newPost = { postId: 41, title: 'Ollie 发布验证', category, content: '合成发布测试：记录一次平地练习。' }
 const filters = { category, sort: 'hot', page: '2', keyword: 'Ollie' }
 const listUrl = '/community?' + new URLSearchParams(filters)
 

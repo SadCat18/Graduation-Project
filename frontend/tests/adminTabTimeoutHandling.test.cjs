@@ -23,6 +23,11 @@ assert.match(
 )
 assert.match(
   source,
-  /v-if="adminLoadError"/,
+  /<p v-if="adminLoadError && tab !== 'workbench'" role="alert"[^>]*>\{\{ adminLoadError \}\}/,
   'renders admin load failures inside the page instead of relying on dev overlay'
 )
+
+const dashboard = fs.readFileSync(path.resolve(__dirname, '../src/views/admin/dashboard/AdminHealthStrip.vue'), 'utf8')
+assert.match(source, /:error="dashboardFailed"/, 'workbench passes its own failing snapshot state')
+assert.match(dashboard, /v-if="error"[^>]*role="alert"[^>]*>\{\{ error \}\}/, 'failed workbench stays visible without a false healthy state')
+assert.match(dashboard, /ready \? pendingTotal : '—'/, 'unknown counters are not rendered as zero')

@@ -4,9 +4,9 @@ import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
 import SocialModal from '../components/SocialModal.vue'
 import { api } from '../api'
-import { getToken } from '../utils/auth'
+import { getAuthChangedEventName, getRole, getToken } from '../utils/auth'
 import { normalizeCommentThreads } from '../utils/communityComments'
-import { postReturnDestination } from '../utils/communityNavigation.mjs'
+import { postEditorLocation, postReturnDestination } from '../utils/communityNavigation.mjs'
 import { normalizeMediaUrl } from '../utils/url'
 
 const route = useRoute()
@@ -24,6 +24,12 @@ const post = ref(null)
 const comments = ref([])
 const loading = ref(false)
 const error = ref('')
+const commentsLoading = ref(false)
+const commentsError = ref('')
+const ownUserId = ref(null)
+let ownershipRequest = 0
+let detailRequest = 0
+let commentRequest = 0
 const commentInput = ref('')
 const replyInputs = ref({})
 const replyingCommentId = ref(null)
@@ -41,12 +47,18 @@ const reportError = ref('')
 const activeImage = ref(null)
 const imageList = computed(() => parseImages(post.value?.images))
 let detailAlive = true
-onBeforeUnmount(() => { detailAlive = false })
+onBeforeUnmount(() => {
+  detailAlive = false
+  window.removeEventListener('storage', loadOwnUser)
+  window.removeEventListener(getAuthChangedEventName(), loadOwnUser)
+})
 
 const REPORT_REASONS = ['广告', '辱骂', '人身攻击', '虚假信息', '违法违规', '其他']
 
 const isLoggedIn = computed(() => !!getToken())
 const postId = computed(() => Number(route.params.id))
+const editLocation = computed(() => ownUserId.value && post.value?.userId && String(ownUserId.value) === String(post.value.userId)
+  ? postEditorLocation(postId.value, route.query) : null)
 const commentWarnings = computed(() => buildCommentWarnings(commentInput.value))
 
 function buildCommentWarnings(value) {
@@ -73,24 +85,48 @@ function parseImages(images) {
 }
 
 async function loadPostDetail() {
-  if (!Number.isFinite(postId.value)) {
-    error.value = '帖子参数错误'
+  if (!Number.isSafeInteger(postId.value) || postId.value < 1) {
+    error.value = '帖子编号无效。'
     return
   }
+  const current = ++detailRequest
   loading.value = true
   error.value = ''
+  const commentTask = loadComments()
   try {
-    const [postData, commentData] = await Promise.all([
-      api.postDetail(postId.value),
-      api.comments(postId.value)
-    ])
-    post.value = postData
-    comments.value = normalizeCommentThreads(commentData || [])
+    const data = await api.postDetail(postId.value)
+    if (detailAlive && current === detailRequest) post.value = data
   } catch (e) {
-    error.value = e?.message || '帖子加载失败'
+    if (detailAlive && current === detailRequest) error.value = e?.message || '帖子加载失败。'
   } finally {
-    loading.value = false
+    if (detailAlive && current === detailRequest) loading.value = false
   }
+  await commentTask
+}
+
+async function loadComments() {
+  const request = ++commentRequest
+  commentsLoading.value = true
+  commentsError.value = ''
+  try {
+    const data = await api.comments(postId.value)
+    if (detailAlive && request === commentRequest) comments.value = normalizeCommentThreads(data || [])
+  } catch (_) {
+    if (detailAlive && request === commentRequest) commentsError.value = '评论暂时无法加载，正文仍可阅读。'
+  } finally {
+    if (detailAlive && request === commentRequest) commentsLoading.value = false
+  }
+}
+
+async function loadOwnUser() {
+  const request = ++ownershipRequest
+  ownUserId.value = null
+  const token = getToken()
+  if (!token || getRole() !== 'USER') return
+  try {
+    const data = await api.profile()
+    if (detailAlive && request === ownershipRequest && token === getToken()) ownUserId.value = data?.userId ?? null
+  } catch (_) { /* editing stays unavailable without verified ownership */ }
 }
 
 async function sendComment() {
@@ -224,7 +260,13 @@ async function toggleCommentLike(commentId) {
   }
 }
 
-onMounted(() => { loadPostDetail(); loadSavedStatus() })
+onMounted(() => {
+  loadPostDetail()
+  loadSavedStatus()
+  loadOwnUser()
+  window.addEventListener('storage', loadOwnUser)
+  window.addEventListener(getAuthChangedEventName(), loadOwnUser)
+})
 </script>
 
 <template>
@@ -249,37 +291,41 @@ onMounted(() => { loadPostDetail(); loadSavedStatus() })
     <SocialModal :visible="activeImage !== null" :title="`帖子配图 ${(activeImage ?? 0) + 1} / ${imageList.length}`" wide @close="activeImage = null">
       <img v-if="activeImage !== null" class="image-full" :src="imageList[activeImage]" :alt="`${post?.title || '帖子'}的第 ${activeImage + 1} 张配图`" />
     </SocialModal>
-    <article class="card post-reading">
-      <div class="section-head">
+    <nav class="detail-nav" aria-label="帖子操作">
         <button class="btn-soft" @click="backToCommunity()">
-          <AppIcon name="community" :size="15" />
+          <AppIcon name="arrow-right" :size="16" />
           {{ backDestination.label }}
         </button>
-      </div>
+        <RouterLink v-if="editLocation" class="btn-soft edit-link" :to="editLocation">编辑帖子</RouterLink>
+    </nav>
 
-      <div class="post-head">
+    <article class="card post-reading">
+      <header class="post-head">
+        <p v-if="post?.category" class="post-category">{{ post.category }}</p>
         <h1>{{ post?.title || (error ? '暂时无法打开帖子' : '正在加载帖子…') }}</h1>
-        <span v-if="post" class="tag">{{ post.category || '未分类' }}</span>
-      </div>
+        <div v-if="post" class="author-line">
+          <button v-if="post.userId" class="author-link" type="button" @click="goUserProfile(post.userId)">
+            <img v-if="post.authorAvatar" :src="normalizeMediaUrl(post.authorAvatar)" alt="" loading="lazy" @error="$event.target.hidden = true" />
+            <span>{{ post.authorName || '匿名滑手' }}<small v-if="post.authorLevel">Lv.{{ post.authorLevel }}</small></span>
+          </button>
+          <span v-else class="author-plain">{{ post.authorName || '匿名滑手' }}</span>
+          <time v-if="post.createTime" class="muted" :datetime="post.createTime">{{ post.createTime.replace('T', ' ').slice(0, 16) }}</time>
+        </div>
+      </header>
       <p v-if="loading && !post" class="muted" role="status">正在读取正文。</p>
       <p v-if="error" class="error" role="alert">{{ error }} <button type="button" @click="loadPostDetail">重试</button></p>
 
       <template v-if="post">
-        <div class="author-line">
-          <button class="author-link" type="button" @click="goUserProfile(post.userId)">
-            {{ post.authorName || '匿名滑手' }} · Lv{{ post.authorLevel || 1 }}
-          </button>
-          <p class="muted">{{ post.createTime?.replace('T', ' ').slice(0, 16) }}</p>
-        </div>
-        <p class="post-content">{{ post.content }}</p>
+        <p v-if="post.content" class="post-content">{{ post.content }}</p>
+        <p v-else-if="!imageList.length" class="text-only-note muted">这篇帖子只发布了标题。</p>
 
-        <figure v-if="imageList.length" class="post-images">
+        <figure v-if="imageList.length" class="post-images" aria-label="帖子配图">
           <button v-for="(img, index) in imageList" :key="index" class="image-trigger" type="button"
             :aria-label="`放大第 ${index + 1} 张帖子配图`" @click="activeImage = index">
             <img :src="img" alt="" loading="lazy" decoding="async" />
           </button>
         </figure>
-        <div class="inline action-row">
+        <div class="inline action-row" aria-label="帖子互动">
           <button class="btn-soft" :disabled="Boolean(interactionPending)" :aria-pressed="likeActive ?? undefined" @click="interact('like')">{{ likeActive ? '已赞' : '点赞' }} {{ post.likeCount || 0 }}</button>
           <button class="btn-soft" :disabled="Boolean(interactionPending)" :aria-pressed="collectActive ?? undefined" @click="interact('collect')">{{ collectActive ? '已收藏' : '收藏' }} {{ post.collectCount || 0 }}</button>
           <button class="btn-soft" :disabled="Boolean(interactionPending)" :aria-pressed="watchLaterActive ?? undefined" @click="interact('watch')">{{ watchLaterActive ? '已加入稍后再看' : '稍后再看' }}</button>
@@ -291,9 +337,11 @@ onMounted(() => { loadPostDetail(); loadSavedStatus() })
       </template>
     </article>
 
-    <div class="card">
+    <section v-if="post" class="card comments-section" aria-label="评论">
       <div class="section-head"><h2>评论区</h2></div>
-      <div v-if="post && !loading && !comments.length" class="empty-state">还没有评论。分享一下你的经验或问题。</div>
+      <p v-if="commentsLoading && !comments.length" class="muted" role="status">正在读取评论…</p>
+      <p v-if="commentsError" role="alert">{{ commentsError }} <button type="button" class="btn-soft" @click="loadComments">重试评论</button></p>
+      <div v-if="!commentsLoading && !commentsError && !comments.length" class="empty-state">还没有评论。分享一下你的经验或问题。</div>
       <div v-for="item in comments" :key="item.commentId" class="comment-card">
         <div class="comment-main">
           <p>
@@ -353,20 +401,25 @@ onMounted(() => { loadPostDetail(); loadSavedStatus() })
       <ul v-if="commentWarnings.length" class="comment-warnings">
         <li v-for="warning in commentWarnings" :key="warning">{{ warning }}</li>
       </ul>
-    </div>
+    </section>
   </div>
 </template>
 
 <style scoped>
 .detail-wrap {
   display: grid;
-  gap: 14px;
-  max-width: 840px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 17px;
+  max-width: 872px;
   margin: 0 auto;
 }
 
+.detail-nav { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.detail-nav :is(button, a) { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; }
+.detail-nav button svg { transform: rotate(180deg); }
 .detail-wrap > .card { padding: clamp(18px, 3vw, 32px); border-radius: 22px; background: var(--lg-surface, var(--surface)); box-shadow: none; }
 .detail-wrap > .post-reading { margin: 0; }
+.detail-wrap > .comments-section { min-width: 0; }
 .detail-wrap h2 { font-size: 22px; line-height: 30px; margin: 0; }
 .report-form { display: grid; gap: 12px; }
 .report-form p { margin: 0; overflow-wrap: anywhere; }
@@ -380,21 +433,22 @@ onMounted(() => { loadPostDetail(); loadSavedStatus() })
 .detail-wrap .action-row button, .detail-wrap .section-head button { min-height: 44px; }
 
 .post-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
+  display: grid;
+  min-width: 0;
+  gap: 7px;
+  padding-bottom: 15px;
+  border-bottom: 1px solid var(--lg-border, var(--line));
 }
 
-.post-head h1 { margin: 0; font-size: clamp(28px, 3.7vw, 38px); line-height: 1.2; overflow-wrap: anywhere; }
+.post-category { justify-self: start; margin: 0; padding: 4px 9px; color: var(--lg-accent, var(--accent)); background: var(--lg-soft, var(--surface-muted)); border-radius: 8px; font-size: 13px; font-weight: 650; overflow-wrap: anywhere; }
+.post-head h1 { margin: 0; font-size: clamp(27px, 4.3vw, 41px); line-height: 1.16; letter-spacing: -.035em; overflow-wrap: anywhere; }
 
 .author-line {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px 14px;
-  margin-top: 10px;
+  gap: 2px 12px;
+  margin-top: 3px;
 }
 
 .author-line .muted {
@@ -406,11 +460,16 @@ onMounted(() => { loadPostDetail(); loadSavedStatus() })
   border: 0;
   padding: 0;
   background: transparent;
-  color: var(--night-text, #111827);
+  color: var(--lg-text, var(--text));
   font: inherit;
   font-weight: 800;
   cursor: pointer;
 }
+.author-link { display: inline-flex; gap: 6px; align-items: center; min-height: 34px; font-size: 14px; }
+.author-link img { width: 27px; height: 27px; border-radius: 50%; object-fit: cover; }
+.author-link span { overflow-wrap: anywhere; text-align: left; }
+.author-link small { margin-left: 5px; color: var(--lg-muted, var(--text-muted)); font-size: 11px; font-weight: 650; }
+.author-line time, .author-plain { font-size: 13px; }
 
 .author-link:hover,
 .comment-author:hover {
@@ -418,14 +477,18 @@ onMounted(() => { loadPostDetail(); loadSavedStatus() })
 }
 
 .post-content {
-  margin: 18px 0;
+  max-width: 68ch;
+  margin: 18px 0 19px;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 16px;
   line-height: 1.85;
 }
+.text-only-note { margin: 18px 0; font-size: 14px; }
 
 .post-images {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
   gap: 12px;
   margin: 16px 0;
 }
@@ -438,12 +501,13 @@ onMounted(() => { loadPostDetail(); loadSavedStatus() })
 }
 
 .action-row {
-  padding-top: 8px;
+  padding-top: 11px;
+  border-top: 1px solid var(--lg-border, var(--line));
 }
 
 .comment-card {
   padding: 14px 0;
-  border-bottom: 1px solid rgba(15, 23, 42, .08);
+  border-bottom: 1px solid var(--lg-border, var(--line));
 }
 
 .comment-card:last-of-type {
@@ -453,6 +517,7 @@ onMounted(() => { loadPostDetail(); loadSavedStatus() })
 .comment-card p {
   margin: 0;
   line-height: 1.75;
+  overflow-wrap: anywhere;
 }
 
 .comment-main {

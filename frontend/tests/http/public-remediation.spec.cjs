@@ -79,7 +79,7 @@ test('regions independent real static snapshot, controlled failure retry, exact 
  await page.locator('select').last().selectOption('expired');await page.getByRole('button',{name:'筛选',exact:true}).click()
  await expect.poll(()=>query).toMatchObject({city:'成都市',district:'郫都区',expired:'true'});expect(query).not.toHaveProperty('province')
  await page.getByLabel('省份（用于选择城市）').selectOption('重庆市');await page.getByLabel('城市',{exact:true}).selectOption('重庆市');await expect(page.getByLabel('区县').locator('option').filter({hasText:'巫山县'})).toHaveCount(1)
- await page.goto('/community');await expect(page.getByRole('button',{name:'ISOLATED history 30',exact:true})).toBeVisible();await page.getByRole('button',{name:'装备讨论',exact:true}).click();await expect(page.locator('.post-card-item').first()).toContainText('装备讨论')
+ await page.goto('/community');await expect(page.getByLabel('帖子分类').locator('option').filter({hasText:'ISOLATED history 30'})).toHaveCount(1);await page.getByLabel('帖子分类').selectOption('装备讨论');await expect(page.locator('.post-card-item').first()).toContainText('装备讨论')
  await page.goto(`/users/${ids.user}`);await expect(page.getByText('暂无粉丝',{exact:true})).toBeVisible();await expect(page.locator('.avatar-stack')).toHaveCount(0)
  expect(errors).toEqual([])
 })

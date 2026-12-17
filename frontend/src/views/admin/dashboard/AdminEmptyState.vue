@@ -31,7 +31,7 @@ defineEmits(['action'])
   justify-items: center;
   gap: 8px;
   padding: 20px;
-  color: #687067;
+  color: var(--admin-muted);
   text-align: center;
 }
 
@@ -41,10 +41,10 @@ defineEmits(['action'])
   border-radius: 14px;
   display: grid;
   place-items: center;
-  background: #eef2ef;
-  color: #687067;
+  background: var(--admin-tint);
+  color: var(--admin-muted);
 }
 
-.admin-empty-state strong { color: #26312c; }
+.admin-empty-state strong { color: var(--admin-text); }
 .admin-empty-state p { margin: 0; max-width: 280px; font-size: 13px; }
 </style>

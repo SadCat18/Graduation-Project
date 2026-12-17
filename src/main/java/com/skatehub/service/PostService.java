@@ -26,13 +26,16 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 @Service
 public class PostService {
 
     private static final Set<String> PUBLIC_SORTS = Set.of("latest", "hot", "likes", "comments");
+    private static final Pattern EDITED_CATEGORY = Pattern.compile("^[\\p{IsHan}A-Za-z0-9_\\-\\s]*$");
 
     private final PostRepository postRepository;
     private final CommentRepository commentRepository;
@@ -130,7 +133,13 @@ public class PostService {
         if (!post.getUserId().equals(currentUserId)) {
             throw new BizException("只能编辑自己发布的帖子");
         }
-        moderationRuleService.assertPublishable("POST", request.getTitle(), request.getContent());
+        String category = request.getCategory();
+        if (!Objects.equals(category, post.getCategory()) && category != null && !EDITED_CATEGORY.matcher(category).matches()) {
+            throw new BizException("分类格式不合法");
+        }
+        // A historical short or empty body may be kept while correcting a different field.
+        moderationRuleService.assertPublishable("POST", request.getTitle(), request.getContent(),
+                Objects.equals(request.getContent(), post.getContent()));
         post.setTitle(request.getTitle());
         post.setContent(request.getContent());
         post.setImages(request.getImages());

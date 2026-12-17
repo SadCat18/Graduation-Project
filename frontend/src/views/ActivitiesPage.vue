@@ -11,7 +11,7 @@ import { canCancelSignActivity, canSignActivity, filterActivitiesByExpiry, getAc
 import { formatChinaTime } from '../utils/chinaTime'
 import { cityDirectory } from '../utils/regions'
 import { focusContent } from '../utils/pageFocus'
-import { locationPoint, normalizeCity, venueMatches } from '../utils/venueRegion'
+import { activityAddressLabel, locationPoint, normalizeCity, venueMatches } from '../utils/venueRegion'
 import { reviewScoreText, localReviewSummary } from '../utils/localReviews'
 import { buildActivityPlaceRecommendations } from '../utils/activityPlaceRecommendations'
 import './explore.css'
@@ -26,6 +26,7 @@ const mapRef = ref(null), mapLoading = ref(false), mapReady = ref(false), mapErr
 const selectedActivityId = ref(null), compact = ref(false), mobilePanel = ref('list')
 const actionId = ref(null), actionText = ref(''), actionError = ref(false)
 const now = ref(Date.now())
+const advancedFilters = ref(false), advancedToggle = ref(null)
 const cityInput = ref(null), mobileTabs = ref(null), mapHeading = ref(null)
 const pageSize = 50
 let directorySequence = 0
@@ -46,6 +47,7 @@ function queryFor(value) {
   return Object.fromEntries(Object.entries(clean).filter(([, v]) => v))
 }
 const applied = ref(readFilters(route.query))
+const activeExtraCount = computed(() => Number(!!applied.value.district) + Number(!!applied.value.keyword))
 const filter = reactive({ ...applied.value })
 const districtOptions = computed(() => {
   const city = normalizeCity(filter.city, directory.value)
@@ -82,6 +84,14 @@ async function applyFilter(changes = {}) {
     Object.assign(filter, readFilters(location.query))
     await loadData()
   } else await router.replace(location)
+  if (compact.value && advancedFilters.value) {
+    const restoreFocus = document.getElementById('activity-advanced')?.contains(document.activeElement)
+    advancedFilters.value = false
+    if (restoreFocus) {
+      await nextTick()
+      advancedToggle.value?.focus({ preventScroll: true })
+    }
+  }
 }
 function changeCity() {
   cityInput.value?.focus()
@@ -276,7 +286,7 @@ onBeforeUnmount(() => {
       <div>
         <p class="ex-kicker">去滑板 / 同城</p>
         <h1>同城约板活动</h1>
-        <p class="muted">找一处能练的地方，约板友一起出发。</p>
+        <p class="muted">找同城活动，也看看附近有哪些场地。</p>
       </div>
       <button class="btn-primary" @click="goPublish"><AppIcon name="plus" :size="17" />发布约板活动</button>
     </header>
@@ -294,20 +304,25 @@ onBeforeUnmount(() => {
             <datalist id="activity-cities">
               <option v-for="item in directory" :key="item.province + item.city" :value="item.city">{{ item.province }}</option>
             </datalist>
-            <label>区县
-              <input v-model="filter.district" list="activity-districts" placeholder="不限" maxlength="50" @input="filter.placeId='';filter.place=''" />
-            </label>
-            <datalist id="activity-districts"><option v-for="d in districtOptions" :key="d" :value="d" /></datalist>
-            <label>关键词<input v-model="filter.keyword" placeholder="地点、动作或活动名" maxlength="50" type="search" /></label>
+            <div v-show="!compact || advancedFilters" id="activity-advanced" class="ex-filter-more" role="group" aria-label="次级筛选">
+              <label>区县
+                <input v-model="filter.district" list="activity-districts" placeholder="不限" maxlength="50" @input="filter.placeId='';filter.place=''" />
+              </label>
+              <datalist id="activity-districts"><option v-for="d in districtOptions" :key="d" :value="d" /></datalist>
+              <label>关键词<input v-model="filter.keyword" placeholder="地点、动作或活动名" maxlength="50" type="search" /></label>
+            </div>
             <button type="submit" class="btn-primary">筛选</button>
           </form>
           <p v-if="regionError" role="alert" class="muted">地区列表暂不可用，可以直接输入城市。<button @click="loadDirectory">重试地区资料</button></p>
-          <div class="ex-row">
+          <div class="activity-toolbar">
             <div class="ex-tabs" role="group" aria-label="活动时间">
-              <button :aria-pressed="!archive" @click="applyFilter({expiry:'active'})">近期活动</button>
-              <button :aria-pressed="archive" @click="applyFilter({expiry:'expired'})">往期活动</button>
+              <button aria-label="近期活动" :aria-pressed="!archive" @click="applyFilter({expiry:'active'})">{{ compact ? '近期' : '近期活动' }}</button>
+              <button aria-label="往期活动" :aria-pressed="archive" @click="applyFilter({expiry:'expired'})">{{ compact ? '往期' : '往期活动' }}</button>
             </div>
-            <button v-if="hasFilter" class="ex-link" @click="applyFilter(readFilters())">清除筛选</button>
+            <button v-if="compact" ref="advancedToggle" class="activity-more-filter" :aria-expanded="advancedFilters" aria-controls="activity-advanced" @click="advancedFilters = !advancedFilters">
+              更多筛选<span v-if="activeExtraCount" class="ex-filter-count" :aria-label="`，已启用 ${activeExtraCount} 项`">{{ activeExtraCount }}</span>
+            </button>
+            <button v-if="hasFilter" class="ex-link activity-filter-clear" aria-label="清除筛选" @click="applyFilter(readFilters())">{{ compact ? '清除' : '清除筛选' }}</button>
           </div>
           <div v-if="applied.placeId" class="ex-row ex-note">
             {{ applied.place || '所选场地' }}
@@ -332,9 +347,9 @@ onBeforeUnmount(() => {
               <span class="ex-tag">{{ status(item) }}</span>
             </div>
             <p><AppIcon name="notice" :size="16" /> {{ formatChinaTime(item.activityTime) }}</p>
-            <p><AppIcon name="location" :size="16" /> {{ [item.place, item.address].filter(Boolean).join(' · ') || [item.city,item.district].filter(Boolean).join(' · ') || '地点待确认' }}</p>
+            <p><AppIcon name="location" :size="16" /> {{ activityAddressLabel(item) || '地点待确认' }}</p>
             <div class="ex-row">
-              <p class="muted">{{ [item.activityType, item.publisherName].filter(Boolean).join(' · ') }} · {{ item.signNum || 0 }}/{{ item.maxNum || '不限' }} 人</p>
+              <p class="muted">{{ [item.activityType, item.publisherName].filter(Boolean).join(' · ') }}{{ item.activityType || item.publisherName ? ' · ' : '' }}{{ item.signNum == null ? '人数待确认' : `${item.signNum} 人已报名` }}{{ item.maxNum ? ` / ${item.maxNum} 人` : '' }}</p>
               <div class="ex-actions">
                 <button v-if="canSignActivity(item, now)" :disabled="!!actionId" @click="changeSign(item,true)">报名</button>
                 <button v-else-if="canCancelSignActivity(item, now)" :disabled="!!actionId" @click="changeSign(item,false)">退出报名</button>
@@ -396,6 +411,10 @@ onBeforeUnmount(() => {
   overscroll-behavior: contain;
   scrollbar-width: thin;
 }
+.activity-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+.activity-toolbar .activity-filter-clear { margin-inline-start: auto; }
+.ex-filter-more { display: contents; }
+.ex-filter-count { color: var(--ex-brand); font-variant-numeric: tabular-nums; font-weight: 700; }
 .ex-filter {
   display: grid;
   grid-template-columns: minmax(0,1fr) minmax(0,.9fr) minmax(0,1.5fr) auto;
@@ -430,9 +449,13 @@ onBeforeUnmount(() => {
     overflow: visible;
   }
 }
-@media (max-width: 660px) {
-  .ex-filter { grid-template-columns: repeat(2,minmax(0,1fr)); }
-  .ex-filter label:last-of-type { grid-column: 1 / -1; }
-  .ex-filter > button { grid-column: 1/-1; }
+@media (max-width: 768px) {
+  .explore-switch { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); width: 100%; padding: 2px; }
+  .ex-filter { grid-template-columns: minmax(0,1fr) max-content; gap: 9px; }
+  .ex-filter > button { grid-column: 2; grid-row: 1; }
+  .ex-filter-more { grid-column: 1 / -1; grid-row: 2; display: grid; grid-template-columns: minmax(0,.75fr) minmax(0,1fr); gap: 9px; }
+  .activity-toolbar .ex-tabs { padding: 2px; gap: 2px; }
+  .activity-toolbar .ex-tabs button, .activity-toolbar .activity-more-filter { padding-inline: 8px; font-size: 14px; }
+  .activity-toolbar .activity-filter-clear { min-width: 44px; }
 }
 </style>

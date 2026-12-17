@@ -7,7 +7,7 @@ import { ACTIVITY_STATUS_LABEL, SIGN_STATUS_LABEL, normalizeActivityStatus } fro
 import { getToken } from '../utils/auth'
 import { canCancelSignActivity, canSignActivity, getActivityStatusLabel, isActivityExpired } from '../utils/activityExpiry'
 import { formatChinaTime, hasDifferentTime } from '../utils/chinaTime'
-import { mapSearchLink } from '../utils/venueRegion'
+import { activityAddressLabel, mapSearchLink } from '../utils/venueRegion'
 import './explore.css'
 
 const route = useRoute()
@@ -66,8 +66,7 @@ const primaryAction = computed(() => {
 })
 
 function displayAddress(item) {
-  const values = [item?.city, item?.district, item?.place, item?.address].filter(Boolean)
-  return values.join(' · ') || '未设置地点'
+  return activityAddressLabel(item) || '未设置地点'
 }
 
 function displayStatus(item) {
@@ -204,72 +203,68 @@ onBeforeUnmount(() => { disposed = true; window.clearInterval(timer) })
     </header>
     <p v-if="loading" class="muted" role="status">正在读取活动…</p>
     <p v-if="error" class="ex-alert" role="alert">{{ error }} <button @click="loadData">重试</button></p>
-    <div v-if="detail && !loading && !error" class="ex-columns">
-      <div class="ex-stack">
-        <section class="ex-panel ex-stack">
-          <div class="ex-row">
-            <span class="ex-tag">{{ displayStatus(detail) }}</span>
-            <span class="muted">{{ [detail.activityType, detail.publisherName].filter(Boolean).join(' · ') }}</span>
-          </div>
-          <h2><AppIcon name="notice" :size="18" /> {{ formatChinaTime(detail.activityTime) }}</h2>
-          <div class="ex-row">
-            <p><AppIcon name="location" :size="18" /> {{ displayAddress(detail) }}</p>
-            <a v-if="mapSearchLink(detail)" class="ex-link" :href="mapSearchLink(detail)" target="_blank" rel="noopener noreferrer">在高德搜索 ↗</a>
-          </div>
-          <p v-if="hasDifferentTime(detail.activityTime, activityIntro, activityContent)" class="ex-note" role="status">
-            说明中提到的时间与登记时间不同，请与发起人确认集合时间。
-          </p>
-          <p v-if="detail.placeId"><RouterLink class="ex-link" :to="`/places/${detail.placeId}`">查看场地详情 ↗</RouterLink></p>
-        </section>
-        <section class="ex-panel ex-stack">
-          <h2>活动说明</h2>
-          <p class="ex-copy">{{ displayIntro || '暂无活动说明' }}</p>
-          <template v-if="hasSeparateContent">
-            <h3>补充信息</h3>
-            <p class="ex-copy">{{ activityContent }}</p>
-          </template>
-          <p v-else-if="!displayIntro" class="muted">发起人未保存单独的完整说明。</p>
-        </section>
-        <section v-if="detail.canReviewAfterEvent || detail.postEventActions?.length" class="ex-panel ex-stack">
-          <h2>活动后续</h2>
-          <div class="ex-actions">
-            <button v-for="action in detail.postEventActions || []" :key="action.key" @click="goPostEventAction(action)">
-              {{ recapLabels[action.key] || '去社区看看' }}
-            </button>
-            <button v-if="!detail.postEventActions?.length" @click="goPostEventAction({key:'WRITE_RECAP_POST'})">写活动复盘</button>
-          </div>
-        </section>
-      </div>
-      <aside class="ex-stack">
-        <section class="ex-panel ex-stack">
-          <div class="ex-row"><h2>参与状态</h2><span>{{ detail.signNum || 0 }} / {{ detail.maxNum || '不限' }} 人</span></div>
-          <p>{{ signStatusText }}</p>
-          <p v-if="!ended && detail.full" class="muted">活动名额已满</p>
-          <p v-else-if="!ended && detail.spotsLeft != null" class="muted">剩余 {{ detail.spotsLeft }} 个名额</p>
-          <button v-if="primaryAction" class="btn-primary" :disabled="actionLoading" @click="handlePrimaryAction">
-            {{ actionLoading ? '处理中…' : actionLabels[primaryAction] }}
+    <div v-if="detail && !loading && !error" class="ex-columns detail-layout">
+      <section class="ex-panel ex-stack detail-facts">
+        <div class="ex-row">
+          <span class="ex-tag">{{ displayStatus(detail) }}</span>
+          <span class="muted">{{ [detail.activityType, detail.publisherName].filter(Boolean).join(' · ') }}</span>
+        </div>
+        <h2><AppIcon name="notice" :size="18" /> {{ formatChinaTime(detail.activityTime) }}</h2>
+        <div class="ex-row">
+          <p><AppIcon name="location" :size="18" /> {{ displayAddress(detail) }}</p>
+          <a v-if="mapSearchLink(detail)" class="ex-link" :href="mapSearchLink(detail)" target="_blank" rel="noopener noreferrer">在高德搜索 ↗</a>
+        </div>
+        <p v-if="hasDifferentTime(detail.activityTime, activityIntro, activityContent)" class="ex-note" role="status">
+          说明中提到的时间与登记时间不同，请与发起人确认集合时间。
+        </p>
+        <p v-if="detail.placeId"><RouterLink class="ex-link" :to="`/places/${detail.placeId}`">查看场地详情 ↗</RouterLink></p>
+      </section>
+      <section class="ex-panel ex-stack detail-participation">
+        <div class="ex-row"><h2>参与状态</h2><span>{{ detail.signNum || 0 }} / {{ detail.maxNum || '不限' }} 人</span></div>
+        <p>{{ signStatusText }}</p>
+        <p v-if="!ended && detail.full" class="muted">活动名额已满</p>
+        <p v-else-if="!ended && detail.spotsLeft != null" class="muted">剩余 {{ detail.spotsLeft }} 个名额</p>
+        <button v-if="primaryAction" class="btn-primary" :disabled="actionLoading" @click="handlePrimaryAction">
+          {{ actionLoading ? '处理中…' : actionLabels[primaryAction] }}
+        </button>
+        <p v-if="actionMessage" class="ex-note" role="status">{{ actionMessage }}</p>
+        <p v-if="actionError" class="ex-alert" role="alert">{{ actionError }}</p>
+      </section>
+      <section class="ex-panel ex-stack detail-copy">
+        <h2>活动说明</h2>
+        <p class="ex-copy">{{ displayIntro || '暂无活动说明' }}</p>
+        <template v-if="hasSeparateContent">
+          <h3>补充信息</h3>
+          <p class="ex-copy">{{ activityContent }}</p>
+        </template>
+        <p v-else-if="!displayIntro" class="muted">发起人未保存单独的完整说明。</p>
+      </section>
+      <section v-if="detail.safetyCompanion" class="ex-panel ex-stack detail-safety">
+        <h2>安全陪伴</h2>
+        <div v-if="isLoggedIn && (detail.canConfirmArrival || detail.canConfirmReturn || detail.arrivalConfirmed === '1' || detail.returnConfirmed === '1')" class="ex-actions">
+          <button v-if="detail.canConfirmArrival" :disabled="actionLoading" @click="confirmSafety('arrival')">我已到达</button>
+          <span v-else-if="detail.arrivalConfirmed === '1'" class="ex-tag">已确认到达</span>
+          <button v-if="detail.canConfirmReturn" :disabled="actionLoading" @click="confirmSafety('return')">我已安全离开</button>
+          <span v-else-if="detail.returnConfirmed === '1'" class="ex-tag">已安全离开</span>
+        </div>
+        <ul>
+          <li>{{ safetyText(detail.safetyCompanion.shareLocationHint, '出发前把集合地点告诉信任的人。') }}</li>
+          <li>{{ safetyText(detail.safetyCompanion.arrivalConfirmationHint, ended ? '离开时记得报平安。' : '到场时记得报平安。') }}</li>
+          <li>{{ safetyText(detail.safetyCompanion.weatherReminder, '先看天气、灯光和路面是否湿滑。') }}</li>
+          <li>{{ safetyText(detail.safetyCompanion.protectiveGearReminder, '带好头盔、护具和饮用水。') }}</li>
+          <li v-if="detail.safetyCompanion.emergencyContactHint">{{ safetyText(detail.safetyCompanion.emergencyContactHint) }}</li>
+        </ul>
+        <p v-if="detail.safetyCompanion.nightSession" class="muted">夜间活动请提前确认返程路线。</p>
+      </section>
+      <section v-if="detail.canReviewAfterEvent || detail.postEventActions?.length" class="ex-panel ex-stack detail-recap">
+        <h2>活动后续</h2>
+        <div class="ex-actions">
+          <button v-for="action in detail.postEventActions || []" :key="action.key" @click="goPostEventAction(action)">
+            {{ recapLabels[action.key] || '去社区看看' }}
           </button>
-          <p v-if="actionMessage" class="ex-note" role="status">{{ actionMessage }}</p>
-          <p v-if="actionError" class="ex-alert" role="alert">{{ actionError }}</p>
-        </section>
-        <section v-if="detail.safetyCompanion" class="ex-panel ex-stack">
-          <h2>安全陪伴</h2>
-          <div v-if="isLoggedIn && (detail.canConfirmArrival || detail.canConfirmReturn || detail.arrivalConfirmed === '1' || detail.returnConfirmed === '1')" class="ex-actions">
-            <button v-if="detail.canConfirmArrival" :disabled="actionLoading" @click="confirmSafety('arrival')">我已到达</button>
-            <span v-else-if="detail.arrivalConfirmed === '1'" class="ex-tag">已确认到达</span>
-            <button v-if="detail.canConfirmReturn" :disabled="actionLoading" @click="confirmSafety('return')">我已安全离开</button>
-            <span v-else-if="detail.returnConfirmed === '1'" class="ex-tag">已安全离开</span>
-          </div>
-          <ul>
-            <li>{{ safetyText(detail.safetyCompanion.shareLocationHint, '出发前把集合地点告诉信任的人。') }}</li>
-            <li>{{ safetyText(detail.safetyCompanion.arrivalConfirmationHint, ended ? '离开时记得报平安。' : '到场时记得报平安。') }}</li>
-            <li>{{ safetyText(detail.safetyCompanion.weatherReminder, '先看天气、灯光和路面是否湿滑。') }}</li>
-            <li>{{ safetyText(detail.safetyCompanion.protectiveGearReminder, '带好头盔、护具和饮用水。') }}</li>
-            <li v-if="detail.safetyCompanion.emergencyContactHint">{{ safetyText(detail.safetyCompanion.emergencyContactHint) }}</li>
-          </ul>
-          <p v-if="detail.safetyCompanion.nightSession" class="muted">夜间活动请提前确认返程路线。</p>
-        </section>
-      </aside>
+          <button v-if="!detail.postEventActions?.length" @click="goPostEventAction({key:'WRITE_RECAP_POST'})">写活动复盘</button>
+        </div>
+      </section>
     </div>
   </div>
 </template>
@@ -278,5 +273,14 @@ onBeforeUnmount(() => { disposed = true; window.clearInterval(timer) })
 .detail-wrap .ex-heading { align-items: start; }
 .detail-wrap .ex-heading > div { flex: 1 1 320px; }
 .detail-wrap .ex-heading h1 { font-size: clamp(28px,3vw,36px); }
+.detail-layout { grid-template-areas: 'facts participation' 'copy safety' 'recap safety'; }
+.detail-facts { grid-area: facts; }
+.detail-participation { grid-area: participation; }
+.detail-copy { grid-area: copy; }
+.detail-safety { grid-area: safety; }
+.detail-recap { grid-area: recap; }
+@media (max-width: 980px) {
+  .detail-layout { grid-template-areas: 'facts' 'participation' 'copy' 'safety' 'recap'; gap: 12px; }
+}
 .detail-wrap ul { display: grid; gap: 8px; padding-left: 21px; }
 </style>
