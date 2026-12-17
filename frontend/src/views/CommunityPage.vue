@@ -10,9 +10,10 @@ import { loadCachedPublic } from '../utils/requestCache'
 import { parseImages } from '../utils/url'
 import { focusContent } from '../utils/pageFocus'
 import { absoluteDate } from '../utils/publicDisplay'
+import { COMMENT_CONTENT_LIMIT } from '../utils/communityComments'
 import './editorial.css'
 import {
-  communityPostLocation, communityQueryPage as queryPage, communityQuerySort as querySort,
+  communityEquipmentId, equipmentKnowledgeLocation, communityPostLocation, communityQueryPage as queryPage, communityQuerySort as querySort,
   communityQueryText as queryText, communityKeyword as normalizeKeyword, communityRefreshVersion, pickCommunityQuery
 } from '../utils/communityNavigation.mjs'
 
@@ -41,19 +42,46 @@ onBeforeUnmount(() => {
   window.removeEventListener(getAuthChangedEventName(), invalidatePostsRead)
 })
 const commentInputs = reactive({})
+const commentPending = reactive({})
+const commentErrors = reactive({})
 const commentMap = reactive({})
 const postUiState = reactive({})
 const keyword = ref(normalizeKeyword(route.query.keyword))
 const keywordDraft = ref(keyword.value)
 const resultsHeading = ref(null)
-const enabledFilters = computed(() => Boolean(selectedCategory.value || keyword.value || selectedSort.value !== 'latest'))
+const selectedEquipmentId = ref(communityEquipmentId(route.query.equipmentId))
+const equipmentTitle = ref('')
+const equipmentStatus = ref('')
+let equipmentRequest = 0
+const enabledFilters = computed(() => Boolean(selectedEquipmentId.value || selectedCategory.value || keyword.value || selectedSort.value !== 'latest'))
 const selectedCategory = ref(queryText(route.query.category))
-const selectedSort = ref(querySort(route.query.sort))
+const selectedSort = ref(effectiveSort(route.query.sort, selectedEquipmentId.value))
 const { options: categoryOptions, metadata: categoryMetadata, legacyOptions, loading: categoriesLoading, error: categoriesError, load: fetchCategories } = usePublicCategories('filter')
 const categoryNotice = ref('')
 const visibleCategory = computed(() => categoryMetadata.value?.aliasMap?.[selectedCategory.value] || selectedCategory.value)
 const groupedCategory = item => item.categoryGroup || categoryGroup(item.category, categoryMetadata.value)
 let listReturn
+
+function effectiveSort(sort, equipmentId) {
+  return equipmentId && querySort(sort) === 'recommended' ? 'latest' : querySort(sort)
+}
+
+watch(selectedEquipmentId, async id => {
+  const request = ++equipmentRequest
+  equipmentTitle.value = ''
+  equipmentStatus.value = id ? 'loading' : ''
+  if (!id) return
+  try {
+    const { equipment } = await api.skateEquipmentDetail(Number(id))
+    if (communityEquipmentId(equipment?.equipmentId) !== id || !equipment.equipmentName) throw new Error()
+    if (!disposed && request === equipmentRequest) {
+      equipmentTitle.value = equipment.equipmentName
+      equipmentStatus.value = 'ready'
+    }
+  } catch {
+    if (!disposed && request === equipmentRequest) equipmentStatus.value = 'unavailable'
+  }
+}, { immediate: true })
 
 function rememberLink(event) {
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
@@ -84,6 +112,7 @@ const sortOptions = [
   { label: '高赞', value: 'likes' },
   { label: '热评', value: 'comments' }
 ]
+const visibleSortOptions = computed(() => selectedEquipmentId.value ? sortOptions.filter(item => item.value !== 'recommended') : sortOptions)
 const isLoggedIn = authPresent
 const totalPages = computed(() => Math.max(1, Math.ceil((total.value || 0) / pageSize)))
 const listSummary = computed(() => {
@@ -107,7 +136,8 @@ function listQuery() {
     category: selectedCategory.value,
     sort: selectedSort.value,
     page: String(page.value),
-    keyword: keyword.value
+    keyword: keyword.value,
+    equipmentId: selectedEquipmentId.value
   })
 }
 
@@ -147,7 +177,7 @@ function updatePostLocally(postId, updater) {
 async function loadPosts() {
   if (disposed) return
   const sequence = ++postsSequence
-  const context = Object.freeze({ category: selectedCategory.value, sort: selectedSort.value, keyword: keyword.value.trim(), page: page.value, token: getToken(), role: getRole() })
+  const context = Object.freeze({ category: selectedCategory.value, sort: selectedSort.value, keyword: keyword.value.trim(), equipmentId: selectedEquipmentId.value, page: page.value, token: getToken(), role: getRole() })
   const current = () => !disposed && sequence === postsSequence && context.token === getToken() && context.role === getRole()
   loading.value = true
   error.value = ''
@@ -169,7 +199,11 @@ async function loadPosts() {
       const start = (context.page - 1) * pageSize
       nextPosts = list.slice(start, start + pageSize)
     } else {
-      const res = await api.posts({ page: context.page, size: pageSize, keyword: context.keyword, category: context.category, sort: context.sort === 'recommended' ? 'hot' : context.sort })
+      const res = await api.posts({
+        page: context.page, size: pageSize, keyword: context.keyword, category: context.category,
+        sort: context.sort === 'recommended' ? 'hot' : context.sort,
+        ...(context.equipmentId ? { equipmentId: Number(context.equipmentId) } : {})
+      })
       if (!current()) return
       nextTotal = Number(res.total || 0)
       nextPosts = res.list || []
@@ -208,7 +242,7 @@ async function changePage(nextPage) {
   await request
   await nextTick()
   const current = listQuery()
-  const sameFilters = route.path === '/community' && ['category', 'sort', 'keyword'].every(key => current[key] === context[key])
+  const sameFilters = route.path === '/community' && ['category', 'sort', 'keyword', 'equipmentId'].every(key => current[key] === context[key])
   if (!disposed && sameFilters && !loading.value &&
       (postsSequence === sequence || (postsSequence === sequence + 1 && page.value === totalPages.value))) {
     focusContent(resultsHeading.value, false)
@@ -220,6 +254,7 @@ async function clearFilters() {
   syncingQuery = true
   selectedCategory.value = ''
   selectedSort.value = 'latest'
+  selectedEquipmentId.value = ''
   keywordDraft.value = keyword.value = ''
   page.value = 1
   syncingQuery = false
@@ -306,9 +341,12 @@ async function toggleComments(postId) {
 
 async function sendComment(postId) {
   if (!getToken()) return goLogin()
-  if (!commentInputs[postId]) return
+  const content = String(commentInputs[postId] || '').trim()
+  if (commentPending[postId] || !content || content.length > COMMENT_CONTENT_LIMIT) return
+  commentPending[postId] = true
+  commentErrors[postId] = ''
   try {
-    await api.createComment(postId, { content: commentInputs[postId], parentId: 0 })
+    await api.createComment(postId, { content, parentId: 0 })
     commentInputs[postId] = ''
     await loadComments(postId)
     updatePostLocally(postId, (item) => ({
@@ -316,7 +354,9 @@ async function sendComment(postId) {
       commentCount: Number(item.commentCount || 0) + 1
     }))
   } catch (e) {
-    showActionError(e, '评论发送失败，请稍后重试')
+    commentErrors[postId] = e?.message || '评论发送失败，请稍后重试。'
+  } finally {
+    commentPending[postId] = false
   }
 }
 
@@ -328,11 +368,12 @@ watch([selectedCategory, selectedSort], async () => {
 }, { flush: 'sync' })
 watch(() => [route.path,route.query], () => {
   if (route.path !== '/community') return
-  const requested=queryText(route.query.category),category=categoryMetadata.value && !knownCategory(requested) ? '' : requested,sort=querySort(route.query.sort),nextPage=queryPage(route.query.page),kw=normalizeKeyword(route.query.keyword)
+  const gear = communityEquipmentId(route.query.equipmentId)
+  const requested=queryText(route.query.category),category=categoryMetadata.value && !knownCategory(requested) ? '' : requested,sort=effectiveSort(route.query.sort, gear),nextPage=queryPage(route.query.page),kw=normalizeKeyword(route.query.keyword)
   const refreshNeeded = seenRefresh !== communityRefreshVersion()
   seenRefresh = communityRefreshVersion()
-  if (!refreshNeeded && category===selectedCategory.value && sort===selectedSort.value && nextPage===page.value && kw===keyword.value) return
-  syncingQuery=true;selectedCategory.value=category;selectedSort.value=sort;page.value=nextPage;keyword.value=kw;keywordDraft.value=kw;syncingQuery=false
+  if (!refreshNeeded && category===selectedCategory.value && sort===selectedSort.value && nextPage===page.value && kw===keyword.value && gear===selectedEquipmentId.value) return
+  syncingQuery=true;selectedCategory.value=category;selectedSort.value=sort;selectedEquipmentId.value=gear;page.value=nextPage;keyword.value=kw;keywordDraft.value=kw;syncingQuery=false
   loadPosts()
 })
 
@@ -354,6 +395,15 @@ onMounted(async () => {
       </button>
     </header>
 
+    <div v-if="selectedEquipmentId" class="equipment-filter ed-surface">
+      <AppIcon name="box" :size="20" />
+      <div>
+        <p class="ed-meta">同款装备讨论</p>
+        <strong>{{ equipmentTitle || '已筛选关联这件装备的帖子' }}</strong>
+        <p v-if="equipmentStatus === 'unavailable'" class="ed-meta">装备资料暂不可用，已有讨论仍可阅读。</p>
+      </div>
+      <RouterLink v-if="equipmentTitle" class="ed-btn ed-quiet" :to="equipmentKnowledgeLocation(selectedEquipmentId)">查看装备</RouterLink>
+    </div>
     <div class="feed-toolbar" aria-label="筛选帖子">
       <form class="search-line" role="search" @submit.prevent="applyKeywordSearch">
         <input v-model="keywordDraft" class="ed-field" aria-label="搜索帖子" maxlength="50" placeholder="搜标题或正文" />
@@ -368,7 +418,7 @@ onMounted(async () => {
         </optgroup>
       </select>
       <select v-model="selectedSort" class="ed-field" aria-label="排序方式">
-        <option v-for="item in sortOptions" :key="item.value" :value="item.value">{{ item.label }}</option>
+        <option v-for="item in visibleSortOptions" :key="item.value" :value="item.value">{{ item.label }}</option>
       </select>
       <p v-if="categoriesLoading" class="ed-meta" role="status">分类加载中…</p>
       <p v-if="categoryNotice" class="ed-meta" role="status">{{ categoryNotice }}</p>
@@ -396,7 +446,8 @@ onMounted(async () => {
         <ContentSkeleton v-if="loading" label="正在加载结果" variant="card" :announce="false" />
         <p v-else-if="error" class="ed-error loading-results" role="alert">{{ error }}</p>
         <div v-else-if="!posts.length" class="empty-state">
-          <p>{{ enabledFilters ? '没有符合条件的帖子。' : '还没有帖子，分享你的第一条练板记录。' }}</p>
+          <p>{{ selectedEquipmentId && !selectedCategory && !keyword ? '还没有板友聊过这件装备。' : enabledFilters ? '没有符合条件的帖子。' : '还没有帖子，分享你的第一条练板记录。' }}</p>
+          <button v-if="selectedEquipmentId && equipmentTitle && !selectedCategory && !keyword" type="button" class="ed-btn ed-primary" @click="goPublish">聊聊这件装备</button>
           <button v-if="enabledFilters" type="button" class="ed-btn ed-quiet" @click="clearFilters">清除筛选并查看全部帖子</button>
         </div>
 
@@ -414,6 +465,7 @@ onMounted(async () => {
                 <span>{{ item.authorName || '匿名滑手' }} · Lv{{ item.authorLevel || 1 }}</span>
                 <time v-if="item.createTime" :datetime="item.createTime" :title="item.createTime.replace('T', ' ').slice(0, 16)">{{ absoluteDate(item.createTime) }}</time>
               </p>
+              <RouterLink v-if="item.equipmentName && equipmentKnowledgeLocation(item.equipmentId)" class="post-gear-link" :to="equipmentKnowledgeLocation(item.equipmentId)"><AppIcon name="box" :size="14" />{{ item.equipmentName }}</RouterLink>
               <p class="post-content">{{ item.content }}</p>
             </div>
 
@@ -440,10 +492,11 @@ onMounted(async () => {
                 </div>
               </div>
               <form v-if="isLoggedIn" class="comment-input-row" @submit.prevent="sendComment(item.postId)">
-                <input v-model="commentInputs[item.postId]" class="ed-field" aria-label="写评论" placeholder="写评论…" />
-                <button type="submit" class="ed-btn ed-primary">发送</button>
+                <input v-model="commentInputs[item.postId]" class="ed-field" aria-label="写评论" placeholder="写评论…" :maxlength="COMMENT_CONTENT_LIMIT" :disabled="commentPending[item.postId]" />
+                <button type="submit" class="ed-btn ed-primary" :disabled="commentPending[item.postId] || !String(commentInputs[item.postId] || '').trim()">{{ commentPending[item.postId] ? '发送中…' : '发送' }}</button>
               </form>
               <RouterLink v-else class="ed-link" to="/login">登录后评论</RouterLink>
+              <p v-if="commentErrors[item.postId]" class="ed-error" role="alert">{{ commentErrors[item.postId] }}</p>
             </div>
           </article>
         </div>
@@ -484,6 +537,10 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.equipment-filter { display: flex; align-items: center; flex-wrap: wrap; gap: 9px 12px; margin-bottom: 14px; padding: 12px 16px; border-radius: 16px; }
+.equipment-filter div { flex: 1 1 140px; min-width: 0; overflow-wrap: anywhere; }
+.equipment-filter p { margin: 0; }
+.post-gear-link { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; min-height: 34px; padding: 3px 7px; border-radius: 7px; background: var(--lg-soft, var(--surface-muted)); color: var(--lg-accent, var(--accent)); font-size: 13px; font-weight: 650; overflow-wrap: anywhere; }
 .community-page { max-width: 1280px; margin-inline: auto; }
 .community-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(230px, 23%); align-items: start; gap: 20px; }
 .no-side-content .community-columns { grid-template-columns: minmax(0, 1fr); }

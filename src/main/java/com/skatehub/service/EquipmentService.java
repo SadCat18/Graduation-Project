@@ -19,6 +19,7 @@ import org.springframework.util.StringUtils;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 @Service
@@ -36,7 +37,7 @@ public class EquipmentService {
                 .distinct().sorted().map(value->Map.of("key",value,"label",value)).toList();
     }
 
-    public PageResult<Map<String, Object>> list(Integer page, Integer size, Long userId, String category, String brand, String priceRange, String suitableLevel) {
+    public PageResult<Map<String, Object>> list(Integer page, Integer size, Long userId, String category, String brand, String priceRange, String suitableLevel, String keyword) {
         int currentPage = InputValidator.page(page);
         int currentSize = InputValidator.size(size);
         var equipmentPage = equipmentRepository.findAll((root, query, builder) -> {
@@ -46,8 +47,15 @@ public class EquipmentService {
             if (StringUtils.hasText(brand)) predicates.add(builder.equal(root.get("brand"), brand.trim()));
             if (StringUtils.hasText(priceRange)) predicates.add(builder.equal(root.get("priceRange"), priceRange.trim()));
             if (StringUtils.hasText(suitableLevel)) predicates.add(builder.equal(root.get("suitableLevel"), suitableLevel.trim()));
+            if (StringUtils.hasText(keyword)) {
+                String term = "%" + keyword.trim().toLowerCase(Locale.ROOT)
+                        .replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
+                predicates.add(builder.or(
+                        builder.like(builder.lower(root.get("equipmentName")), term, '!'),
+                        builder.like(builder.lower(root.get("brand")), term, '!')));
+            }
             return builder.and(predicates.toArray(new Predicate[0]));
-        }, PageRequest.of(currentPage - 1, currentSize, Sort.by(Sort.Direction.DESC, "createTime")));
+        }, PageRequest.of(currentPage - 1, currentSize, Sort.by(Sort.Direction.DESC, "createTime", "equipmentId")));
         return new PageResult<>(equipmentPage.getTotalElements(), equipmentPage.getContent().stream().map(item -> toEquipmentVO(item, userId)).toList());
     }
 

@@ -31,6 +31,9 @@ public class Post {
     @Column(length = 20)
     private String category;
 
+    @Column(name = "equipment_id")
+    private Long equipmentId;
+
     private Integer likeCount = 0;
 
     private Integer collectCount = 0;

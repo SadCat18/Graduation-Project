@@ -1,6 +1,8 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import GearUpdateHistory from '../components/GearUpdateHistory.vue'
+import EquipmentFavorites from '../components/EquipmentFavorites.vue'
 import AppIcon from '../components/AppIcon.vue'
 import GrowthCenterPanel from '../components/growth/GrowthCenterPanel.vue'
 import { api } from '../api'
@@ -60,7 +62,7 @@ function checkOwner() {
 const route = useRoute()
 const router = useRouter()
 const PROFILE_TAB_KEYS = new Set(profileTabs.map(([key]) => key))
-const CONTENT_TAB_KEYS = new Set(['posts', 'collections', 'watchLater', 'activities'])
+const CONTENT_TAB_KEYS = new Set(['posts', 'collections', 'watchLater', 'activities', 'equipment'])
 const SUPPORTED_AVATAR_IMAGE_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp']
 const avatarTypes = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png',
   '.gif': 'image/gif', '.webp': 'image/webp', '.bmp': 'image/bmp' }
@@ -944,9 +946,14 @@ onBeforeUnmount(() => {
           <button :class="{ active: contentTab === 'collections' }" :aria-pressed="contentTab === 'collections'" @click="switchToContentTab('collections')">我的收藏</button>
           <button :class="{ active: contentTab === 'watchLater' }" :aria-pressed="contentTab === 'watchLater'" @click="switchToContentTab('watchLater')">稍后再看</button>
           <button :class="{ active: contentTab === 'activities' }" :aria-pressed="contentTab === 'activities'" @click="switchToContentTab('activities')">我发布的活动</button>
+          <button :class="{ active: contentTab === 'equipment' }" :aria-pressed="contentTab === 'equipment'" @click="switchToContentTab('equipment')">装备收藏</button>
         </div>
 
-        <p v-if="myContentLoading" class="muted">加载中...</p>
+        <template v-if="contentTab === 'equipment'">
+          <EquipmentFavorites />
+          <GearUpdateHistory />
+        </template>
+        <p v-if="myContentLoading && contentTab !== 'equipment'" class="muted">加载中...</p>
 
         <template v-if="!myContentLoading && contentTab === 'posts'">
           <div v-if="!myPosts.length" class="empty-tip">你还没有发布帖子，去社区分享第一个内容吧。</div>
@@ -1106,7 +1113,7 @@ onBeforeUnmount(() => {
             <h3>通知中心</h3>
             <span class="unread-badge">未读 {{ unreadNotificationCount ?? '—' }}</span>
           </div>
-          <p class="muted">这里集中处理你的评论、点赞、活动和系统通知。</p>
+          <p class="muted">评论回复、关注、活动和其他通知都在这里。</p>
           <div class="notify-toolbar">
             <label>阅读状态<select v-model="readFilter" @change="applyNotificationFilter">
               <option value="all">全部</option>
@@ -1118,6 +1125,7 @@ onBeforeUnmount(() => {
               <option value="COMMENT">评论</option>
               <option value="LIKE">点赞</option>
               <option value="ACTIVITY">活动</option>
+              <option value="FOLLOW">关注</option>
               <option value="SYSTEM">系统</option>
             </select></label>
             <button class="btn-soft" :disabled="!unreadNotificationCount || markingAllRead || notificationLoading" @click="markAllRead">{{ unreadNotificationCount ? `全部 ${unreadNotificationCount} 条标为已读` : '全部标为已读' }}</button>

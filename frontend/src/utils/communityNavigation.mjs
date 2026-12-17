@@ -5,17 +5,27 @@ export const communityKeyword = value => communityQueryText(value, 50).trim()
 const validPage = value => typeof value === 'string' && /^\d{1,6}$/.test(value) && Number(value) > 0
 export const communityQueryPage = value => validPage(value) ? Number(value) : 1
 export const communityQuerySort = value => sorts.has(value) ? value : 'latest'
+export const communityEquipmentId = value => {
+  const text = typeof value === 'number' && Number.isSafeInteger(value) ? String(value) : value
+  return typeof text === 'string' && /^[1-9]\d{0,15}$/.test(text) && Number.isSafeInteger(Number(text)) ? text : ''
+}
+export const equipmentKnowledgeLocation = value => {
+  const id = communityEquipmentId(value)
+  return id ? { path: '/skate', query: { tab: 'equipment', equipmentId: id } } : null
+}
 
 export function pickCommunityQuery(query = {}) {
   const category = communityQueryText(query.category)
   const sort = communityQuerySort(query.sort)
   const page = communityQueryPage(query.page)
   const keyword = communityKeyword(query.keyword)
+  const equipmentId = communityEquipmentId(query.equipmentId)
   return {
     ...(category ? { category } : {}),
     ...(sorts.has(query.sort) ? { sort } : {}),
     ...(validPage(query.page) ? { page: String(page) } : {}),
-    ...(keyword ? { keyword } : {})
+    ...(keyword ? { keyword } : {}),
+    ...(equipmentId ? { equipmentId } : {})
   }
 }
 

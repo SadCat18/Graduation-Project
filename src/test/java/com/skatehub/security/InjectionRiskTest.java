@@ -3,8 +3,10 @@ package com.skatehub.security;
 import com.skatehub.dao.CommentRepository;
 import com.skatehub.dao.InteractionRepository;
 import com.skatehub.dao.PostRepository;
+import com.skatehub.dao.SkateEquipmentRepository;
 import com.skatehub.dao.UserRepository;
 import com.skatehub.service.MessageNotifyService;
+import com.skatehub.service.ModerationRuleService;
 import com.skatehub.service.PostService;
 import com.skatehub.service.UserGrowthService;
 import com.skatehub.util.BizException;
@@ -34,15 +36,17 @@ class InjectionRiskTest {
                 postRepository,
                 mock(CommentRepository.class),
                 mock(UserRepository.class),
+                mock(SkateEquipmentRepository.class),
                 mock(InteractionRepository.class),
                 mock(MessageNotifyService.class),
                 mock(UserGrowthService.class),
-                mock(org.springframework.context.ApplicationEventPublisher.class)
+                mock(org.springframework.context.ApplicationEventPublisher.class),
+                new ModerationRuleService()
         );
 
         assertThatThrownBy(() -> postService.list("' OR 1=1 --", null, "latest", 1, 10))
                 .isInstanceOf(BizException.class);
 
-        verify(postRepository, never()).searchPublicPosts(anyString(), any(), anyString(), any());
+        verify(postRepository, never()).searchPublicPosts(anyString(), any(), anyString(), any(), any());
     }
 }

@@ -3,6 +3,7 @@ package com.skatehub.service;
 import com.skatehub.dao.CommentRepository;
 import com.skatehub.dao.InteractionRepository;
 import com.skatehub.dao.PostRepository;
+import com.skatehub.dao.SkateEquipmentRepository;
 import com.skatehub.dao.UserRepository;
 import com.skatehub.event.GrowthActionCompletedEvent;
 import com.skatehub.pojo.Comment;
@@ -12,24 +13,26 @@ import com.skatehub.pojo.User;
 import com.skatehub.pojo.comment.CommentCreateRequest;
 import com.skatehub.pojo.post.PostCreateRequest;
 import com.skatehub.pojo.post.PostUpdateRequest;
+import com.skatehub.pojo.skate.SkateEquipment;
 import com.skatehub.util.BizException;
 import com.skatehub.util.CurrentUser;
 import com.skatehub.util.InputValidator;
 import com.skatehub.util.PageResult;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
 
 @Service
 public class PostService {
@@ -40,16 +43,17 @@ public class PostService {
     private final PostRepository postRepository;
     private final CommentRepository commentRepository;
     private final UserRepository userRepository;
+    private final SkateEquipmentRepository equipmentRepository;
     private final InteractionRepository interactionRepository;
     private final MessageNotifyService messageNotifyService;
     private final UserGrowthService userGrowthService;
     private final ApplicationEventPublisher eventPublisher;
     private final ModerationRuleService moderationRuleService;
 
-    @Autowired
     public PostService(PostRepository postRepository,
                        CommentRepository commentRepository,
                        UserRepository userRepository,
+                       SkateEquipmentRepository equipmentRepository,
                        InteractionRepository interactionRepository,
                        MessageNotifyService messageNotifyService,
                        UserGrowthService userGrowthService,
@@ -58,22 +62,12 @@ public class PostService {
         this.postRepository = postRepository;
         this.commentRepository = commentRepository;
         this.userRepository = userRepository;
+        this.equipmentRepository = equipmentRepository;
         this.interactionRepository = interactionRepository;
         this.messageNotifyService = messageNotifyService;
         this.userGrowthService = userGrowthService;
         this.eventPublisher = eventPublisher;
         this.moderationRuleService = moderationRuleService;
-    }
-
-    public PostService(PostRepository postRepository,
-                       CommentRepository commentRepository,
-                       UserRepository userRepository,
-                       InteractionRepository interactionRepository,
-                       MessageNotifyService messageNotifyService,
-                       UserGrowthService userGrowthService,
-                       ApplicationEventPublisher eventPublisher) {
-        this(postRepository, commentRepository, userRepository, interactionRepository,
-                messageNotifyService, userGrowthService, eventPublisher, new ModerationRuleService());
     }
 
     public Map<String,Object> categories() {
@@ -88,8 +82,13 @@ public class PostService {
     }
 
     public PageResult<Map<String, Object>> list(String keyword, String category, String sort, Integer page, Integer size) {
+        return list(keyword, category, sort, page, size, null);
+    }
+
+    public PageResult<Map<String, Object>> list(String keyword, String category, String sort, Integer page, Integer size, Long equipmentId) {
         int currentPage = InputValidator.page(page);
         int currentSize = InputValidator.size(size);
+        if (equipmentId != null) InputValidator.positiveId(equipmentId, "装备编号");
         String normalizedKeyword = keyword == null ? "" : InputValidator.likeKeyword(keyword, 50, "搜索关键词");
         String normalizedCategory = category == null ? "" : InputValidator.optionalSimpleText(category, 30, "分类");
         String normalizedSort = InputValidator.optionalAllowed(sort, PUBLIC_SORTS, "latest", "排序方式");
@@ -98,16 +97,18 @@ public class PostService {
                 normalizedKeyword,
                 normalizedCategory,
                 normalizedSort,
+                equipmentId,
                 pageRequest
         );
-        List<Map<String, Object>> list = postPage.getContent().stream().map(this::toPostVO).toList();
+        Map<Long, String> equipmentNames = publishedEquipmentNames(postPage.getContent());
+        List<Map<String, Object>> list = postPage.getContent().stream().map(post -> toPostVO(post, equipmentNames)).toList();
         return new PageResult<>(postPage.getTotalElements(), list);
     }
 
     public Map<String, Object> detail(Long postId) {
         InputValidator.positiveId(postId, "帖子ID");
         Post post = getPost(postId);
-        return toPostVO(post);
+        return toPostVO(post, publishedEquipmentNames(List.of(post)));
     }
 
     @Transactional
@@ -120,12 +121,14 @@ public class PostService {
         post.setContent(request.getContent());
         post.setImages(request.getImages());
         post.setCategory(request.getCategory());
+        post.setEquipmentId(attachableEquipment(request.getEquipmentId()));
         Post saved = postRepository.save(post);
         userGrowthService.grantExp(currentUserId, "POST_CREATE", "POST", saved.getPostId(), 20);
         eventPublisher.publishEvent(new GrowthActionCompletedEvent(currentUserId, "POST_CREATE"));
         return saved;
     }
 
+    @Transactional
     public Post update(CurrentUser currentUser, Long postId, PostUpdateRequest request) {
         InputValidator.positiveId(postId, "帖子ID");
         Long currentUserId = requireCurrentUserId(currentUser);
@@ -140,11 +143,32 @@ public class PostService {
         // A historical short or empty body may be kept while correcting a different field.
         moderationRuleService.assertPublishable("POST", request.getTitle(), request.getContent(),
                 Objects.equals(request.getContent(), post.getContent()));
+        if (request.isEquipmentIdSpecified() && !Objects.equals(request.getEquipmentId(), post.getEquipmentId())) {
+            post.setEquipmentId(attachableEquipment(request.getEquipmentId()));
+        }
         post.setTitle(request.getTitle());
         post.setContent(request.getContent());
         post.setImages(request.getImages());
         post.setCategory(request.getCategory());
         return postRepository.save(post);
+    }
+
+    private Long attachableEquipment(Long equipmentId) {
+        if (equipmentId == null) return null;
+        InputValidator.positiveId(equipmentId, "装备编号");
+        return equipmentRepository.findByEquipmentIdAndStatus(equipmentId, "1")
+                .map(SkateEquipment::getEquipmentId)
+                .orElseThrow(() -> new BizException("该装备已下架或不存在，请换一个或移除关联。"));
+    }
+
+    private Map<Long, String> publishedEquipmentNames(List<Post> posts) {
+        List<Long> ids = posts.stream().map(Post::getEquipmentId).filter(Objects::nonNull).distinct().toList();
+        Map<Long, String> names = new HashMap<>();
+        if (!ids.isEmpty()) {
+            equipmentRepository.findAllById(ids).stream().filter(item -> "1".equals(item.getStatus()))
+                    .forEach(item -> names.put(item.getEquipmentId(), item.getEquipmentName()));
+        }
+        return names;
     }
 
     public void delete(CurrentUser currentUser, Long postId, boolean isAdmin) {
@@ -162,45 +186,87 @@ public class PostService {
         InputValidator.positiveId(postId, "帖子ID");
         getPost(postId);
         List<Comment> roots = commentRepository.findByPostIdAndParentIdOrderByCreateTimeAsc(postId, 0L);
-        Map<Long, List<Comment>> repliesByParent = commentRepository.findByPostIdAndParentIdNotOrderByCreateTimeAsc(postId, 0L).stream()
-                .collect(Collectors.groupingBy(Comment::getParentId));
+        List<Comment> replies = commentRepository.findByPostIdAndParentIdNotOrderByCreateTimeAsc(postId, 0L);
+        Map<Long, Comment> rows = new HashMap<>();
+        roots.forEach(comment -> rows.put(comment.getCommentId(), comment));
+        replies.forEach(comment -> rows.put(comment.getCommentId(), comment));
+        Map<Long, List<Comment>> repliesByParent = new HashMap<>();
+        for (Comment reply : replies) {
+            Comment root = threadRoot(reply, postId, rows::get);
+            if (root != null) repliesByParent.computeIfAbsent(root.getCommentId(), ignored -> new ArrayList<>()).add(reply);
+        }
         return roots.stream()
                 .map(comment -> toCommentVO(comment, repliesByParent.getOrDefault(comment.getCommentId(), List.of())))
                 .toList();
     }
 
+    @Transactional
     public Comment addComment(CurrentUser currentUser, Long postId, CommentCreateRequest request) {
         InputValidator.positiveId(postId, "帖子ID");
         Long currentUserId = requireCurrentUserId(currentUser);
         Post post = getPost(postId);
-        Long parentId = request.getParentId() == null ? 0L : request.getParentId();
-        Comment parent = null;
+        if (request.getContent() != null && request.getContent().length() > CommentCreateRequest.MAX_CONTENT_LENGTH) {
+            throw new BizException(CommentCreateRequest.LENGTH_ERROR);
+        }
+        long parentId = request.getParentId() == null ? 0L : request.getParentId();
+        Comment target = null;
+        Comment root = null;
         if (parentId > 0) {
-            parent = commentRepository.findById(parentId).orElseThrow(() -> new BizException("父评论不存在"));
-            if (!postId.equals(parent.getPostId())) {
-                throw new BizException("父评论不属于当前帖子");
+            Comment parent = commentRepository.findById(parentId).orElseThrow(() -> new BizException("父评论不存在"));
+            root = threadRoot(parent, postId, this::findComment);
+            if (root == null) throw new BizException("这条评论已不在当前讨论中。");
+            Long targetId = request.getReplyToCommentId();
+            target = targetId == null || targetId.equals(parent.getCommentId()) ? parent : findComment(targetId);
+            Comment targetRoot = target == parent ? root : threadRoot(target, postId, this::findComment);
+            if (targetRoot == null || !root.getCommentId().equals(targetRoot.getCommentId())
+                    || request.getReplyToUserId() != null && !request.getReplyToUserId().equals(target.getUserId())) {
+                throw new BizException("回复对象已变化，请重新选择要回复的评论。");
             }
+        } else if (request.getReplyToCommentId() != null || request.getReplyToUserId() != null) {
+            throw new BizException("请从要回复的评论发起回复。");
         }
         moderationRuleService.assertPublishable("COMMENT", "评论", request.getContent());
         Comment comment = new Comment();
         comment.setPostId(postId);
         comment.setUserId(currentUserId);
-        comment.setParentId(parentId);
-        if (parent != null) {
-            comment.setReplyToUserId(request.getReplyToUserId() == null ? parent.getUserId() : request.getReplyToUserId());
-        } else {
-            comment.setReplyToUserId(request.getReplyToUserId());
+        comment.setParentId(root == null ? 0L : root.getCommentId());
+        if (target != null) {
+            comment.setReplyToUserId(target.getUserId());
+            comment.setReplyToCommentId(target.getCommentId());
         }
         comment.setContent(request.getContent());
         Comment saved = commentRepository.save(comment);
-        boolean reply = parentId > 0;
+        boolean reply = target != null;
         userGrowthService.grantExp(currentUserId, reply ? "COMMENT_REPLY" : "COMMENT_CREATE", "COMMENT", saved.getCommentId(), reply ? 2 : 3);
-        if (reply && parent != null && !parent.getUserId().equals(currentUserId)) {
-            messageNotifyService.send(parent.getUserId(), "COMMENT", "你的评论收到回复：" + saved.getContent(), "POST", post.getPostId());
-        } else if (!reply && !post.getUserId().equals(currentUserId)) {
-            messageNotifyService.send(post.getUserId(), "COMMENT", "你的帖子收到新评论：" + post.getTitle(), "POST", post.getPostId());
+        Long recipient = reply ? target.getUserId() : post.getUserId();
+        if (!Objects.equals(recipient, currentUserId)) {
+            String summary = reply ? "你的评论收到回复：" + saved.getContent() : "你的帖子收到新评论：" + post.getTitle();
+            messageNotifyService.send(recipient, "COMMENT", notificationExcerpt(summary), "COMMENT", saved.getCommentId());
         }
         return saved;
+    }
+
+    private Comment findComment(Long id) {
+        return commentRepository.findById(id).orElse(null);
+    }
+
+    private Comment threadRoot(Comment comment, Long postId, Function<Long, Comment> lookup) {
+        Set<Long> visited = new HashSet<>();
+        Comment current = comment;
+        while (current != null && postId.equals(current.getPostId()) && visited.add(current.getCommentId())) {
+            Long parentId = current.getParentId();
+            if (parentId == null || parentId == 0) return current;
+            current = lookup.apply(parentId);
+        }
+        return null;
+    }
+
+    private String notificationExcerpt(String value) {
+        int max = 200;
+        if (value.length() <= max) return value;
+        int end = max - 1;
+        if (Character.isHighSurrogate(value.charAt(end - 1))) end--;
+        return value.substring(0, end) + "…";
     }
 
     public Comment commentById(Long commentId) {
@@ -332,7 +398,7 @@ public class PostService {
         return adminMode;
     }
 
-    private Map<String, Object> toPostVO(Post post) {
+    private Map<String, Object> toPostVO(Post post, Map<Long, String> equipmentNames) {
         Map<String, Object> map = new HashMap<>();
         map.put("postId", post.getPostId());
         map.put("userId", post.getUserId());
@@ -340,6 +406,8 @@ public class PostService {
         map.put("content", post.getContent());
         map.put("images", post.getImages());
         map.put("category", post.getCategory());
+        map.put("equipmentId", post.getEquipmentId());
+        map.put("equipmentName", equipmentNames.get(post.getEquipmentId()));
         map.put("categoryGroup",com.skatehub.util.PostCategoryOptions.group(post.getCategory()));
         map.put("likeCount", post.getLikeCount());
         map.put("collectCount", post.getCollectCount());
@@ -369,6 +437,7 @@ public class PostService {
         map.put("userId", comment.getUserId());
         map.put("parentId", comment.getParentId());
         map.put("replyToUserId", comment.getReplyToUserId());
+        map.put("replyToCommentId", comment.getReplyToCommentId());
         map.put("content", comment.getContent());
         map.put("likeCount", comment.getLikeCount() == null ? 0 : comment.getLikeCount());
         map.put("createTime", comment.getCreateTime());

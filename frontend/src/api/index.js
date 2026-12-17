@@ -105,6 +105,8 @@ export const api = {
   favoriteEquipment: (id) => http.post(`/api/skate/equipments/${id}/favorite`),
   unfavoriteEquipment: (id) => http.delete(`/api/skate/equipments/${id}/favorite`),
   equipmentFavorites: () => http.get('/api/user/equipment-favorites'),
+  submitGearUpdate: (data) => http.post('/api/user/gear-updates', data),
+  myGearUpdates: (params) => http.get('/api/user/gear-updates', { params }),
 
   notices: () => http.get('/api/public/notices'),
   bulletins: (params) => http.get('/api/public/bulletins', { params }),

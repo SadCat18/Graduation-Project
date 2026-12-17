@@ -1,3 +1,5 @@
+import { communityEquipmentId } from './communityNavigation.mjs'
+
 export const postFields = ['title', 'category', 'content']
 export const postLimits = { title: 100, category: 20, minContent: 8, content: 20000, images: 1000, polishContent: 10000, imageCount: 9 }
 export const imageAccept = '.jpg,.jpeg,.png,.gif,.webp,.bmp'
@@ -16,7 +18,11 @@ export function canSelectPostImage(file) {
 }
 
 export function postSnapshot(data, images = []) {
-  return { ...Object.fromEntries(postFields.map(field => [field, typeof data[field] === 'string' ? data[field] : ''])), images: [...images] }
+  return {
+    ...Object.fromEntries(postFields.map(field => [field, typeof data[field] === 'string' ? data[field] : ''])),
+    images: [...images],
+    equipmentId: communityEquipmentId(data.equipmentId) || null
+  }
 }
 
 export function cleanPolishResult(source, result, allowedCategories) {

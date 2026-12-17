@@ -8,6 +8,7 @@ import com.skatehub.dao.CommentRepository;
 import com.skatehub.dao.InteractionRepository;
 import com.skatehub.dao.MessageRepository;
 import com.skatehub.dao.PostRepository;
+import com.skatehub.dao.SkateEquipmentRepository;
 import com.skatehub.dao.UserRepository;
 import com.skatehub.dao.VideoRepository;
 import com.skatehub.pojo.Activity;
@@ -17,6 +18,7 @@ import com.skatehub.pojo.Post;
 import com.skatehub.pojo.Video;
 import com.skatehub.service.ActivityService;
 import com.skatehub.service.MessageNotifyService;
+import com.skatehub.service.ModerationRuleService;
 import com.skatehub.service.PostService;
 import com.skatehub.service.UserGrowthService;
 import com.skatehub.service.UserService;
@@ -80,10 +82,12 @@ class DataOwnershipServiceTest {
                 postRepository,
                 commentRepository,
                 userRepository,
+                mock(SkateEquipmentRepository.class),
                 interactionRepository,
                 messageNotifyService,
                 userGrowthService,
-                mock(org.springframework.context.ApplicationEventPublisher.class)
+                mock(org.springframework.context.ApplicationEventPublisher.class),
+                new ModerationRuleService()
         );
         userService = new UserService(
                 userRepository,

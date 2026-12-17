@@ -7,6 +7,7 @@ import com.skatehub.dao.MessageRepository;
 import com.skatehub.dao.PostRepository;
 import com.skatehub.dao.UserRepository;
 import com.skatehub.pojo.Activity;
+import com.skatehub.pojo.Comment;
 import com.skatehub.pojo.Interaction;
 import com.skatehub.pojo.Message;
 import com.skatehub.pojo.Post;
@@ -25,6 +26,7 @@ import org.springframework.stereotype.Service;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -106,7 +108,8 @@ public class UserService {
             list = messageRepository.findByUserIdAndIsReadAndMsgTypeOrderByCreateTimeDesc(currentUser.id(), normalizedReadStatus, normalizedType);
         }
 
-        return list.stream().map(this::toNotificationVO).collect(Collectors.toList());
+        Map<Long, Long> commentPostIds = readableCommentPostIds(list);
+        return list.stream().map(message -> toNotificationVO(message, commentPostIds)).collect(Collectors.toList());
     }
 
     public void readMessage(CurrentUser currentUser, Long messageId) {
@@ -244,7 +247,19 @@ public class UserService {
                 .collect(Collectors.toList());
     }
 
-    private Map<String, Object> toNotificationVO(Message message) {
+    private Map<Long, Long> readableCommentPostIds(List<Message> messages) {
+        var ids = messages.stream().filter(message -> "COMMENT".equals(message.getTargetType()))
+                .map(Message::getTargetId).filter(Objects::nonNull).distinct().toList();
+        if (ids.isEmpty()) return Map.of();
+        var rows = commentRepository.findAllById(ids);
+        if (rows.isEmpty()) return Map.of();
+        var livePosts = postRepository.findAllById(rows.stream().map(Comment::getPostId).distinct().toList())
+                .stream().map(Post::getPostId).collect(Collectors.toSet());
+        return rows.stream().filter(comment -> livePosts.contains(comment.getPostId()))
+                .collect(Collectors.toMap(Comment::getCommentId, Comment::getPostId));
+    }
+
+    private Map<String, Object> toNotificationVO(Message message, Map<Long, Long> commentPostIds) {
         Map<String, Object> map = new HashMap<>();
         map.put("msgId", message.getMsgId());
         map.put("msgType", message.getMsgType());
@@ -254,18 +269,25 @@ public class UserService {
         map.put("createTime", message.getCreateTime());
         map.put("targetType", message.getTargetType());
         map.put("targetId", message.getTargetId());
-        map.put("jumpPath", buildJumpPath(message));
+        map.put("jumpPath", buildJumpPath(message, commentPostIds));
         return map;
     }
 
-    private String buildJumpPath(Message message) {
+    private String buildJumpPath(Message message, Map<Long, Long> commentPostIds) {
         String targetType = message.getTargetType();
         Long targetId = message.getTargetId();
         if ("POST".equals(targetType) && targetId != null) {
             return "/community/post/" + targetId;
         }
+        if ("COMMENT".equals(targetType) && targetId != null) {
+            Long postId = commentPostIds.get(targetId);
+            return postId == null ? null : "/community/post/" + postId + "#comment-" + targetId;
+        }
+        if ("USER".equals(targetType) && targetId != null) {
+            return "/users/" + targetId;
+        }
         if ("ACTIVITY".equals(targetType)) {
-            return "/activities";
+            return targetId == null ? "/activities" : "/activities/" + targetId;
         }
         return null;
     }
@@ -286,7 +308,7 @@ public class UserService {
             return null;
         }
         String value = msgType.trim().toUpperCase();
-        if (!"COMMENT".equals(value) && !"LIKE".equals(value) && !"ACTIVITY".equals(value) && !"SYSTEM".equals(value)) {
+        if (!"COMMENT".equals(value) && !"LIKE".equals(value) && !"ACTIVITY".equals(value) && !"SYSTEM".equals(value) && !"FOLLOW".equals(value)) {
             throw new BizException("消息类型筛选参数不合法");
         }
         return value;
@@ -296,6 +318,7 @@ public class UserService {
         if ("COMMENT".equalsIgnoreCase(msgType)) return "评论";
         if ("LIKE".equalsIgnoreCase(msgType)) return "点赞";
         if ("ACTIVITY".equalsIgnoreCase(msgType)) return "活动";
+        if ("FOLLOW".equalsIgnoreCase(msgType)) return "关注";
         return "系统";
     }
 }

@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import GearCorrectionForm from '../components/GearCorrectionForm.vue'
 import EquipmentTypeArt from '../components/EquipmentTypeArt.vue'
 import AppIcon from '../components/AppIcon.vue'
 import SkateboardSketch from '../components/SkateboardSketch.vue'
@@ -104,6 +105,14 @@ const currentTraining = ref(null)
 const events = ref([])
 const equipments = ref([])
 const equipmentLoading = ref(false), equipmentError = ref('')
+const equipmentPage = ref(1), equipmentTotal = ref(0), equipmentPageSize = 12
+const equipmentDetail = ref(null), gearDetailLoading = ref(false), gearDetailError = ref('')
+const equipmentDetailId = computed(() => positiveId(route.query.equipmentId))
+const showingEquipmentDetail = computed(() => route.query.equipmentId !== undefined)
+let equipmentDetailSequence = 0
+const equipmentListLink = computed(() => ({ path:'/skate', query:{ tab:'equipment' } }))
+const equipmentDetailLink = item => ({ path:'/skate',query:{ tab:'equipment',equipmentId:String(item.equipment.equipmentId) } })
+const isFilteringEquipment = computed(() => !!(equipmentFilter.category || equipmentFilter.suitableLevel || equipmentFilter.keyword))
 let equipmentSequence = 0
 const { options: equipmentCategories, loading: categoriesLoading, error: categoriesError, load: loadCategories } = usePublicCategories('equipment')
 const planLoading = ref(false), planError = ref(''), requestedPlan = ref(null)
@@ -141,7 +150,8 @@ const eventFilter = reactive({
 
 const equipmentFilter = reactive({
   category: '',
-  suitableLevel: ''
+  suitableLevel: '',
+  keyword: ''
 })
 
 const tabs = [
@@ -231,7 +241,7 @@ const historicalEvents = computed(() => events.value.length > 0 && events.value.
 const loginLink = computed(() => ({ path:'/login', query:{ returnTo:route.fullPath } }))
 const hasStoreHomepage = computed(() => equipments.value.some(({ equipment }) =>
   safeSource(equipment.buyUrl) && sourceLinkLabel(equipment.buyUrl) === '站点首页'))
-const equipmentHeading = computed(() => equipmentFilter.category || equipmentFilter.suitableLevel ? '当前筛选没有装备' : '暂无装备资料')
+const equipmentHeading = computed(() => isFilteringEquipment.value ? '当前筛选没有装备' : '暂无装备资料')
 
 function splitTrickName(name) {
   const text = String(name || '').trim()
@@ -279,7 +289,7 @@ async function activateTab(tabKey) {
     tricks: () => Promise.all([loadTricks(), loadVideos()]),
     training: () => Promise.all([loadPlans(), loadCurrentTraining()]),
     events: loadEvents,
-    equipment: () => Promise.all([loadEquipments(), loadCategories()])
+    equipment: () => showingEquipmentDetail.value ? Promise.resolve() : Promise.all([loadEquipments(), loadCategories()])
   }
   error.value = ''
   const pending = loaders[tabKey]()
@@ -374,6 +384,11 @@ async function syncSkateRoute() {
     } else if (plan && selectedPlanDetail.value?.plan?.planId !== plan.planId) {
       await showPlan(plan)
     }
+  }
+  if (tab === 'equipment' && showingEquipmentDetail.value) await loadEquipmentDetail()
+  else {
+    ++equipmentDetailSequence
+    if (tab === 'equipment' && !equipmentListLoaded) await Promise.all([loadEquipments(), loadCategories()])
   }
   await nextTick()
   if (sequence !== routeSequence || route.path !== '/skate') return
@@ -528,7 +543,7 @@ async function loadEvents() {
   finally { if (request === eventsEpoch) eventLoading.value = false }
 }
 function resetEvents() { Object.assign(eventFilter, {city:'', eventType:'', status:''}); loadEvents() }
-function resetEquipment() { Object.assign(equipmentFilter, {category:'', suitableLevel:''}); loadEquipments() }
+function resetEquipment() { Object.assign(equipmentFilter, {category:'', suitableLevel:'', keyword:''}); loadEquipments() }
 function eventStatus(item) { return item.effectiveStatus || item.event.status }
 function selectPlan(plan) {
   if (window.innerWidth <= 850) focusContent(document.getElementById('plan-preview'))
@@ -580,18 +595,44 @@ async function checkinEvent(item) {
   }
 }
 
-async function loadEquipments() {
-  const params = { page: 1, size: 30 }
-  if (equipmentFilter.category) params.category = equipmentFilter.category
-  if (equipmentFilter.suitableLevel) params.suitableLevel = equipmentFilter.suitableLevel
+let equipmentListLoaded = false
+let appliedEquipmentFilters = {}
+async function loadEquipments(page = 1) {
+  if (page === 1) appliedEquipmentFilters = {
+    ...(equipmentFilter.keyword.trim() && { keyword:equipmentFilter.keyword.trim() }),
+    ...(equipmentFilter.category && { category:equipmentFilter.category }),
+    ...(equipmentFilter.suitableLevel && { suitableLevel:equipmentFilter.suitableLevel })
+  }
+  const params = { page, size: equipmentPageSize, ...appliedEquipmentFilters }
   const sequence = ++equipmentSequence
   equipmentLoading.value = true; equipmentError.value = ''
   try {
     const data = await api.skateEquipments(params)
     if (!Array.isArray(data?.list)) throw new Error('装备资料格式不可用')
-    if (sequence === equipmentSequence) equipments.value = data.list
+    if (sequence === equipmentSequence) {
+      equipmentListLoaded = true
+      equipments.value = data.list
+      equipmentTotal.value = Number.isSafeInteger(data.total) ? data.total : data.list.length
+      equipmentPage.value = page
+    }
   } catch (e) { if (sequence === equipmentSequence) equipmentError.value = e?.message || '装备加载失败' }
   finally { if (sequence === equipmentSequence) equipmentLoading.value = false }
+}
+
+async function loadEquipmentDetail() {
+  const sequence = ++equipmentDetailSequence
+  const id = equipmentDetailId.value
+  gearDetailLoading.value = !!id; gearDetailError.value = ''; equipmentDetail.value = null
+  if (!id) { gearDetailError.value = '这个装备链接不正确。'; return }
+  try {
+    const item = await api.skateEquipmentDetail(id)
+    if (Number(item?.equipment?.equipmentId) !== id) throw new Error('装备资料不可用')
+    if (sequence === equipmentDetailSequence && id === equipmentDetailId.value) equipmentDetail.value = item
+  } catch {
+    if (sequence === equipmentDetailSequence) gearDetailError.value = '暂时打不开这件装备，可能已下架。'
+  } finally {
+    if (sequence === equipmentDetailSequence) gearDetailLoading.value = false
+  }
 }
 
 async function loadVideos() {
@@ -649,7 +690,10 @@ async function toggleFavorite(item) {
       const result = await api.favoriteEquipment(item.equipment.equipmentId)
       showSuccess(`收藏成功，经验 +${result?.expAwarded || 0}`)
     }
-    await loadEquipments()
+    const update = row => Number(row.equipment.equipmentId) === Number(item.equipment.equipmentId)
+      ? { ...row, favorited:!item.favorited } : row
+    equipments.value = equipments.value.map(update)
+    if (equipmentDetail.value) equipmentDetail.value = update(equipmentDetail.value)
   } catch (e) {
     error.value = e?.message || '装备收藏失败'
   } finally {
@@ -946,7 +990,33 @@ onMounted(() => {
     </div>
 
     <div v-if="activeTab === 'equipment'" class="stack-panel">
-      <form class="filter-bar" @submit.prevent="loadEquipments">
+      <template v-if="showingEquipmentDetail">
+        <RouterLink :to="equipmentListLink" class="gear-inline-link">← 返回装备库</RouterLink>
+        <ContentSkeleton v-if="gearDetailLoading" label="正在读取装备资料" variant="article" />
+        <p v-else-if="gearDetailError" role="status">{{ gearDetailError }} <button v-if="equipmentDetailId" type="button" @click="loadEquipmentDetail">重试</button></p>
+        <article v-else-if="equipmentDetail" :id="'equipment-' + equipmentDetailId" class="equipment-focus" tabindex="-1">
+          <EquipmentTypeArt :category="equipmentDetail.equipment.category" :name="equipmentDetail.equipment.equipmentName" />
+          <div class="gear-facts">
+            <span class="pill">{{ equipmentDetail.equipment.category }}</span>
+            <h2>{{ equipmentDetail.equipment.equipmentName }}</h2>
+            <p v-if="equipmentDetail.equipment.brand" class="muted">{{ equipmentDetail.equipment.brand }}</p>
+            <p>{{ equipmentDetail.equipment.description }}</p>
+            <p v-if="equipmentDetail.equipment.specParams">{{ guideSpecText(equipmentDetail.equipment.specParams) }}</p>
+            <p class="muted">{{ equipmentDetail.equipment.priceRange ? '资料参考价：' + equipmentDetail.equipment.priceRange + ' 元（非实时）' : '暂无价格资料' }}</p>
+            <div class="action-row">
+              <button type="button" :disabled="actionLoading" :aria-pressed="!!equipmentDetail.favorited" @click="toggleFavorite(equipmentDetail)">{{ equipmentDetail.favorited ? '取消收藏' : '收藏装备' }}</button>
+              <RouterLink :to="{path:'/community',query:{equipmentId:String(equipmentDetailId)}}" class="external-link">看同款讨论</RouterLink>
+              <RouterLink :to="{path:'/community/publish',query:{equipmentId:String(equipmentDetailId)}}" class="external-link">问问滑友</RouterLink>
+              <a v-if="safeSource(equipmentDetail.equipment.referenceUrl)" :href="safeSource(equipmentDetail.equipment.referenceUrl)" target="_blank" rel="noopener noreferrer" class="external-link">规格资料来源<template v-if="equipmentDetail.equipment.referenceObservedDate"> · {{ equipmentDetail.equipment.referenceObservedDate }}</template></a>
+              <a v-if="safeSource(equipmentDetail.equipment.buyUrl)" :href="safeSource(equipmentDetail.equipment.buyUrl)" target="_blank" rel="noopener noreferrer" class="external-link">{{ sourceLinkLabel(equipmentDetail.equipment.buyUrl) }}</a>
+            </div>
+          </div>
+          <GearCorrectionForm :key="equipmentDetailId" :equipment-id="equipmentDetailId" :name="equipmentDetail.equipment.equipmentName" :return-to="route.fullPath" />
+        </article>
+      </template>
+      <template v-else>
+      <form class="filter-bar" @submit.prevent="loadEquipments()">
+        <input type="search" v-model="equipmentFilter.keyword" aria-label="搜索品牌或型号" placeholder="搜索品牌或型号" maxlength="80">
         <select v-model="equipmentFilter.category" aria-label="装备分类">
           <option value="">全部分类</option>
           <option v-for="item in equipmentCategories" :key="item.key" :value="item.key">{{ item.label }}</option>
@@ -958,14 +1028,14 @@ onMounted(() => {
           <option value="进阶">进阶标签</option>
         </select>
         <button type="submit">筛选装备</button>
-        <button v-if="equipmentFilter.category || equipmentFilter.suitableLevel" type="button" @click="resetEquipment">清除筛选</button>
+        <button v-if="isFilteringEquipment" type="button" @click="resetEquipment">清除筛选</button>
       </form>
 
       <ContentSkeleton v-if="equipmentLoading || categoriesLoading" :label="equipmentLoading ? '正在更新装备' : '正在更新分类'" variant="card" :count="equipmentLoading ? 3 : 1" />
-      <p v-if="equipmentError" role="alert">装备加载失败：{{ equipmentError }} <button type="button" @click="loadEquipments">重试装备</button></p>
+      <p v-if="equipmentError" role="alert">装备加载失败：{{ equipmentError }} <button type="button" @click="loadEquipments()">重试装备</button></p>
       <p v-if="categoriesError" role="alert">装备分类加载失败：{{ categoriesError }} <button type="button" @click="loadCategories">重试装备分类</button></p>
       <div v-if="!loading && !equipmentLoading && !equipmentError && !equipments.length" class="equipment-empty" role="status">
-        <h3>{{ equipmentHeading }}</h3><p v-if="equipmentFilter.category || equipmentFilter.suitableLevel">换个分类或水平试试。</p>
+        <h3>{{ equipmentHeading }}</h3><p v-if="isFilteringEquipment">换个分类或水平试试。</p>
       </div>
       <p v-if="!equipmentLoading && !equipmentError && equipments.length" class="gear-note muted">插图仅作示意，参考价不是实时售价。<template v-if="hasStoreHomepage">站点首页<span id="store-homepage-note">无商品报价</span>。</template></p>
       <div v-if="!equipmentLoading && !equipmentError" class="card-grid gear-list">
@@ -973,7 +1043,7 @@ onMounted(() => {
           <EquipmentTypeArt :category="item.equipment.category" :name="item.equipment.equipmentName" />
           <div>
             <span class="pill">{{ item.equipment.category }}<template v-if="item.equipment.suitableLevel"> · {{ item.equipment.suitableLevel }}</template></span>
-            <h3>{{ item.equipment.equipmentName }}</h3>
+            <h3><RouterLink :to="equipmentDetailLink(item)">{{ item.equipment.equipmentName }}</RouterLink></h3>
             <p class="gear-price">{{ item.equipment.priceRange ? '参考价 ' + item.equipment.priceRange + ' 元' : '暂无参考价' }}</p>
             <p>{{ item.equipment.description }}</p>
             <p v-if="item.equipment.specParams" class="muted">{{ guideSpecText(item.equipment.specParams) }}</p>
@@ -989,6 +1059,13 @@ onMounted(() => {
           </div>
         </article>
       </div>
+      <nav v-if="!equipmentLoading && !equipmentError && equipmentTotal > equipmentPageSize" aria-label="装备列表分页" class="gear-pager">
+        <button type="button" :disabled="equipmentPage <= 1" @click="loadEquipments(equipmentPage - 1)">上一页</button>
+        <span>{{ equipmentPage }} / {{ Math.ceil(equipmentTotal / equipmentPageSize) }}</span>
+        <button type="button" :disabled="equipmentPage * equipmentPageSize >= equipmentTotal" @click="loadEquipments(equipmentPage + 1)">下一页</button>
+      </nav>
+      <GearCorrectionForm :return-to="route.fullPath" />
+      </template>
     </div>
     </template>
     </template>
@@ -1070,6 +1147,16 @@ onMounted(() => {
 .feature-card p{margin:6px 0;line-height:23px}
 .pill{display:inline-flex;width:fit-content;padding:4px 8px;border-radius:18px;color:var(--lg-accent,#217261);background:var(--lg-soft,#edf5ee);font-size:13px;line-height:20px;margin-bottom:6px}
 .gear-list{grid-template-columns:repeat(2,minmax(0,1fr))}
+.equipment-focus{display:grid;grid-template-columns:minmax(110px,175px) minmax(0,1fr);gap:20px;align-items:start;padding:clamp(12px,3vw,24px);border:1px solid var(--lg-border);border-radius:18px}
+.equipment-focus :deep(.gear-correction){grid-column:1/-1}
+.gear-facts{display:grid;gap:9px;min-width:0;overflow-wrap:anywhere}
+.gear-facts h2,.gear-facts p{margin:0}
+.gear-facts h2{font-size:clamp(22px,3vw,32px);line-height:1.22}
+.gear-facts .pill{justify-self:start}
+.gear-inline-link{display:inline-flex;align-items:center;min-height:44px;justify-self:start}
+.gear-pager{display:flex;align-items:center;justify-content:center;gap:14px}
+.gear-pager button,.gear-facts button{min-height:44px}
+@media(max-width:500px){.equipment-focus{grid-template-columns:minmax(0,1fr);gap:12px}.equipment-focus :deep(.equipment-type-art){max-width:170px}}
 .equipment-card{display:grid;grid-template-columns:86px minmax(0,1fr);align-items:start;padding:10px;column-gap:8px}
 .equipment-card :deep(.equipment-type-art){padding:6px 3px;background:var(--lg-soft,#edf5ee);color:var(--lg-muted,#536862);border-radius:12px}
 .equipment-card :deep(svg){height:52px}

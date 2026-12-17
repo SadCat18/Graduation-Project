@@ -23,6 +23,7 @@ public interface PostRepository extends JpaRepository<Post, Long> {
             SELECT p.*
             FROM tb_post p
             WHERE (:allCategories = true OR p.category IN (:categories) OR (:uncategorized = true AND (p.category IS NULL OR trim(p.category) = '')))
+              AND (:equipmentId IS NULL OR p.equipment_id = :equipmentId)
               AND (:keyword IS NULL OR :keyword = ''
                    OR LOWER(p.title) LIKE :keyword ESCAPE '!'
                    OR LOWER(p.content) LIKE :keyword ESCAPE '!')
@@ -38,6 +39,7 @@ public interface PostRepository extends JpaRepository<Post, Long> {
                     SELECT COUNT(1)
                     FROM tb_post p
                     WHERE (:allCategories = true OR p.category IN (:categories) OR (:uncategorized = true AND (p.category IS NULL OR trim(p.category) = '')))
+                      AND (:equipmentId IS NULL OR p.equipment_id = :equipmentId)
                       AND (:keyword IS NULL OR :keyword = ''
                            OR LOWER(p.title) LIKE :keyword ESCAPE '!'
                            OR LOWER(p.content) LIKE :keyword ESCAPE '!')
@@ -47,14 +49,19 @@ public interface PostRepository extends JpaRepository<Post, Long> {
                                  @Param("categories") List<String> categories,
                                  @Param("allCategories") boolean allCategories,
                                  @Param("uncategorized") boolean uncategorized,
+                                 @Param("equipmentId") Long equipmentId,
                                  @Param("sort") String sort,
                                  Pageable pageable);
 
     default Page<Post> searchPublicPosts(String keyword,String category,String sort,Pageable pageable) {
+        return searchPublicPosts(keyword, category, sort, null, pageable);
+    }
+
+    default Page<Post> searchPublicPosts(String keyword, String category, String sort, Long equipmentId, Pageable pageable) {
         boolean all=category==null||category.isBlank();
         List<String> expanded=com.skatehub.util.PostCategoryOptions.expand(category,all?List.of():findPublicCategories());
         return searchPublicPostsByCategories(keyword,expanded.isEmpty()?List.of(""):expanded,all,
-            com.skatehub.util.PostCategoryOptions.FALLBACK.equals(category),sort,pageable);
+            com.skatehub.util.PostCategoryOptions.FALLBACK.equals(category), equipmentId, sort,pageable);
     }
 
     @Query(value = """

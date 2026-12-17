@@ -26,6 +26,9 @@ public class Comment {
 
     private Long replyToUserId;
 
+    @Column(name = "reply_to_comment_id")
+    private Long replyToCommentId;
+
     @Column(nullable = false, length = 500)
     private String content;
 

@@ -35,7 +35,7 @@ for (const width of [390, 1280]) {
     await page.setViewportSize({ width, height: 820 })
     const { reads, writes, errors } = await setup(page)
     await page.goto('/')
-    await page.getByRole('link', { name: '查看练习步骤' }).click()
+    await page.getByRole('link', { name: '练习脚刹' }).click()
     await expect(page.getByRole('heading', { name: '刹车控制' })).toBeInViewport()
     await expect(page.locator('#action-record')).toContainText('Foot Brake')
     await expect(page.locator('.trick-scroll [aria-pressed=true]')).toContainText('Foot Brake')

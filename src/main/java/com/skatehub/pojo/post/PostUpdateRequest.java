@@ -1,6 +1,9 @@
 package com.skatehub.pojo.post;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonSetter;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
 
@@ -19,4 +22,17 @@ public class PostUpdateRequest {
 
     @Size(max = 20, message = "分类长度不能超过 20")
     private String category;
+
+    @Positive(message = "装备编号必须为正数")
+    private Long equipmentId;
+
+    @JsonIgnore
+    private boolean equipmentIdSpecified;
+
+    // Older clients omit this field. Only an explicit null removes a link.
+    @JsonSetter("equipmentId")
+    public void setEquipmentId(Long equipmentId) {
+        this.equipmentId = equipmentId;
+        this.equipmentIdSpecified = true;
+    }
 }

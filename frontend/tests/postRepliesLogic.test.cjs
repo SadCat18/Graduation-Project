@@ -5,7 +5,7 @@ const path = require('path')
 const sourcePath = path.resolve(__dirname, '../src/utils/communityComments.js')
 assert.ok(fs.existsSync(sourcePath), 'community comment logic module exists')
 
-const source = fs.readFileSync(sourcePath, 'utf8').replace(/export function /g, 'function ')
+const source = fs.readFileSync(sourcePath, 'utf8').replace(/\bexport (?=(?:const|function)\b)/g, '')
 const { normalizeCommentThreads } = new Function(`${source}; return { normalizeCommentThreads };`)()
 
 const result = normalizeCommentThreads([

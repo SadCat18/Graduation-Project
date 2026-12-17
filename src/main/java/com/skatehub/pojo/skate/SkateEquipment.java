@@ -4,6 +4,7 @@ import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.Setter;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 @Getter
@@ -42,6 +43,11 @@ public class SkateEquipment {
 
     @Column(length = 255)
     private String buyUrl;
+
+    @Column(length = 1024)
+    private String referenceUrl;
+
+    private LocalDate referenceObservedDate;
 
     @Column(length = 1)
     private String status = "1";
