@@ -21,6 +21,7 @@ async function fixtures(page, fail = false, role = 'USER') {
       '/api/public/users/43': { userId: 43, username: '练习者', level: 1, postCount: 0, followerCount: 0, followingCount: 0 },
       '/api/public/users/42/posts': { list: [{ postId: 81, title: '第一次落稳了', category: '技巧交流' }], total: 1 },
       '/api/public/users/43/posts': { list: [], total: 0 },
+      '/api/public/posts/81': { postId: 81, title: '第一次落稳了', content: '第一次平稳落板的记录。', category: '技巧交流' },
       '/api/user/dashboard': { postCount: 2, activityCount: 1, unreadMsgCount: 3 },
       '/api/user/notifications': [
         { msgId: 4, msgTypeLabel: '活动通知', content: '已确认你的周末练习报名。', isRead: '0' },
@@ -59,9 +60,15 @@ test('personal overview consolidates level and opens editable settings, saved co
   await page.getByRole('link', { name: '查看公开主页' }).click()
   await expect(page).toHaveURL(/\/users\/42$/)
   await expect(page.getByRole('link', { name: '编辑资料' })).toHaveAttribute('href', '/profile?tab=settings')
-  await expect(page.getByRole('link', { name: '第一次落稳了' })).toHaveAttribute('href','/community/post/81')
+  const publicPost = page.getByRole('link', { name: '第一次落稳了' })
+  await expect(publicPost).toHaveAttribute('href', '/community/post/81?source=public-user&user=42')
   await expect(page.getByLabel('在线')).toHaveCount(0)
   await page.screenshot({ path: info.outputPath('public-profile-light.png'), animations: 'disabled' })
+  await publicPost.click()
+  await expect(page.getByRole('heading', { name: '第一次落稳了', level: 1 })).toBeVisible()
+  await page.getByRole('button', { name: '返回板友主页' }).click()
+  await expect(page).toHaveURL(/\/users\/42$/)
+  await expect(publicPost).toBeVisible()
 })
 
 test('dark mode shows real loading failures rather than zeros, and profile fits a phone', async ({ page }, info) => {
@@ -71,11 +78,24 @@ test('dark mode shows real loading failures rather than zeros, and profile fits 
   await expect(page.getByRole('status')).toContainText('活动或统计暂时没加载成功')
   await expect(page.getByRole('button', { name: '未读通知 —' })).toBeVisible()
   await page.getByRole('button', { name: '深色模式' }).click()
-  await expect(page.locator('.identity-card')).toHaveCSS('color', 'rgb(238, 243, 250)')
+  await expect(page.locator('.app-shell')).toHaveAttribute('data-color-mode', 'dark')
+  const contrast = await page.locator('.identity-card').evaluate(el => {
+    const css = getComputedStyle(el)
+    const luminance = value => value.match(/\d+(?:\.\d+)?/g).slice(0, 3).reduce((sum, channel, i) => {
+      const v = Number(channel) / 255
+      return sum + (v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4) * [.2126, .7152, .0722][i]
+    }, 0)
+    const fg = luminance(css.color)
+    const bg = luminance(css.backgroundColor)
+    return { ratio: (fg + .05) / (bg + .05), opaque: css.backgroundColor.startsWith('rgb(') }
+  })
+  expect(contrast.opaque).toBe(true)
+  expect(contrast.ratio).toBeGreaterThanOrEqual(4.5)
   await noOverflow(page)
   await page.goto('/users/43')
   await expect(page.getByRole('heading', { name: '练习者' })).toBeVisible()
-  await expect(page.getByText('TA 还没有发布帖子。')).toBeVisible()
+  await expect(page.getByText('这位滑友还没有发布帖子。')).toBeVisible()
+  await expect(page.getByRole('link', { name: '去帖子广场' })).toHaveAttribute('href', '/community')
   await expect(page.getByText('街式滑板', { exact: true })).toHaveCount(0)
   await noOverflow(page)
   await page.screenshot({ path: info.outputPath('public-profile-dark-mobile.png'), animations: 'disabled' })
@@ -312,6 +332,7 @@ for (const admin of [false, true]) for (const wide of [false, true]) {
       const settings = !admin && !wide
       await page.goto(settings ? '/profile?tab=settings' : '/profile')
       const open = page.getByRole('button', { name: settings ? '选择本地头像' : '更换头像' })
+      const bio = page.getByRole('textbox', { name: '个人简介（公开）', exact: true })
       const picker = page.getByRole('dialog', { name: '更换头像' })
       const choose = async (album, files) => {
         if (!await picker.isVisible()) await open.tap()
@@ -321,7 +342,7 @@ for (const admin of [false, true]) for (const wide of [false, true]) {
         const [chooser] = await Promise.all([page.waitForEvent('filechooser'), input.tap()])
         await chooser.setFiles(files)
       }
-      if (settings) await page.getByPlaceholder('个人简介').fill('尚未提交')
+      if (settings) await bio.fill('尚未提交')
       await open.tap()
       await expect(picker).toBeVisible()
       await page.screenshot({ path: info.outputPath('picker.png') })
@@ -362,7 +383,7 @@ for (const admin of [false, true]) for (const wide of [false, true]) {
       await expect(page.locator('.identity-avatar img')).toHaveAttribute('src', photo)
       if (settings) {
         expect(profile.bio).toBe(sample.bio)
-        await expect(page.getByPlaceholder('个人简介')).toHaveValue('尚未提交')
+        await expect(bio).toHaveValue('尚未提交')
       }
       await expect(page.getByText(/JPEG.*PNG.*从文件选/)).toHaveCount(0)
       await noOverflow(page)

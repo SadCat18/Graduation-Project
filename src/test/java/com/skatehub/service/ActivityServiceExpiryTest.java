@@ -16,8 +16,10 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
 
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.Optional;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.when;
 
@@ -36,7 +38,7 @@ class ActivityServiceExpiryTest {
 
     @Test
     void signRejectsExpiredActivityEvenWhenStatusIsSignupOpen() {
-        Activity activity = approvedActivity(10L, LocalDateTime.now().minusHours(1));
+        Activity activity = approvedActivity(10L, LocalDateTime.now(ZoneId.of("Asia/Shanghai")).minusHours(1));
         when(activityRepository.findById(10L)).thenReturn(Optional.of(activity));
 
         assertThatThrownBy(() -> activityService.sign(currentUser(), 10L))
@@ -45,11 +47,24 @@ class ActivityServiceExpiryTest {
 
     @Test
     void cancelMySignRejectsExpiredActivityEvenWhenStatusIsSignupOpen() {
-        Activity activity = approvedActivity(10L, LocalDateTime.now().minusHours(1));
+        Activity activity = approvedActivity(10L, LocalDateTime.now(ZoneId.of("Asia/Shanghai")).minusHours(1));
         when(activityRepository.findById(10L)).thenReturn(Optional.of(activity));
 
         assertThatThrownBy(() -> activityService.cancelMySign(currentUser(), 10L))
                 .isInstanceOf(BizException.class);
+    }
+
+    @Test
+    void expiredDetailDoesNotAdvertiseSignupOrModifyOriginalStatus() {
+        Activity activity = approvedActivity(12L, LocalDateTime.now(ZoneId.of("Asia/Shanghai")).minusMinutes(1));
+        when(activityRepository.findById(12L)).thenReturn(Optional.of(activity));
+
+        assertThat(activityService.publicDetail(12L, 9L))
+                .containsEntry("activityStatus", ActivityStatus.ENDED)
+                .containsEntry("canJoin", false)
+                .containsEntry("canCancelSign", false)
+                .containsEntry("activityTime", activity.getActivityTime());
+        assertThat(activity.getActivityStatus()).isEqualTo(ActivityStatus.SIGNUP_OPEN);
     }
 
     private Activity approvedActivity(Long activityId, LocalDateTime activityTime) {

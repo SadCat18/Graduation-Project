@@ -1,6 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { getRole, getToken } from '../utils/auth'
-import { safeBoardReturn } from '../board/state'
+import { safeLoginReturn } from '../utils/loginReturn'
 import { cancelPageFocus, focusRoute } from '../utils/pageFocus'
 
 const LoginPage = () => import(/* webpackChunkName: "view-login" */ '../views/LoginPage.vue')
@@ -59,14 +59,18 @@ const router = createRouter({
   scrollBehavior: focusRoute
 })
 
-router.beforeEach((to) => {
+router.beforeEach((to, from) => {
   cancelPageFocus()
   const token = getToken()
   if ((to.path === '/login' || to.path === '/register') && token) {
     return '/'
   }
+  if (['/login', '/register'].includes(to.path) && !to.query.returnTo && !from.meta.requiresAuth) {
+    const returnTo = safeLoginReturn(from.fullPath)
+    if (returnTo) return { path: to.path, query: { returnTo } }
+  }
   if (to.meta.requiresAuth && !token) {
-    const returnTo = safeBoardReturn(to.path)
+    const returnTo = safeLoginReturn(to.fullPath)
     if (returnTo) return { path: '/login', query: { returnTo } }
     return '/login'
   }
@@ -74,6 +78,29 @@ router.beforeEach((to) => {
     return '/login'
   }
   return true
+})
+
+const pageTitles = {
+  '/': '首页', '/login': '登录', '/register': '注册',
+  '/community': '帖子广场', '/community/post/:id': '帖子详情', '/community/publish': '发布帖子',
+  '/bulletins': '社区快讯', '/bulletins/:id': '快讯详情', '/bulletins/publish': '发布快讯',
+  '/activities': '同城约板', '/activities/publish': '发布活动', '/activities/:id': '活动详情',
+  '/news/:id': '滑板资讯', '/places/:id': '场地详情', '/videos/:id': '视频教学',
+  '/training-guidance': '我的训练指导', '/ai-coach': 'AI 滑板老师',
+  '/board-assistant': '选板助手', '/profile/board-plans': '我的选板方案',
+  '/profile': '个人中心', '/users/:id': '板友主页', '/messages': '私信', '/messages/:conversationId': '私信对话',
+  '/admin': '后台管理', '/admin/training-guidance': '训练指导管理'
+}
+
+router.afterEach((to, from, failure) => {
+  if (failure) return
+  const key = to.matched[0]?.path
+  const tab = { training: '训练计划', events: '赛事活动', equipment: '装备知识' }
+  const section = { '#site-notices': '平台公告', '#skate-news': '滑板资讯', '#home-bulletins': '社区快讯' }
+  let title = pageTitles[key] || 'SkateHub'
+  if (key === '/') title = section[to.hash] || title
+  if (key === '/skate') title = Object.hasOwn(tab, to.query.tab) ? tab[to.query.tab] : '学习路径及动作库'
+  document.title = title + '｜滑板知识网站'
 })
 
 export default router

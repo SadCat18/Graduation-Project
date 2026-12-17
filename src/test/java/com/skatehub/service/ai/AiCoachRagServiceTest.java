@@ -177,4 +177,23 @@ class AiCoachRagServiceTest {
 
         assertThat(context.chunks()).hasSize(5);
     }
+
+    @Test
+    void footBrakeUsesExactLessonBeforeGenericBeginnerMatchWithoutPromisingPlayback() {
+        Video brake = new Video();
+        brake.setVideoId(2L);
+        brake.setTitle("AI 老师：脚刹和低速控板");
+        brake.setIntro("低速下逐步刹停。");
+        brake.setUrl("https://www.bilibili.com");
+        Video ollie = new Video();
+        ollie.setVideoId(1L);
+        ollie.setTitle("Ollie 新手入门");
+        ollie.setIntro("跳跃和落地练习。");
+        when(videoRepository.findAllByOrderByCreateTimeDesc()).thenReturn(List.of(ollie, brake));
+
+        AiCoachRagContext context = service.retrieve("平地新手想练脚刹，不练跳跃，请推荐一条站内内容。");
+
+        assertThat(context.chunks().get(0).routePath()).isEqualTo("/videos/2");
+        assertThat(context.promptText()).contains("脚刹和低速控板", "这是课程文字介绍，当前没有可用的播放源");
+    }
 }

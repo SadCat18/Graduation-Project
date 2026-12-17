@@ -117,8 +117,13 @@ test('captures the populated desktop private-message design', async ({ page }) =
 
   await waitForImages(page)
   const layoutBox = await page.locator('.messages-layout').boundingBox()
+  const railBox = await page.getByRole('complementary', { name: '私信会话列表' }).boundingBox()
   const composerBox = await page.locator('.composer').boundingBox()
-  expect(layoutBox.width).toBeGreaterThan(1400)
+  expect(layoutBox.width).toBeGreaterThanOrEqual(1200)
+  expect(layoutBox.width).toBeLessThanOrEqual(1300)
+  expect(Math.abs(layoutBox.x * 2 + layoutBox.width - page.viewportSize().width)).toBeLessThanOrEqual(2)
+  expect(railBox.width).toBeGreaterThanOrEqual(300)
+  expect(railBox.width).toBeLessThanOrEqual(344)
   expect(composerBox.y + composerBox.height).toBeLessThanOrEqual(layoutBox.y + layoutBox.height + 1)
   await page.screenshot({
     path: path.resolve(__dirname, '../../design-qa-assets/messages-desktop-1440x1024.png'),

@@ -4,6 +4,7 @@ import router from './router'
 import './styles.css'
 import './street.css'
 import './dark.css'
+import './liquid.css'
 
 if (process.env.NODE_ENV === 'development') {
   window.addEventListener('error', (event) => {

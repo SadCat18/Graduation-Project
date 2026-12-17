@@ -564,21 +564,32 @@ onBeforeUnmount(() => {
   width: 100%;
   min-width: 0;
   padding: 7px;
-  border: 1px solid rgba(22, 26, 29, 0.2);
+  border: 1px solid var(--lg-border, var(--line));
   border-radius: 12px;
-  background: rgba(var(--night-paper-rgb, 255, 255, 255), 0.72);
+  background: var(--lg-soft, var(--surface-muted));
 }
 
 .growth-subnav button {
   min-height: 38px;
-  border: 1px solid rgba(22, 26, 29, 0.2);
-  background: #fffdf7;
+  border: 1px solid var(--lg-input-border, var(--line-strong));
+  color: var(--lg-text, var(--text));
+  background: var(--lg-surface, var(--surface));
+}
+
+.growth-subnav button:not([aria-current="page"]):hover {
+  color: var(--lg-text, var(--text));
+  background: var(--lg-tone, var(--surface-muted));
 }
 
 .growth-subnav button[aria-current="page"] {
-  color: #fff;
-  background: var(--ink);
-  border-color: var(--ink);
+  color: var(--lg-on-primary, #fff);
+  background: var(--lg-primary, var(--primary));
+  border-color: var(--lg-input-border, var(--line-strong));
+}
+
+.growth-subnav button:focus-visible {
+  outline: 2px solid var(--lg-focus, var(--accent));
+  outline-offset: 2px;
 }
 
 .growth-view-host,

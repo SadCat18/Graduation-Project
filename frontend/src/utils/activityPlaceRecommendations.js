@@ -10,8 +10,8 @@ function toTimestamp(value) {
 
 function activityMatchesPlace(activity, place) {
   if (!activity || !place) return false
-  if (activity.placeId && place.placeId && Number(activity.placeId) === Number(place.placeId)) {
-    return true
+  if (activity.placeId && place.placeId) {
+    return Number(activity.placeId) === Number(place.placeId)
   }
 
   const placeName = cleanText(place.name)
@@ -47,7 +47,7 @@ function buildRecommendReason(place, relatedCount, latestActivity) {
   const reviewCount = (localReviewSummary(place)?.count ?? 0)
 
   if (relatedCount > 0) {
-    return `有 ${relatedCount} 个近期活动`
+    return `有 ${relatedCount} 个相关活动`
   }
   if (score >= 4.5) {
     return `评分 ${score.toFixed(1)}`

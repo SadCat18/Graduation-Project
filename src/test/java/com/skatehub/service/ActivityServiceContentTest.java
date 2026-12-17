@@ -19,6 +19,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
 
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -49,7 +50,7 @@ class ActivityServiceContentTest {
         request.setActivityDesc("毕业前在学校里轻松约滑，留个纪念。");
         request.setActivityType("街式");
         request.setPlace("成都锦城学院");
-        request.setActivityTime(LocalDateTime.now().plusDays(1));
+        request.setActivityTime(LocalDateTime.now(ZoneId.of("Asia/Shanghai")).plusDays(1));
         request.setMaxNum(6);
         when(activityRepository.save(any(Activity.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
@@ -87,7 +88,7 @@ class ActivityServiceContentTest {
 
     @Test
     void publicDetailWithUserReturnsCheckinActionForApprovedSign() {
-        Activity activity = approvedActivity(11L, LocalDateTime.now().plusHours(2));
+        Activity activity = approvedActivity(11L, LocalDateTime.now(ZoneId.of("Asia/Shanghai")).plusHours(2));
         ActivitySign sign = sign(ActivitySignStatus.APPROVED, "0");
         when(activityRepository.findById(11L)).thenReturn(Optional.of(activity));
         when(activitySignRepository.findByActivityIdAndUserId(11L, 9L)).thenReturn(Optional.of(sign));
@@ -103,7 +104,7 @@ class ActivityServiceContentTest {
 
     @Test
     void publicDetailWithCheckedInExpiredActivityReturnsReviewAction() {
-        Activity activity = approvedActivity(12L, LocalDateTime.now().minusHours(2));
+        Activity activity = approvedActivity(12L, LocalDateTime.now(ZoneId.of("Asia/Shanghai")).minusHours(2));
         activity.setActivityStatus(ActivityStatus.ENDED);
         activity.setStatus(ActivityStatus.ENDED);
         ActivitySign sign = sign(ActivitySignStatus.APPROVED, "1");

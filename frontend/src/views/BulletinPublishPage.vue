@@ -1,76 +1,124 @@
-﻿<script setup>
-import { computed, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
+<script setup>
+import { computed, nextTick, reactive, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { api } from '../api'
-import { useCommunityDraft } from '../utils/communityDraft'
-import { normalizeMediaUrl } from '../utils/url'
+import AppIcon from '../components/AppIcon.vue'
 import { BULLETIN_TYPES } from '../constants/bulletin'
+import { getRole } from '../utils/auth'
+import { bulletinFields, bulletinIntro, prepareBulletin } from '../utils/bulletinSubmission'
+import { useCommunityDraft } from '../utils/communityDraft'
+import { useEditorialBack } from '../utils/editorialNavigation'
+import { notify } from '../utils/toast'
+import './editorial.css'
 
-const router = useRouter()
-const form = reactive({ title: '', bulletinType: BULLETIN_TYPES[0], content: '', imageUrls: '' })
-const finishDraft = useCommunityDraft('bulletin', form, ['title', 'bulletinType', 'content'])
-const fileInputRef = ref(null)
+const route = useRoute()
+const { label, goBack } = useEditorialBack('publish')
+const form = reactive({
+  title: '', bulletinType: BULLETIN_TYPES[0], content: '', imageUrls: '',
+  region: '', start: '', end: '', deadline: ''
+})
+const finishDraft = useCommunityDraft('bulletin', form, ['title', 'bulletinType', 'content', 'region', 'start', 'end', 'deadline'])
+const eventFields = computed(() => bulletinFields(form.bulletinType))
+const intro = computed(() => bulletinIntro(form))
+const result = computed(() => prepareBulletin(form))
+const attempted = ref(false)
+const errors = computed(() => attempted.value ? result.value.errors : {})
+const fileInput = ref(null)
+const links = ref('')
+const preview = computed(() => form.imageUrls ? form.imageUrls.split(',') : [])
 const uploading = ref(false)
 const submitting = ref(false)
-const error = ref('')
+const sent = ref(false)
+const imageError = ref('')
+const submitError = ref('')
+const advanced = ref(null)
 
-function parseImages(raw) {
-  if (!raw) return []
-  return String(raw).split(',').map(item => normalizeMediaUrl(item.trim())).filter(Boolean)
+function addImages(urls) {
+  const next = [...new Set([...preview.value, ...urls])].join(',')
+  if (next.length > 4000) {
+    imageError.value = '图片地址总长度超过 4000 字符，请减少图片数量。'
+    return false
+  }
+  form.imageUrls = next
+  imageError.value = ''
+  return true
 }
-
-const imagePreviewList = computed(() => parseImages(form.imageUrls))
 
 function removeImage(index) {
-  const arr = parseImages(form.imageUrls)
-  arr.splice(index, 1)
-  form.imageUrls = arr.join(',')
+  form.imageUrls = preview.value.filter((_, i) => i !== index).join(',')
+  imageError.value = ''
 }
 
-function triggerSelect() {
-  fileInputRef.value?.click()
+function addLinks() {
+  const urls = links.value.split(',').map(item => item.trim()).filter(Boolean)
+  const valid = urls.length && urls.every(value => {
+    try {
+      const url = new URL(value)
+      return ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password
+    } catch {
+      return false
+    }
+  })
+  if (!valid) {
+    imageError.value = '请填写以 https:// 或 http:// 开头的完整图片链接。'
+    return false
+  }
+  if (!addImages(urls)) return false
+  links.value = ''
+  return true
 }
 
 async function uploadImage(event) {
-  const file = (event.target.files || [])[0]
-  if (!file) return
-  if (!file.type.startsWith('image/')) {
-    error.value = '请选择图片文件。'
+  const file = event.target.files?.[0]
+  event.target.value = ''
+  if (!file || uploading.value || submitting.value) return
+  imageError.value = ''
+  if (!file.type.startsWith('image/') || !/\.(jpe?g|png|gif|webp|bmp)$/i.test(file.name)) {
+    imageError.value = '请选择 JPG、PNG、GIF、WebP 或 BMP 图片。'
+    return
+  }
+  if (!file.size || file.size > 10 * 1024 * 1024) {
+    imageError.value = '图片不能为空，且不能超过 10 MB。'
     return
   }
   uploading.value = true
-  error.value = ''
   try {
-    const imageUrl = await api.uploadPostImage(file)
-    const current = parseImages(form.imageUrls)
-    current.push(imageUrl)
-    form.imageUrls = current.join(',')
+    const url = await api.uploadPostImage(file)
+    if (!url) throw new Error()
+    addImages([url])
+  } catch {
+    imageError.value = '图片未上传，请检查文件后重试。'
   } finally {
     uploading.value = false
-    if (fileInputRef.value) fileInputRef.value.value = ''
   }
 }
 
+async function focusError(key) {
+  await nextTick()
+  const field = document.getElementById('bulletin-' + key)
+  field?.focus({ preventScroll: true })
+  field?.scrollIntoView?.({ block: 'center' })
+}
+
 async function submit() {
-  if (!form.title.trim()) {
-    error.value = '请填写标题。'
-    return
+  if (submitting.value || sent.value || uploading.value) return
+  submitError.value = ''
+  attempted.value = true
+  const first = Object.keys(errors.value)[0]
+  if (first) return focusError(first)
+  if (links.value.trim() && !addLinks()) {
+    advanced.value.open = true
+    return focusError('links')
   }
-  if (!form.bulletinType.trim()) {
-    error.value = '请选择类型。'
-    return
-  }
-  if (!form.content.trim()) {
-    error.value = '请填写内容。'
-    return
-  }
-  error.value = ''
   submitting.value = true
   try {
-    await api.createBulletin(form)
+    await api.createBulletin(result.value.payload)
+    sent.value = true
     finishDraft()
-    alert('提交审核成功，待管理员审核通过后展示。')
-    router.push('/bulletins')
+    notify('快讯已提交，审核通过后展示。', 'success')
+    if (route.path === '/bulletins/publish') goBack()
+  } catch (err) {
+    submitError.value = err?.message || '快讯未提交，请稍后重试。'
   } finally {
     submitting.value = false
   }
@@ -78,145 +126,123 @@ async function submit() {
 </script>
 
 <template>
-  <div class="card publish-wrap">
-    <h3>发布社区快讯</h3>
-    <p class="muted">支持本地上传图片或填写图片 URL（多个地址用英文逗号分隔）。</p>
-
-    <div class="publish-step" :style="{ '--motion-index': 0 }">
-      <label>标题</label>
-      <input v-model="form.title" placeholder="例如：周末街式赛报名开启" />
+  <section class="editorial bulletin-editor">
+    <div class="ed-toolbar">
+      <button class="ed-back" type="button" :disabled="submitting" @click="goBack"><AppIcon name="arrow-left" />{{ label }}</button>
     </div>
+    <form class="ed-surface compose" novalidate @submit.prevent="submit">
+      <header>
+        <h1>发布社区快讯</h1>
+        <p class="ed-hint">投稿需要快讯发布权限，审核通过后才会公开。</p>
+      </header>
 
-    <div class="publish-step" :style="{ '--motion-index': 1 }">
-      <label>类型</label>
-      <select v-model="form.bulletinType">
-        <option v-for="item in BULLETIN_TYPES" :key="item" :value="item">{{ item }}</option>
-      </select>
-    </div>
+      <fieldset :disabled="submitting || sent">
+        <div class="field">
+          <label for="bulletin-title">标题</label>
+          <input id="bulletin-title" v-model="form.title" class="ed-field" maxlength="100" required
+            placeholder="例如：东郊滑板场周六开放时间调整" :aria-invalid="!!errors.title"
+            :aria-describedby="errors.title ? 'title-error' : undefined" />
+          <p v-if="errors.title" id="title-error" class="ed-error" role="alert">{{ errors.title }}</p>
+        </div>
 
-    <div class="publish-step" :style="{ '--motion-index': 2 }">
-      <label>内容</label>
-      <textarea v-model="form.content" rows="8" placeholder="请输入完整快讯内容" />
-    </div>
+        <div class="field">
+          <label for="bulletin-bulletinType">快讯类型</label>
+          <select id="bulletin-bulletinType" v-model="form.bulletinType" class="ed-field" required
+            :aria-invalid="!!errors.bulletinType" :aria-describedby="errors.bulletinType ? 'type-error' : undefined">
+            <option v-for="type in BULLETIN_TYPES" :key="type" :value="type">
+              {{ type === '官方公告' && getRole() !== 'ADMIN' ? '公告投稿（需审核）' : type }}
+            </option>
+          </select>
+          <p v-if="errors.bulletinType" id="type-error" class="ed-error" role="alert">{{ errors.bulletinType }}</p>
+        </div>
 
-    <div class="publish-step" :style="{ '--motion-index': 3 }">
-      <label>图片 URL</label>
-      <input v-model="form.imageUrls" placeholder="https://a.jpg,https://b.jpg" />
-    </div>
+        <section v-if="eventFields.length" class="event-fields" aria-label="时间和地区">
+          <div v-for="field in eventFields" :key="field.key" class="field">
+            <label :for="'bulletin-' + field.key">{{ field.label }}{{ field.required ? '' : '（选填）' }}</label>
+            <input :id="'bulletin-' + field.key" v-model="form[field.key]" class="ed-field" :type="field.type"
+              :required="field.required" :placeholder="field.key === 'region' ? '城市和区县，如成都市成华区' : undefined"
+              :maxlength="field.key === 'region' ? 80 : undefined"
+              :aria-invalid="!!errors[field.key]" :aria-describedby="errors[field.key] ? field.key + '-error' : undefined" />
+            <p v-if="errors[field.key]" :id="field.key + '-error'" class="ed-error" role="alert">{{ errors[field.key] }}</p>
+          </div>
+          <p class="ed-hint event-hint">这些信息会写入正文开头，随快讯一起送审。</p>
+        </section>
 
-    <input ref="fileInputRef" type="file" class="hidden" accept="image/*" @change="uploadImage" />
-    <div class="inline action-row publish-step" :style="{ '--motion-index': 4 }">
-      <button class="btn-soft" type="button" :disabled="uploading" @click="triggerSelect">{{ uploading ? '上传中...' : '本地上传图片' }}</button>
-      <span v-if="error" class="error">{{ error }}</span>
-    </div>
+        <div class="field">
+          <div class="field-head">
+            <label for="bulletin-content">快讯内容</label>
+            <span class="ed-meta">{{ result.payload.content.length }} / 5000</span>
+          </div>
+          <p v-if="intro" id="intro-preview" class="intro-preview ed-hint">{{ intro }}</p>
+          <textarea id="bulletin-content" v-model="form.content" class="ed-field" rows="6" maxlength="5000" required
+            placeholder="写清具体安排、参加方式和注意事项。" :aria-invalid="!!errors.content"
+            :aria-describedby="errors.content ? 'content-error' : intro ? 'intro-preview' : undefined" />
+          <p v-if="errors.content" id="content-error" class="ed-error" role="alert">{{ errors.content }}</p>
+        </div>
 
-    <div v-if="imagePreviewList.length" class="preview-grid publish-step" :style="{ '--motion-index': 5 }">
-      <div v-for="(img, index) in imagePreviewList" :key="img" class="preview-item">
-        <img :src="img" alt="预览图" />
-        <button class="btn-danger mini-remove" type="button" @click="removeImage(index)">移除</button>
+        <div class="field">
+          <div class="upload-actions">
+            <input ref="fileInput" type="file" hidden aria-label="选择本地图片" accept=".jpg,.jpeg,.png,.gif,.webp,.bmp" @change="uploadImage" />
+            <button class="ed-btn" type="button" :disabled="uploading" @click="fileInput?.click()">
+              <AppIcon name="image" />{{ uploading ? '正在上传…' : '添加图片（选填）' }}
+            </button>
+            <span class="ed-meta">JPG、PNG、GIF、WebP、BMP，单张不超过 10 MB</span>
+          </div>
+          <div v-if="preview.length" class="thumbnails">
+            <div v-for="(img, index) in preview" :key="img">
+              <img :src="img" :alt="'图片预览 ' + (index + 1)" referrerpolicy="no-referrer" />
+              <button class="ed-btn" type="button" :aria-label="'移除第 ' + (index + 1) + ' 张图片'" @click="removeImage(index)">移除</button>
+            </div>
+          </div>
+          <details ref="advanced">
+            <summary>使用图片链接</summary>
+            <label for="bulletin-links" class="ed-hint">图片链接（多个用英文逗号分隔）</label>
+            <div class="link-row">
+              <input id="bulletin-links" v-model="links" class="ed-field" inputmode="url" placeholder="https://"
+                @input="imageError = ''" @keydown.enter.prevent="addLinks" />
+              <button type="button" class="ed-btn" :disabled="!links.trim() || uploading" @click="addLinks">添加链接</button>
+            </div>
+          </details>
+          <p v-if="imageError" class="ed-error" role="alert">{{ imageError }}</p>
+        </div>
+      </fieldset>
+      <p v-if="submitError" class="ed-error" role="alert">{{ submitError }}</p>
+      <div class="submit-actions">
+        <button class="ed-btn ed-primary" type="submit" :disabled="submitting || uploading || sent">
+          {{ sent ? '已提交审核' : submitting ? '提交中…' : '提交审核' }}
+        </button>
       </div>
-    </div>
-
-    <div class="inline action-row publish-step" :style="{ '--motion-index': 6 }">
-      <button
-        class="btn-primary submit-motion-btn"
-        :class="{ 'is-working': submitting }"
-        :disabled="submitting"
-        @click="submit"
-      >
-        {{ submitting ? '提交中...' : '提交审核' }}
-      </button>
-      <button class="btn-soft" @click="$router.push('/bulletins')">返回列表</button>
-    </div>
-  </div>
+    </form>
+  </section>
 </template>
 
 <style scoped>
-.publish-wrap {
-  padding: 20px;
-  display: grid;
-  gap: 14px;
-  border-radius: 20px;
-  background: radial-gradient(circle at top right, rgba(15, 118, 110, 0.08), transparent 32%),
-    linear-gradient(180deg, rgba(var(--night-paper-rgb, 255, 255, 255), 0.99), rgba(var(--night-muted-rgb, 248, 250, 252), 0.96));
+.bulletin-editor { max-width: 780px; margin-inline: auto; }
+.bulletin-editor .compose { padding: clamp(18px, 3vw, 34px); }
+.compose h1 { font-size: clamp(26px, 2.6vw, 32px); margin-bottom: 7px; }
+.compose, .compose fieldset { display: grid; gap: 22px; }
+.compose fieldset { min-width: 0; border: none; padding: 0; margin: 0; }
+.field { display: grid; align-content: start; gap: 7px; min-width: 0; }
+.field-head, .upload-actions, .link-row, .submit-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
 }
-
-.publish-wrap h3,
-.publish-wrap p {
-  margin-top: 0;
-}
-
-.publish-step {
-  display: grid;
-  gap: 8px;
-}
-
-.publish-step input,
-.publish-step select,
-.publish-step textarea {
-  min-height: 44px;
-  border-radius: 12px;
-}
-
-.publish-step textarea {
-  min-height: 150px;
-}
-
-.hidden {
-  display: none;
-}
-
-.action-row {
-  margin-top: 8px;
-}
-
-.preview-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-  gap: 10px;
-  margin-top: 10px;
-}
-
-.preview-item {
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 6px;
-  background: var(--night-surface, #fff);
-}
-
-.preview-item img {
-  width: 100%;
-  height: 100px;
-  object-fit: cover;
-  border-radius: 8px;
-  border: 1px solid var(--line);
-  display: block;
-}
-
-.mini-remove {
-  margin-top: 6px;
-  width: 100%;
-  min-height: 30px;
-}
-
-@media (max-width: 768px) {
-  .publish-wrap {
-    padding: 14px;
-  }
-
-  .action-row {
-    align-items: stretch;
-  }
-
-  .action-row button {
-    flex: 1 1 100%;
-    min-height: 42px;
-  }
-}
-
-@media (max-width: 480px) {
-  .preview-grid {
-    grid-template-columns: 1fr 1fr;
-  }
+.field > label, .field-head label { font-size: 15px; font-weight: 650; }
+.event-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.event-hint { grid-column: 1 / -1; }
+.intro-preview { padding: 12px 16px; border-radius: 12px; background: var(--ed-soft); white-space: pre-line; }
+.upload-actions { justify-content: start; flex-wrap: wrap; }
+.thumbnails { display: flex; flex-wrap: wrap; gap: 12px; }
+.thumbnails img { display: block; width: 98px; height: 80px; object-fit: cover; border-radius: 12px; }
+.thumbnails button { color: var(--danger); width: 100%; border-color: transparent; }
+summary { cursor: pointer; font-size: 14px; font-weight: 600; color: var(--ed-accent); padding-block: 11px; }
+.link-row { margin-top: 6px; }
+.submit-actions { padding-top: 20px; justify-content: end; border-top: 1px solid var(--ed-line); }
+.submit-actions .ed-primary { min-width: 124px; }
+@media (max-width: 600px) {
+  .event-fields { grid-template-columns: 1fr; }
+  .submit-actions .ed-primary { width: 100%; }
 }
 </style>

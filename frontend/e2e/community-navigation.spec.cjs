@@ -41,7 +41,7 @@ function currentQuery(page) {
 test('detail and explicit back preserve the desktop list filters and page', async ({ page }) => {
   await setup(page)
   await page.goto(listUrl + '&unknown=discard')
-  await page.getByRole('button', { name: '查看详情' }).click()
+  await page.getByRole('link', { name: oldPost.title, exact: true }).click()
   await expect(page).toHaveURL(/\/community\/post\/10\?/)
   expect(currentQuery(page)).toEqual(filters)
   await page.getByRole('button', { name: '返回帖子列表' }).click()

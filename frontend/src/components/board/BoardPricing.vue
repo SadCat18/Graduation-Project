@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import { publicAssumption, referenceBudgetLowerBound } from '../../board/presentation'
 import BoardChecks from './BoardChecks.vue'
 import { isReference, labelState, money, optionLabel, priceLabel, reasonLabel, referenceNotice, safeSource, sourceDate } from '../../board/state'
-const props = defineProps({ evaluation: { type: Object, required: true }, sources: { type: Boolean, default: true }, budgetCents: Number })
+const props = defineProps({ evaluation: { type: Object, required: true }, sources: { type: Boolean, default: true }, budgetCents: Number, compact: Boolean })
 const referenceExcess = computed(() => referenceBudgetLowerBound(props.evaluation, props.budgetCents))
 </script>
 <template>
@@ -11,10 +11,11 @@ const referenceExcess = computed(() => referenceBudgetLowerBound(props.evaluatio
     <p><strong>{{ priceLabel(evaluation) }} {{ money(evaluation.totalCents == null ? evaluation.knownSubtotalCents : evaluation.totalCents) }}</strong></p>
     <p v-if="evaluation.totalCents == null">完整总价未知；资料不足，不能判断完整预算。</p>
     <p v-if="referenceExcess != null" class="board-error" role="status">按当前参考明细，已知部分至少超预算{{ (referenceExcess / 100).toFixed(2) }}元</p>
-    <template v-if="sources">
+    <component :is="compact ? 'details' : 'div'" v-if="sources" class="gear-evidence">
+      <summary v-if="compact">{{ evaluation.missing?.length ? `${evaluation.missing.length} 项待补 · ` : '' }}查看检查依据</summary>
       <p v-for="(missing,i) in evaluation.missing || []" :key="`missing-${i}`">资料缺口：{{ reasonLabel(missing, isReference(evaluation)) }}</p>
       <BoardChecks :checks="evaluation.checks || []" />
-    </template>
+    </component>
     <template v-if="isReference(evaluation)">
       <p class="muted">{{ referenceNotice }}</p>
       <details v-if="evaluation.priceAssumptions?.length"><summary>参考估价假设</summary><ul><li v-for="(assumption,i) in evaluation.priceAssumptions" :key="i">{{ publicAssumption(assumption, evaluation.items || []) }}</li></ul></details>

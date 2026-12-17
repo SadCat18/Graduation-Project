@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
-import { regionOptions } from './regions'
+import { cityDirectory, regionOptions } from './regions'
 import regions from '../../public/regions/china-area-5.0.1.json'
 import { localReviewSummary, reviewScoreText, reviewCountText } from './localReviews'
 import { buildActivityPlaceRecommendations } from './activityPlaceRecommendations'
@@ -38,6 +38,15 @@ describe('pinned region snapshot: actual names and independent failure semantics
   fetch.mockResolvedValueOnce({ok:false});await expect(regionOptions('province')).rejects.toThrow('加载失败')
   fetch.mockResolvedValueOnce(response({}));await expect(regionOptions('province')).rejects.toThrow('格式')
   await expect(regionOptions('district','四川省','北京市')).rejects.toThrow('城市资料不可用')
+ })
+ it('rejects corrupt city and district tables without poisoning the next directory retry',async()=>{
+  for(const broken of [{86:[]},{86:{}},{...regions,510000:null},{...regions,510100:[]},{...regions,510100:{510107:''}}]){
+   fetch.mockResolvedValueOnce(response(broken))
+   await expect(cityDirectory()).rejects.toThrow('格式')
+  }
+  const result=await cityDirectory()
+  expect(result.find(row=>row.city==='成都市').districts).toContain('武侯区')
+  expect(result.find(row=>row.city==='仙桃市').districts).toEqual([])
  })
  it('times out independently of SDK and can retry',async()=>{
   vi.useFakeTimers();fetch.mockImplementationOnce(()=>new Promise(()=>{}))

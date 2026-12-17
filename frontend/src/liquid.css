@@ -1,0 +1,127 @@
+/* The translucent layer belongs to floating tools, not to reading surfaces.
+   Keep the public palette on the shell; native dialogs inherit these tokens. */
+.app-shell {
+  --lg-bg: #f3f5f0;
+  --lg-surface: #fff;
+  --lg-soft: #eef1ec;
+  --lg-tone: #e1ebe2;
+  --lg-text: #172420;
+  --lg-muted: #4b6056;
+  --lg-border: #d8e0d8;
+  --lg-input-border: #809188;
+  --lg-coal: #102c27;
+  --lg-accent: #175f52;
+  --lg-primary: #cce785;
+  --lg-on-primary: #142319;
+  --lg-glass: #f5faf1b8;
+  --lg-glow: #e0eddb;
+  --lg-edge: #ffffffd9;
+  --lg-focus: #166153;
+  --lg-shadow: 0 7px 22px #10291e18, inset 0 1px 0 var(--lg-edge);
+  --lg-filter: blur(20px) saturate(150%);
+  --lg-width: min(1280px, 100% - clamp(32px, 5.625vw, 80px));
+}
+.app-shell[data-color-mode="dark"] {
+  --lg-bg: #121b18;
+  --lg-surface: #1b2722;
+  --lg-soft: #22312b;
+  --lg-tone: #273d32;
+  --lg-text: #eff5eb;
+  --lg-muted: #b3c6b6;
+  --lg-border: #374c42;
+  --lg-input-border: #72877b;
+  --lg-coal: #10261e;
+  --lg-accent: #ace0c3;
+  --lg-on-primary: #132219;
+  --lg-glass: #202e27d9;
+  --lg-glow: #293e34;
+  --lg-edge: #566b60;
+  --lg-focus: #aef0c9;
+  --lg-shadow: 0 8px 25px #0003, inset 0 1px 0 #ffffff29;
+}
+.app-shell[data-solid="on"] {
+  --lg-glass: var(--lg-surface);
+  --lg-filter: none;
+  --lg-edge: var(--lg-border);
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .app-shell[data-color-mode] { --lg-glass: var(--lg-surface); --lg-edge: var(--lg-border); }
+}
+.app-shell .lg-glass {
+  border: 1px solid var(--lg-edge);
+  background: var(--lg-glass);
+  box-shadow: var(--lg-shadow);
+  -webkit-backdrop-filter: var(--lg-filter);
+  backdrop-filter: var(--lg-filter);
+}
+.app-shell.street-shell {
+  --bg: var(--lg-bg);
+  --bg-soft: var(--lg-soft);
+  --surface: var(--lg-surface);
+  --surface-muted: var(--lg-soft);
+  --text: var(--lg-text);
+  --text-soft: var(--lg-muted);
+  --text-muted: var(--lg-muted);
+  --line: var(--lg-border);
+  --line-strong: var(--lg-input-border);
+  --accent: var(--lg-accent);
+  --accent-lime: var(--lg-primary);
+  --primary: #144f42;
+  --primary-soft: #0f4235;
+  --street-ink: var(--lg-coal);
+  --street-tint: var(--lg-tone);
+  --theme-nav-current: var(--lg-tone);
+  --theme-inset: var(--lg-soft);
+  --theme-input: var(--lg-surface);
+  --theme-tint-line: var(--lg-border);
+  --glass-bg: var(--lg-surface);
+  --glass-bg-strong: var(--lg-surface);
+  --glass-border: var(--line);
+  --glass-shadow: none;
+  --radius-sm: 12px;
+  --radius-md: 16px;
+  --radius-lg: 24px;
+  --shadow-sm: none;
+  font: 16px/1.625 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei UI", "Noto Sans CJK SC", sans-serif;
+  color: var(--lg-text);
+  background: radial-gradient(ellipse 67% 620px at 25% 0%, var(--lg-glow), transparent 70%), var(--lg-bg);
+}
+.app-shell.street-shell[data-color-mode="dark"] {
+  --primary: #226353;
+  --primary-soft: #2b7664;
+  --night-paper-rgb: 27, 39, 34;
+  --night-muted-rgb: 34, 49, 43;
+}
+.street-shell .main-container:not(.main-container-wide, .main-container-messages) {
+  width: var(--lg-width);
+  max-width: 1280px;
+  padding: 0 0 48px;
+}
+.street-shell :where(a, button, summary, input, textarea, select) {
+  scroll-margin-top: 98px;
+  -webkit-tap-highlight-color: transparent;
+}
+.street-shell :is(time, .price) { font-variant-numeric: tabular-nums; }
+.street-shell :where(a, button, summary, input, textarea, select):focus-visible {
+  outline: 3px solid var(--lg-focus);
+  outline-offset: 3px;
+}
+.street-shell :where(button, a) { touch-action: manipulation; }
+.street-shell :where(button)::before { display: none; }
+.street-shell button:is(:hover, :active):not(:disabled) { transform: none; box-shadow: none; }
+.street-shell :where(input, textarea)::placeholder { color: var(--lg-muted); }
+.street-shell .main-container :where(.btn-primary, .btn-soft) {
+  min-height: 44px;
+  border-radius: 12px;
+}
+@media (max-width: 980px) {
+  .street-shell :where(a, button, summary, input, textarea, select) { scroll-margin-bottom: 96px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .street-shell *, .street-shell *::before, .street-shell *::after {
+    transition-duration: 0s !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+}

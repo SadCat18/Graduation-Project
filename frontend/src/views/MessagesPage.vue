@@ -4,7 +4,7 @@
       <aside ref="conversationList" class="conversation-list" aria-label="私信会话列表">
         <header class="messages-header">
           <div>
-            <p class="eyebrow">MESSAGES</p>
+            <p class="eyebrow">社区 / 滑友对话</p>
             <h1>私信</h1>
           </div>
           <button
@@ -25,6 +25,7 @@
             <input
               v-model="conversationKeyword"
               type="search"
+              aria-label="搜索私信会话"
               placeholder="搜索会话"
               @input="loadConversations({ keepSelection: true, resetPage: true })"
             />
@@ -40,14 +41,22 @@
         </div>
 
         <div class="list-heading">
-          <h2>全部会话</h2>
+          <h2>{{ hasConversationFilters ? '筛选结果' : '全部会话' }}</h2>
           <span>{{ conversationTotal }}</span>
         </div>
 
-        <p v-if="conversationError" class="inline-error">{{ conversationError }}</p>
-        <p v-if="loadingConversations && !conversations.length" class="muted list-status">会话加载中...</p>
-        <div v-else-if="!conversations.length" class="empty-tip">
-          暂无匹配会话。进入其他用户主页后可以发起私信。
+        <p v-if="conversationError" class="inline-error" role="alert">{{ conversationError }}</p>
+        <p v-if="loadingConversations && !conversations.length" class="muted list-status" role="status">会话加载中…</p>
+        <div v-else-if="!conversations.length && !conversationError" class="empty-tip inbox-empty" role="status">
+          <template v-if="hasConversationFilters">
+            <strong>{{ conversationKeyword.trim() ? '找不到匹配会话' : '没有未读会话' }}</strong>
+            <button type="button" class="btn-soft" @click="clearConversationFilters">清除筛选</button>
+          </template>
+          <template v-else>
+            <strong>还没有私信</strong>
+            <p>从板友的公开主页可以发起私信。</p>
+            <a href="/community" @click.left.exact.prevent="router.push('/community')">去社区找滑友</a>
+          </template>
         </div>
 
         <div v-for="conversation in conversations" :key="conversation.conversationId" class="conversation-entry">
@@ -58,6 +67,7 @@
           </button>
           <button type="button" class="conversation-item"
             :class="{ active: Number(selectedConversationId) === Number(conversation.conversationId) }"
+            :aria-pressed="Number(selectedConversationId) === Number(conversation.conversationId)"
             @click="selectConversation(conversation.conversationId)">
             <span class="conversation-copy">
               <span class="conversation-topline">
@@ -66,7 +76,7 @@
               </span>
               <span class="conversation-preview">{{ conversation.lastMessageContent || '还没有消息' }}</span>
             </span>
-            <span v-if="conversation.unreadCount" class="unread-dot">{{ conversation.unreadCount }}</span>
+            <span v-if="conversation.unreadCount" class="unread-dot" :aria-label="`${conversation.unreadCount} 条未读消息`">{{ conversation.unreadCount }}</span>
           </button>
         </div>
 
@@ -85,8 +95,25 @@
         @dragover="allowFileDrop" @drop="dropFiles">
         <div v-if="!selectedConversationId" class="thread-empty">
           <span class="thread-empty-icon"><AppIcon name="message" :size="26" /></span>
-          <strong>选择一个会话</strong>
-          <p>从左侧选择一位滑友，继续你们的对话。</p>
+          <template v-if="conversations.length">
+            <strong>选择一个会话</strong>
+            <p>从左侧选择想继续的对话。</p>
+          </template>
+          <template v-else-if="loadingConversations">
+            <strong>正在打开私信</strong>
+          </template>
+          <template v-else-if="conversationError">
+            <strong>暂时没加载成功</strong>
+            <p>可刷新左侧的会话列表。</p>
+          </template>
+          <template v-else-if="hasConversationFilters">
+            <strong>没有可打开的会话</strong>
+            <p>清除筛选或换个关键词试试。</p>
+          </template>
+          <template v-else>
+            <strong>你的对话会显示在这里</strong>
+            <p>从社区认识滑友，打开对方主页就能发起私信。</p>
+          </template>
         </div>
 
         <template v-else>
@@ -273,6 +300,7 @@
                 v-model="messageInput"
                 maxlength="1000"
                 rows="1"
+                aria-label="撰写私信"
                 placeholder="输入消息..."
                 @paste="pasteFile"
                 @keydown.enter="handleEnter"
@@ -363,6 +391,12 @@ const fileHint = '支持 MP4、MOV、M4V、WebM（最多 50 MiB）、JPG、JPEG�
 const messageInput = ref('')
 const conversationKeyword = ref('')
 const unreadOnly = ref(false)
+const hasConversationFilters = computed(() => unreadOnly.value || Boolean(conversationKeyword.value.trim()))
+function clearConversationFilters() {
+  conversationKeyword.value = ''
+  unreadOnly.value = false
+  return loadConversations({ keepSelection: true, resetPage: true })
+}
 const conversationPage = ref(1)
 const conversationTotal = ref(0)
 const hasMoreConversations = ref(false)
@@ -671,21 +705,23 @@ function animatePageEnter() {
   const timeline = gsap.timeline({ defaults: { ease: 'power2.out' } })
 
   timeline
-    .from(header, { y: 12, opacity: 0, duration: 0.24 }, 0)
-    .from(conversationList.value, { x: -14, opacity: 0, duration: 0.28 }, 0.04)
-    .from(threadPanel.value, { y: 16, opacity: 0, duration: 0.32 }, 0.08)
+    .from(header, { y: 6, duration: 0.20 }, 0)
+    .from(conversationList.value, { x: -8, duration: 0.22 }, 0.04)
+    .from(threadPanel.value, { y: 8, duration: 0.24 }, 0.08)
 
   if (conversationItems.length) {
-    timeline.from(conversationItems, { y: 10, opacity: 0, duration: 0.2, stagger: 0.035 }, 0.12)
+    timeline.from(conversationItems, { y: 5, duration: 0.18, stagger: 0.025 }, 0.12)
   }
 }
 
 function animateThreadSwitch() {
   if (prefersReducedMotion() || !threadPanel.value) return
+  // The messages and editor may already be onscreen while the read receipt completes.
+  // Animate the heading only; never blank or move the conversation or focused editor.
   gsap.fromTo(
-    scopedElements('.thread-header, .message-scroll, .composer'),
-    { y: 10, opacity: 0 },
-    { y: 0, opacity: 1, duration: 0.24, stagger: 0.045, ease: 'power2.out', overwrite: 'auto' }
+    scopedElements('.thread-header'),
+    { y: 4 },
+    { y: 0, duration: 0.18, ease: 'power2.out', overwrite: 'auto' }
   )
 }
 
@@ -1319,8 +1355,8 @@ onBeforeUnmount(() => {
   height: 22px;
   padding: 0 6px;
   border-radius: 999px;
-  background: var(--accent);
-  color: #fff;
+  background: var(--lg-primary, var(--primary));
+  color: var(--lg-on-primary, var(--theme-on-primary, #fff));
   font-size: 11px;
   font-weight: 800;
 }
@@ -2134,5 +2170,19 @@ onBeforeUnmount(() => {
     padding-inline: 10px;
   }
 
+}
+
+.messages-header .eyebrow { font-size: 13px; letter-spacing: normal; }
+.messages-page .inbox-empty { display: grid; gap: 6px; justify-items: start; background: var(--lg-soft, var(--surface-muted)); border: 0; color: var(--lg-text, var(--text)); }
+.inbox-empty p { margin: 0; color: var(--lg-muted, var(--text-muted)); }
+.inbox-empty a { display: inline-flex; align-items: center; min-height: 44px; font-weight: 700; color: var(--lg-accent, var(--accent)); }
+.inbox-empty button { min-height: 44px; }
+.messages-page .message-bubble { border-radius: 16px; line-height: 24px; font-size: 15px; }
+.messages-page :is(.composer .btn-primary, .new-message-tip) { background: var(--lg-primary, var(--primary)); color: var(--lg-on-primary, var(--theme-on-primary, #fff)); }
+@media (min-width: 981px) {
+  .messages-page { max-width: 1272px; width: calc(100% - 48px); margin: 0 auto; padding-block: 0 20px; }
+  .messages-layout { grid-template-columns: clamp(300px, 26vw, 328px) minmax(0, 1fr); height: max(540px, calc(100dvh - 130px)); min-height: 0; border: 1px solid var(--lg-border, var(--line)); border-radius: 22px; background: var(--lg-surface, var(--surface)); }
+  .conversation-list { padding: 18px 16px; background: var(--lg-surface, var(--surface)); }
+  .message-thread { background: var(--lg-surface, var(--surface)); }
 }
 </style>

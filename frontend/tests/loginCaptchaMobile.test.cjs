@@ -6,18 +6,20 @@ const source = fs.readFileSync(path.resolve(__dirname, '../src/views/LoginPage.v
 
 assert.match(
   source,
-  /\.captcha-row\s*\{[\s\S]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s*120px/,
-  'desktop captcha row keeps the input flexible instead of allowing overflow'
+  /\.captcha-row\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s+max-content\s*;/,
+  'captcha input can shrink without clipping the complete image and refresh control'
 )
-
 assert.match(
   source,
-  /@media \(max-width:\s*520px\)[\s\S]*\.captcha-row\s*\{[\s\S]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s*104px/,
-  'mobile captcha row keeps input and image visible in two compact columns'
+  /@media \(max-width:\s*520px\)\s*\{(?:(?!@media)[\s\S])*?\.captcha-image\s*\{[^}]*width:\s*86px/,
+  'compact captcha image stays at a legible width'
 )
-
 assert.match(
   source,
-  /@media \(max-width:\s*360px\)[\s\S]*\.captcha-row\s*\{[\s\S]*grid-template-columns:\s*1fr/,
-  'very narrow screens can stack the captcha controls safely'
+  /@media \(max-width:\s*360px\)\s*\{\s*\.captcha-row\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s*;/,
+  'very narrow screens stack the input and captcha refresh control'
 )
+assert.match(source, /<label for="captcha">验证码<\/label>[\s\S]*?<input id="captcha"/,
+  'captcha code has a programmatic label')
+assert.match(source, /<button type="button" class="captcha-refresh" aria-label="[^"]+"[^>]*@click="refreshCaptcha"/,
+  'captcha refresh is a labeled action independent of login submit')

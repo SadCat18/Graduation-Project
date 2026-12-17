@@ -1,6 +1,4 @@
-/* Dark mode is opt-in for the public application; the original palette is
-   inherited by default. Neutral literals in page styles use --night-* only
-   when this shell sets it, preserving their exact light-mode values. */
+/* Preserve legacy dark accents. liquid.css maps shared surfaces to the new palette. */
 .street-shell[data-color-mode="dark"] {
   color-scheme: dark;
   --bg: #10151d;
@@ -70,7 +68,6 @@
   background: var(--bg);
 }
 .street-shell[data-color-mode="dark"] .site-footer { background: var(--bg-soft); border-color: var(--line); }
-.street-shell[data-color-mode="dark"] .brand-icon { border: 1px solid var(--line-strong); }
 .street-shell[data-color-mode="dark"] button:not(.btn-primary,.dot)::before { opacity: .12; }
 .street-shell[data-color-mode="dark"] :where(input:not([type="checkbox"]):not([type="radio"]), textarea, select) {
   background: var(--theme-input); color: var(--text); border-color: var(--line-strong);
@@ -105,12 +102,5 @@
 }
 .street-shell[data-color-mode="dark"] :is(.hero-stat strong,.hero-stat span,.coach-reference-title,.quick-pill,.message-role,.message-time) { color: var(--text-soft); }
 .street-shell[data-color-mode="dark"] :is(.board-error,.message-row.failed) { color: var(--danger); border-color: var(--theme-error-border); }
-@media (max-width: 980px) {
-  .street-shell[data-color-mode="dark"] .site-navigation-mobile { background: var(--bg-soft); border-color: var(--line); }
-}
-
 .street-shell[data-color-mode="dark"] .coach-shell .answer-index { color: #14202c; background: #b6cde0; }
 .street-shell[data-color-mode="dark"] .coach-shell .avatar-chip { color: var(--accent); border-color: var(--line-strong); }
-.street-shell[data-color-mode="dark"] .hero-stage .carousel-main {
-  background: #263448;
-}

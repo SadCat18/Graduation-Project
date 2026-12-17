@@ -5,11 +5,12 @@ import { boardApi } from '../api/board'
 import { getRole, getToken } from '../utils/auth'
 import BoardDemandForm from '../components/board/BoardDemandForm.vue'
 import BoardEvaluation from '../components/board/BoardEvaluation.vue'
-import { itemName, itemSpecs, planBudgetOutcome, planBudgetCounts, planSection } from '../board/presentation'
+import { boardVariantTitle, replacementDifference, itemName, itemSpecs, planBudgetOutcome, planBudgetCounts, planSection } from '../board/presentation'
 import BoardChecks from '../components/board/BoardChecks.vue'
 import BoardPricing from '../components/board/BoardPricing.vue'
 import { categoryLabels, clearContinuation, clone, errorText, labelState, money, isReference, optionLabel, reasonLabel, planIdentity, readContinuation, requestGate, selectionDiff, storeContinuation } from '../board/state'
 import '../board/board.css'
+import '../board/workspace.css'
 import { focusContent } from '../utils/pageFocus'
 const router = useRouter()
 const gate = requestGate()
@@ -21,6 +22,17 @@ const resume = readContinuation()
 const resultHeading = ref(null), detailPanel = ref(null)
 let sourceIdentity = null
 function focusAfterRender(id, target) { nextTick(() => { if (gate.current(id)) focusContent(target()) }) }
+function focusDetail(id) {
+  nextTick(() => {
+    const panel = detailPanel.value
+    if (!panel || !gate.current(id)) return
+    const compact = window.innerWidth <= 768
+    focusContent(panel.querySelector('h3'), !compact)
+    // Keep the return action above the focused heading out of the floating toolbar.
+    if (compact) panel.scrollIntoView?.({ block: 'start', behavior: 'instant' })
+  })
+}
+
 function displayDifference(key, category) {
  const candidates=[...(selected.value?.items || []),...(replacements.value?.list || []).flatMap(p=>p.items || [])]
  const item=candidates.find(i=>i.variantKey===key)
@@ -28,15 +40,70 @@ function displayDifference(key, category) {
 }
 const bucket = computed(() => results.value?.[tab.value])
 const bucketLabels = { complete: '成品整板', assembly: '配件组装' }
-const sectionLabels = { reference: '完整参考组装（参考估价）', referenceComplete: '成品参考结果（按原资料分类）', exact: '精确价 / 厂家成品结果', pending: '资料待补 / 待确认', incompatible: '明确不兼容（阻断）' }
-const planSections = computed(() => Object.entries(sectionLabels).filter(([key]) => key !== (tab.value === 'assembly' ? 'referenceComplete' : 'reference')).map(([key, title]) => ({ key, title, plans: (bucket.value?.plans || []).map((plan, index) => ({ plan, index })).filter(({ plan }) => planSection(plan) === key) })).filter(section => section.plans.length))
+const sectionLabels = { exact: '预算内 · 已知总价', reference: '参考估价在预算内', referenceComplete: '参考估价在预算内', above: '完整报价超预算', pending: '缺价或规格待确认', incompatible: '明确不兼容' }
+const planSections = computed(() => {
+  const groups = new Map()
+  for (const plan of bucket.value?.plans || []) {
+    const section = planSection(plan)
+    const band = planBudgetOutcome(plan, demand.value.budgetCents) === 'above' ? 'above' : section
+    const key = `${band}:${section}`
+    if (!groups.has(key)) groups.set(key, { key, section, band, title: sectionLabels[band], plans: [] })
+    groups.get(key).plans.push(plan)
+  }
+  const order = Object.keys(sectionLabels)
+  let index = 0
+  return [...groups.values()].sort((a, b) => order.indexOf(a.band) - order.indexOf(b.band)).map(group => {
+    if (demand.value.preference === 'VALUE' && !['pending', 'incompatible'].includes(group.band)) {
+      group.plans.sort((a, b) => a.totalCents - b.totalCents)
+    }
+    return { ...group, plans: group.plans.map(plan => ({ plan, index: index++ })) }
+  })
+})
 const allPlans = computed(() => [...(results.value?.complete?.plans || []), ...(results.value?.assembly?.plans || [])])
 const budgetCounts = computed(() => planBudgetCounts(allPlans.value, demand.value?.budgetCents))
 const budgetLabels = { exactWithin: '预算内 · 已知总价', referenceWithin: '参考估价在预算内', above: '完整总价超预算', subtotalAbove: '仅已知部分已超预算', unconfirmed: '预算待确认', incompatible: '不兼容' }
-function resultTitle(plan, index) {
-  const items = plan.items || []
-  const item = plan.kind === 'COMPLETE' ? items[0] : items.find(item => item.category === 'DECK')
-  return item ? itemName(item) : `${plan.kind === 'COMPLETE' ? '成品整板' : '组装方案'} ${index + 1}`
+const resultTitle = boardVariantTitle
+const within = computed(() => budgetCounts.value.exactWithin + budgetCounts.value.referenceWithin)
+const expiredSearch = ref(false)
+const drawer = ref(null), comparisonTable = ref(null)
+let lastTrigger
+function editDemand() {
+  if (saving.value || !demand.value) return
+  invalidate()
+  selected.value = null
+  results.value = null
+  replacements.value = null
+  comparison.value = []
+  demand.value = null
+  error.value = ''
+  notice.value = ''
+  expiredSearch.value = true
+  if (!saveUnknown.value) clearContinuation()
+}
+function focusDrawer() {
+  nextTick(() => {
+    const element = drawer.value
+    if (!element) return
+    if (!element.open) element.showModal?.()
+    element.scrollTop = 0
+    element.querySelector('h3')?.focus({ preventScroll: true })
+  })
+}
+function dismissDrawer() {
+  if (busy.value || saving.value) return
+  drawer.value?.close?.()
+  invalidate()
+  replacements.value = null
+  nextTick(() => lastTrigger?.focus())
+}
+function originalPart(category) {
+  return selected.value.items?.find(i => i.category === category)
+}
+function changeLabel(part) {
+  return part ? [itemName(part), itemSpecText(part)].filter(Boolean).join(' · ') : '未选择'
+}
+function changePart(category, candidate) {
+  return candidate?.items?.find(i => i.category === category)
 }
 function coverageText(plan) {
   const items = plan.items || []
@@ -81,6 +148,8 @@ function fail(e) {
 }
 async function recommend(nextDemand) {
   if (saving.value) return
+  expiredSearch.value = false
+  if (!saveUnknown.value) clearContinuation()
   clearComparison()
   const id = gate.next(); busy.value = true; error.value = ''; notice.value = ''; saved.value = false; demand.value = clone(nextDemand)
   selected.value = null; pending.value = null; saveReady.value = false; replacements.value = null; comparison.value = []; compared.value = null; results.value = null
@@ -88,7 +157,7 @@ async function recommend(nextDemand) {
   catch (e) { if (gate.current(id)) fail(e) }
   finally { if (gate.current(id)) busy.value = false }
 }
-function open(plan) { if (saving.value) return; invalidate(); sourceIdentity = planIdentity(plan); error.value = ''; notice.value = ''; selected.value = clone(plan); replacements.value = null; replacementCategory.value = ''; const id=gate.next(); focusAfterRender(id, () => detailPanel.value?.querySelector('h3')) }
+function open(plan) { if (saving.value || !demand.value || expiredSearch.value) return; invalidate(); sourceIdentity = planIdentity(plan); error.value = ''; notice.value = ''; selected.value = clone(plan); replacements.value = null; replacementCategory.value = ''; const id=gate.next(); focusDetail(id) }
 function close() { if (saving.value) return; invalidate(); selected.value = null; replacements.value = null; error.value = ''; notice.value = ''; const id=gate.next(); focusAfterRender(id, () => [...document.querySelectorAll('[data-plan-id]')].find(el=>el.dataset.planId===sourceIdentity)?.querySelector('button') || resultHeading.value) }
 function toggleCompare(plan) {
   if (saving.value) return
@@ -101,43 +170,45 @@ function toggleCompare(plan) {
 async function compare() {
   if (saving.value || comparing.value) return
   const id = compareGate.next(); comparing.value = true; compared.value = null; error.value = ''
-  try { const data = await boardApi.compare(comparison.value.map(p => ({ demand: p.demand || demand.value, selection: p.selection }))); if (compareGate.current(id)) compared.value = data.evaluations }
+  try { const data = await boardApi.compare(comparison.value.map(p => ({ demand: p.demand || demand.value, selection: p.selection }))); if (compareGate.current(id)) { compared.value = data.evaluations; nextTick(() => { if (compareGate.current(id)) focusContent(comparisonTable.value) }) } }
   catch (e) { if (compareGate.current(id)) error.value = errorText(e) }
   finally { if (compareGate.current(id)) comparing.value = false }
 }
-async function loadReplacements(category, page = 1) {
-  if (saving.value) return
+async function loadReplacements(category, page = 1, trigger = null) {
+  if (saving.value || expiredSearch.value || !selected.value) return
+  if (trigger) lastTrigger = trigger
   const id = gate.next(); busy.value = true; error.value = ''; pending.value = null; saveReady.value = false; replacements.value = null; replacementCategory.value = category; replacementPage.value = page
   const selection = clone(selected.value.selection)
-  try { const data = await boardApi.replacements({ demand: demand.value, selection, category, page, size: 10 }); if (gate.current(id)) replacements.value = data }
+  try { const data = await boardApi.replacements({ demand: demand.value, selection, category, page, size: 10 }); if (gate.current(id)) { replacements.value = data; focusDrawer() } }
   catch (e) { if (gate.current(id)) fail(e) }
   finally { if (gate.current(id)) busy.value = false }
 }
 function propose(plan) {
   if (saving.value) return
   invalidate(); error.value = ''
-  pending.value = { selection: clone(plan.selection), version: plan.calculationVersion, adjustments: plan.proposedAdjustments || [], requiresConfirmation: plan.requiresConfirmation }
+  pending.value = { plan, selection: clone(plan.selection), version: plan.calculationVersion, adjustments: plan.proposedAdjustments || [], requiresConfirmation: plan.requiresConfirmation }
+  focusDrawer()
 }
 async function apply(selection = pending.value?.selection, version = pending.value?.version, forSave = false) {
-  if (!selection || saving.value) return
+  if (!selection || !demand.value || expiredSearch.value || busy.value || saving.value) return
   const id = gate.next(); busy.value = true; error.value = ''; notice.value = ''; saveReady.value = false; saved.value = false
   try {
     const data = await boardApi.evaluate({ demand: demand.value, selection, ...(version ? { expectedCalculationVersion: version } : {}) })
     if (!gate.current(id)) return
-    selected.value = data; replacements.value = null; pending.value = null; comparison.value = []; clearComparison()
-    if (data.requiresConfirmation) { pending.value = { selection: clone(data.selection), version: data.calculationVersion, adjustments: data.proposedAdjustments || [], requiresConfirmation: true }; notice.value = '需要连带调整，请检查建议差异；未自动修改其他配件。' }
-    else { saveReady.value = forSave && data.validationState !== 'INCOMPATIBLE'; notice.value = forSave ? '已按最新目录重算，请检查下方结果后确认保存。' : '已重新计算整套方案，请检查结果。' }
+    replacements.value = null; pending.value = null; comparison.value = []; clearComparison()
+    if (data.requiresConfirmation) { pending.value = { plan: data, selection: clone(data.selection), version: data.calculationVersion, adjustments: data.proposedAdjustments || [], requiresConfirmation: true }; notice.value = '需要连带调整，请检查建议差异；未自动修改其他配件。'; focusDrawer() }
+    else { selected.value = data; saveReady.value = forSave && data.validationState !== 'INCOMPATIBLE'; notice.value = forSave ? '已按最新目录重算，请检查结果后确认保存。' : '已重新计算整套方案，请检查结果。'; if (!forSave) focusDetail(id) }
   } catch (e) { if (gate.current(id)) fail(e) }
   finally { if (gate.current(id)) busy.value = false }
 }
 async function prepareSave() {
-  if (saving.value || saveUnknown.value) return
+  if (!demand.value || !selected.value || expiredSearch.value || saving.value || busy.value || saveUnknown.value) return
   if (!getToken()) { login(); return }
   if (getRole() !== 'USER') { error.value = '个人方案仅限用户身份，管理员请使用用户账号登录'; return }
   await apply(selected.value.selection, selected.value.calculationVersion, true)
 }
 async function save() {
-  if (!saveReady.value || busy.value || saving.value || saveUnknown.value) return
+  if (!demand.value || !selected.value || expiredSearch.value || !saveReady.value || busy.value || saving.value || saveUnknown.value) return
   if (!getToken()) { login(); return }
   if (getRole() !== 'USER') { error.value = '个人方案仅限用户身份'; return }
   try { storeContinuation(context()); sessionStorage.setItem('board-plan-save-unresolved-v1', 'true') }
@@ -166,28 +237,53 @@ onMounted(async () => {
 })
 </script>
 <template>
-  <div class="board-page">
+  <div class="board-page gear-workspace">
     <header class="board-head">
       <div>
         <p class="muted">
-          第一套双翘滑板
+          选装备 / 选板助手
         </p>
         <h1>
           选板助手
         </h1>
         <p>
-          按预算与有依据的规则，比较成品整板和配件组装。
+          先定预算，再看整板和组装的差别。
         </p>
       </div>
       <RouterLink to="/profile/board-plans">
         我的方案
       </RouterLink>
     </header>
-    <section class="card">
+    <div class="gear-workbench">
+    <section class="card gear-demand">
       <h2>
         你的需求
       </h2>
-      <BoardDemandForm :initial="resume?.demand" :busy="busy || saving" @submit="recommend" />
+      <BoardDemandForm :initial="resume?.demand" :busy="busy || saving" :locked="saving" shortcuts @edit="editDemand" @submit="recommend" />
+    </section>
+    <div class="gear-content">
+    <section v-if="!results && !selected && !busy && !saveUnknown && !error" class="card gear-start">
+      <p v-if="expiredSearch" class="board-notice" role="status">需求已变更，上次结果已失效。请重新查找方案。</p>
+      <p class="gear-kicker">双翘滑板 / 入门</p>
+      <h2>整板，还是自己组装？</h2>
+      <p>第一次上板，先看成品整板。想自己挑板面、桥和轮子，再用组装方案比较规格。</p>
+      <svg class="gear-deck" aria-hidden="true" viewBox="0 0 620 152" fill="none">
+        <g transform="rotate(-5 310 76)">
+          <rect x="47" y="20" width="526" height="112" rx="56" fill="var(--lg-primary,#b2f6ba)" stroke="currentColor" stroke-width="2"/>
+          <path d="M135 20v112M485 20v112M265 20l-42 112m74-112-42 112M367 20l-42 112m74-112-42 112" stroke="currentColor" opacity=".42"/>
+          <g v-for="x in [139,447]" :key="x" :transform="`translate(${x} 0)`">
+            <path d="M14 26h19v99H14z" fill="var(--lg-surface,#fff)" stroke="currentColor" stroke-width="2"/>
+            <rect v-for="y in [8,117]" :key="y" :y="y" width="47" height="27" rx="9" fill="currentColor"/>
+            <rect x="3" y="53" width="41" height="46" rx="9" fill="var(--lg-surface,#fff)" stroke="currentColor" stroke-width="2"/>
+            <circle v-for="y in [63,89]" :key="y" cx="23" :cy="y" r="3" fill="currentColor"/>
+          </g>
+        </g>
+      </svg>
+      <div class="gear-guide">
+        <div><strong>01 · 选用途</strong><p>平地练动作，或日常滑行。</p></div>
+        <div><strong>02 · 比价格</strong><p>完整报价和缺价小计分开看。</p></div>
+        <div><strong>03 · 看规格</strong><p>确认搭配再保存，最多对比三套。</p></div>
+      </div>
     </section>
     <p v-if="busy || comparing" role="status" aria-live="polite">
       正在读取当前资料并计算…
@@ -216,9 +312,13 @@ onMounted(async () => {
       <h2 ref="resultHeading" tabindex="-1">
         推荐结果
       </h2>
-      <p>
-        找到 {{ allPlans.length }} 套候选 · 预算 {{ money(demand.budgetCents) }} · 用途 {{ optionLabel(demand.purpose) }} · 偏好 {{ optionLabel(demand.preference) }}
+      <p class="gear-headline" role="status">
+        <strong>{{ money(demand.budgetCents) }} 内{{ within ? `有 ${within} 套完整报价${budgetCounts.referenceWithin ? '（含参考估价）' : ''}` : '没有完整可用方案' }}</strong>
+        <span v-if="!within && minimumComplete && bucket.shortfallCents > 0">
+          本次{{ tab === 'complete' ? '整板' : '组装' }}最低{{ isReference(bucket.minimumFeasiblePlan) ? '参考' : '报价' }} {{ money(bucket.minimumFeasiblePlan.totalCents) }}，还差 {{ money(bucket.shortfallCents) }}
+        </span>
       </p>
+      <p class="muted">{{ optionLabel(demand.purpose) }} · {{ optionLabel(demand.preference) }} · {{ demand.preference === 'VALUE' ? '同组完整报价从低到高' : '按推荐顺序显示，并非价格排序' }}</p>
       <p class="board-budget-summary" data-testid="board-budget-summary">
         预算内已知总价 {{ budgetCounts.exactWithin }} 套 · 参考估价在预算内 {{ budgetCounts.referenceWithin }} 套
         <template v-if="budgetCounts.above"> · 完整总价超预算 {{ budgetCounts.above }} 套</template>
@@ -258,7 +358,7 @@ onMounted(async () => {
           <h3>
             本次搜索内最低可行方案
           </h3>
-          <BoardPricing :evaluation="bucket.minimumFeasiblePlan" />
+          <BoardPricing :evaluation="bucket.minimumFeasiblePlan" compact />
           <p>
             {{ isReference(bucket.minimumFeasiblePlan) ? '参考预算差额' : '预算差额' }} {{ money(bucket.shortfallCents) }}
           </p>
@@ -266,7 +366,7 @@ onMounted(async () => {
             查看最低方案
           </button>
         </article>
-        <section v-for="section in planSections" :key="section.key" :data-section="section.key">
+        <section v-for="section in planSections" :key="section.key" class="gear-band" :data-section="section.section" :data-band="section.band">
           <h3>{{ section.title }}（{{ section.plans.length }}）</h3>
 
           <div class="board-grid">
@@ -275,7 +375,7 @@ onMounted(async () => {
             <p class="board-budget-label" :data-budget-outcome="planBudgetOutcome(plan, demand.budgetCents)">
               {{ budgetLabels[planBudgetOutcome(plan, demand.budgetCents)] }}
             </p>
-            <BoardPricing :evaluation="plan" :budget-cents="demand.budgetCents" />
+            <BoardPricing :evaluation="plan" :budget-cents="demand.budgetCents" compact />
             <p class="muted">包含：{{ coverageText(plan) }}</p>
             <p v-if="planBudgetOutcome(plan, demand.budgetCents) === 'above'" class="board-error">
               超出预算 {{ money(plan.totalCents - demand.budgetCents) }}，不属于预算内可用方案。
@@ -294,7 +394,8 @@ onMounted(async () => {
         </section>
       </div>
     </section>
-    <section v-if="comparison.length" class="card">
+    <section v-if="comparison.length && !selected" class="gear-compare">
+      <div class="gear-compare-dock">
       <h2>
         跨类别对比（{{ comparison.length }}/3）
       </h2>
@@ -304,7 +405,8 @@ onMounted(async () => {
       <button v-for="(p,i) in comparison" :key="planIdentity(p)" :disabled="saving" @click="toggleCompare(p)">
         移除 {{ i+1 }}
       </button>
-      <div v-if="compared" class="board-comparison">
+      </div>
+      <div v-if="compared" ref="comparisonTable" class="board-comparison card" tabindex="-1">
         <table>
           <caption>
             各方案重新计算价格与差异
@@ -315,7 +417,7 @@ onMounted(async () => {
                 项目
               </th>
               <th v-for="(p,i) in compared" :key="i">
-                方案 {{ i+1 }}
+                {{ resultTitle(p, i) }}
               </th>
             </tr>
           </thead>
@@ -333,7 +435,7 @@ onMounted(async () => {
                 总价 / 状态
               </th>
               <td v-for="(p,i) in compared" :key="i">
-                <BoardPricing :evaluation="p" />
+                <BoardPricing :evaluation="p" compact />
                 {{ labelState(p.validationState) }}
               </td>
             </tr>
@@ -354,7 +456,8 @@ onMounted(async () => {
               </th>
               <td v-for="(p,i) in compared" :key="i">
                 <p v-for="item in p.items || []" :key="item.variantKey">
-                  {{ categoryLabels[item.category] }} {{ itemSpecText(item) }}
+                  <strong>{{ categoryLabels[item.category] }} · {{ itemName(item) }}</strong> {{ itemSpecText(item) }}
+                  <span v-if="compared.length > 1 && compared.some(other => changePart(item.category, other)?.variantKey !== item.variantKey)" class="gear-mark">不同</span>
                 </p>
               </td>
             </tr>
@@ -373,81 +476,68 @@ onMounted(async () => {
         </table>
       </div>
     </section>
-    <section v-if="selected" ref="detailPanel" class="card" data-testid="selected-plan">
+    <section v-if="selected" ref="detailPanel" class="card gear-detail" data-testid="selected-plan">
       <button :disabled="saving" @click="close">
         返回推荐结果
       </button>
-      <BoardEvaluation :evaluation="selected" />
-      <div v-if="selected.kind === 'ASSEMBLY'" class="board-actions">
-        <button v-for="item in selected.selection?.items || []" :key="item.category" :disabled="saving" @click="loadReplacements(item.category)">
-          替换{{ categoryLabels[item.category] }}
-        </button>
-      </div>
-      <section v-if="replacements" class="board-item">
-        <h3>
-          替换{{ categoryLabels[replacementCategory] }}
-        </h3>
-        <p v-if="!replacements.list?.length">
-          没有可用替换候选。
-        </p>
-        <p v-if="replacements.searchTruncated">
-          替换搜索已截断。
-        </p>
-        <p v-for="(count, reason) in Object.fromEntries(Object.entries(replacements.excludedCounts || {}).filter(([,count]) => count > 0))" :key="reason">
-          {{ reasonLabel(reason) }}：{{ count }}
-        </p>
-        <article v-for="(p,i) in replacements.list || []" :key="planIdentity(p)" class="board-item">
-          <p>
-            {{ replacementLabel(p) }} · {{ labelState(p.validationState) }}
-          </p>
-          <p v-for="diff in selectionDiff(selected.selection,p.selection)" :key="diff.category">
-            {{ categoryLabels[diff.category] }}：{{ displayDifference(diff.before, diff.category) }} → {{ displayDifference(diff.after, diff.category) }}
-          </p>
-          <BoardPricing :evaluation="p" />
-          <button @click="propose(p)">
-            检查替换 {{ i+1 }}
-          </button>
-        </article>
-        <div class="board-actions">
-          <button :disabled="replacementPage === 1 || busy" @click="loadReplacements(replacementCategory,replacementPage-1)">
-            上一页候选
-          </button>
-          <span>
-            第{{ replacementPage }}页 / {{ replacements.total }}条
-          </span>
-          <button :disabled="replacementPage*10 >= replacements.total || busy" @click="loadReplacements(replacementCategory,replacementPage+1)">
-            下一页候选
-          </button>
+      <BoardEvaluation :evaluation="selected" :title="resultTitle(selected)" condensed />
+      <section v-if="selected.kind === 'ASSEMBLY'" class="gear-parts">
+        <h3>配件清单</h3>
+        <div v-for="item in selected.selection?.items || []" :key="item.category" class="gear-part">
+          <div>
+            <strong>{{ categoryLabels[item.category] }} · {{ itemName(originalPart(item.category)) }}</strong>
+            <p v-if="originalPart(item.category)" class="muted">{{ itemSpecText(originalPart(item.category)) }}</p>
+          </div>
+          <span>{{ originalPart(item.category)?.lineTotalCents == null ? '缺价' : money(originalPart(item.category).lineTotalCents) }}</span>
+          <button :disabled="saving" @click="loadReplacements(item.category, 1, $event.currentTarget)">替换{{ categoryLabels[item.category] }}</button>
         </div>
       </section>
-      <section v-if="pending" class="board-notice">
-        <h3>
-          确认替换差异
-        </h3>
-        <p v-for="diff in selectionDiff(selected.selection,pending.selection)" :key="diff.category">
-          {{ categoryLabels[diff.category] }}：{{ displayDifference(diff.before, diff.category) }} → {{ displayDifference(diff.after, diff.category) }}
-        </p>
-        <button v-if="!pending.requiresConfirmation" :disabled="busy" @click="apply()">
-          确认单项替换并重算
-        </button>
-        <p v-else>
-          需要连带调整，当前方案尚未修改；请选择有完整选择的建议，确认后才重算。
-        </p>
-        <article v-for="(a,i) in pending.adjustments" :key="i">
-          <p>
-            {{ reasonLabel(a.message || a.reasonCode) }}
-          </p>
-          <p v-for="diff in selectionDiff(selected.selection,a.selection)" :key="diff.category">
-            {{ categoryLabels[diff.category] }}：{{ displayDifference(diff.before, diff.category) }} → {{ displayDifference(diff.after, diff.category) }}
-          </p>
-          <button v-if="a.selection" :disabled="busy" @click="apply(a.selection, null)">
-            确认建议 {{ i+1 }} 并重算
-          </button>
-        </article>
-        <button @click="invalidate">
-          取消替换
-        </button>
-      </section>
+      <dialog v-if="replacements || pending" ref="drawer" class="gear-drawer" aria-labelledby="gear-replace-title" @cancel.prevent="dismissDrawer">
+        <div class="gear-dialog-head">
+          <h3 id="gear-replace-title" tabindex="-1">{{ pending ? '确认替换差异' : `替换${categoryLabels[replacementCategory]}` }}</h3>
+          <button :disabled="busy" @click="dismissDrawer">{{ pending ? '取消替换' : '关闭' }}</button>
+        </div>
+        <template v-if="!pending">
+          <p class="muted">当前 · {{ changeLabel(originalPart(replacementCategory)) }}</p>
+          <p v-if="!replacements.list?.length">没有可用替换候选。</p>
+          <p v-if="replacements.searchTruncated">仅显示本次搜索范围内的候选。</p>
+          <details v-if="Object.values(replacements.excludedCounts || {}).some(count => count > 0)">
+            <summary>查看筛除原因</summary>
+            <p v-for="(count, reason) in replacements.excludedCounts" :key="reason">{{ reasonLabel(reason) }}：{{ count }}</p>
+          </details>
+          <article v-for="(p,i) in replacements.list || []" :key="planIdentity(p)" class="gear-candidate">
+            <strong>{{ replacementLabel(p) }}</strong>
+            <p>{{ replacementDifference(selected, p) }}</p>
+            <p class="muted">{{ labelState(p.validationState) }} · {{ p.missing?.length || 0 }} 项资料待补</p>
+            <button :disabled="busy" @click="propose(p)">检查替换 {{ i+1 }}</button>
+          </article>
+          <div v-if="replacements.total > 10" class="board-actions">
+            <button :disabled="replacementPage === 1 || busy" @click="loadReplacements(replacementCategory,replacementPage-1)">上一页候选</button>
+            <span>第{{ replacementPage }}页 / {{ replacements.total }}条</span>
+            <button :disabled="replacementPage*10 >= replacements.total || busy" @click="loadReplacements(replacementCategory,replacementPage+1)">下一页候选</button>
+          </div>
+        </template>
+        <template v-else>
+          <div v-for="diff in selectionDiff(selected.selection,pending.selection)" :key="diff.category" class="gear-change">
+            <h4>{{ categoryLabels[diff.category] }}</h4>
+            <p>原 · {{ originalPart(diff.category) ? changeLabel(originalPart(diff.category)) : displayDifference(diff.before, diff.category) }}</p>
+            <p>新 · {{ changePart(diff.category, pending.plan) ? changeLabel(changePart(diff.category, pending.plan)) : displayDifference(diff.after, diff.category) }}</p>
+          </div>
+          <strong>{{ replacementDifference(selected, pending.plan) }}</strong>
+          <p>{{ labelState(pending.plan.validationState) }}</p>
+          <BoardPricing :evaluation="pending.plan" :budget-cents="demand.budgetCents" compact />
+          <button v-if="!pending.requiresConfirmation" class="btn-primary" :disabled="busy || pending.plan.validationState === 'INCOMPATIBLE'" @click="apply()">确认单项替换并重算</button>
+          <p v-else>需要连带调整，当前方案尚未修改；请选择有完整选择的建议，确认后才重算。</p>
+          <article v-for="(a,i) in pending.adjustments" :key="i">
+            <p>{{ reasonLabel(a.message || a.reasonCode) }}</p>
+            <p v-for="diff in selectionDiff(selected.selection,a.selection)" :key="diff.category">
+              {{ categoryLabels[diff.category] }}：{{ displayDifference(diff.before, diff.category) }} → {{ displayDifference(diff.after, diff.category) }}
+            </p>
+            <button v-if="a.selection" :disabled="busy" @click="apply(a.selection, null)">确认建议 {{ i+1 }} 并重算</button>
+          </article>
+          <p v-if="error" role="alert">{{ error }}</p>
+        </template>
+      </dialog>
       <form class="board-form board-item" @submit.prevent="prepareSave">
         <label>
           方案名称
@@ -460,7 +550,7 @@ onMounted(async () => {
         <p v-if="selected.validationState === 'INSUFFICIENT_DATA'">
           资料不足仅保存为草稿，不能视为完整价格或搭配通过。
         </p>
-        <button :disabled="busy || saving || saveUnknown || !!pending || selected.validationState === 'INCOMPATIBLE'">
+        <button v-if="!saved" :disabled="busy || saving || saveUnknown || !!pending || selected.validationState === 'INCOMPATIBLE'">
           重新计算并准备保存
         </button>
         <button v-if="saveReady" type="button" class="btn-primary" :disabled="busy || !name.trim()" @click="save">
@@ -473,5 +563,7 @@ onMounted(async () => {
       </div>
       <RouterLink v-else to="/profile/board-plans">查看我的方案</RouterLink>
     </section>
+    </div>
+    </div>
   </div>
 </template>

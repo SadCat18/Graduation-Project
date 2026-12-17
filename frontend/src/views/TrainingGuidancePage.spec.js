@@ -10,10 +10,11 @@ import Stats from '../components/training/TrainingStats.vue'
 import Status from '../components/training/TrainingStatus.vue'
 import { TrainingError, USER_TRAINING as root, ADMIN_TRAINING as adminRoot } from '../api/training'
 import { setAuth } from '../utils/auth'
+import { chinaDate } from '../training/display'
 import evidence from '../../tests/fixtures/training/service-examples.json'
 const m=vi.hoisted(()=>({api:{get:vi.fn(),preview:vi.fn(),send:vi.fn(),explain:vi.fn()}}))
 vi.mock('../api/training',async original=>({...await original(),trainingApi:m.api}))
-vi.mock('vue-router',()=>({onBeforeRouteLeave:vi.fn()}))
+vi.mock('vue-router',()=>({onBeforeRouteLeave:vi.fn(), useRoute:()=>({query:{}})}))
 const clone=v=>JSON.parse(JSON.stringify(v)), example=n=>clone(evidence.examples[n].response.data)
 let w,plan
 const button=text=>w.findAll('button').find(b=>b.text()===text)
@@ -50,8 +51,28 @@ afterEach(()=>{w?.unmount();vi.unstubAllGlobals()})
 it('uses real-service shapes: version0, self-report statistics, rest day and readable source excerpts',async()=>{
  await mountPage();expect(w.text()).toContain('计划版本 0');expect(w.text()).toContain('0.0%');expect(w.text()).toContain('0 分钟');const taskButton=w.findAll('button').find(b=>b.text().startsWith('查看任务：'));await taskButton.trigger('click');await settle();expect(w.findComponent(Feedback).props('task').id).toBe(example(7).id);expect(w.findComponent(Sources).findAll('a')).toHaveLength(0);expect(w.text()).toContain(example(7).sources[0].excerpt);await button('查看该日安排').trigger('click');await settle();expect(w.text()).toContain('休息日，不算漏练')
 })
+async function fillSetupForm() {
+ m.api.get.mockImplementationOnce(async()=>example(0)).mockImplementationOnce(async()=>null)
+ await mountPage();await button('建立新计划').trigger('click');await settle()
+ const setup=w.findComponent(Setup)
+ const item=example(0)[0]
+ await setup.findAll('select')[0].setValue(item.id+'@'+item.version)
+ await setup.find('input[type=text],input:not([type])').setValue('先练稳脚刹')
+ await setup.findAll('select')[1].setValue('BEGINNER')
+ await setup.findAll('input[type=checkbox]')[3].setValue(true)
+ await setup.find('form').trigger('submit');await settle()
+ return {templateId:item.id,templateVersion:item.version,goal:'先练稳脚刹',selfLevel:'BEGINNER',trainingDays:[4],sessionMinutes:20,startDate:chinaDate()}
+}
 it('preview is not create, creates with string template/version and never uses temporary task ids',async()=>{
- m.api.get.mockImplementationOnce(async()=>example(0)).mockImplementationOnce(async()=>null);await mountPage();const data={templateId:'basic-foundations',templateVersion:1,goal:'test',selfLevel:'BEGINNER',trainingDays:[2,4],sessionMinutes:20,startDate:'2026-10-22'};w.findComponent(Setup).vm.$emit('preview',data);await settle();expect(m.api.send).not.toHaveBeenCalled();expect(w.text()).toContain('排期预览（尚未建立）');await button('确认建立计划').trigger('click');await settle();const intent=m.api.send.mock.calls[0][0];expect(intent.payload).toMatchObject(data);expect(intent.payload).not.toHaveProperty('instanceId');expect(intent.payload).not.toHaveProperty('expectedVersion');expect(w.text()).toContain('计划版本 0')
+ const data=await fillSetupForm();expect(m.api.send).not.toHaveBeenCalled();expect(w.text()).toContain('排期预览（尚未建立）');await button('确认建立计划').trigger('click');await settle();const intent=m.api.send.mock.calls[0][0];expect(intent.payload).toMatchObject(data);expect(intent.payload).not.toHaveProperty('instanceId');expect(intent.payload).not.toHaveProperty('expectedVersion');expect(w.text()).toContain('计划版本 0')
+})
+it('keeps matching input and preview when tabbing away; a changed draft hides the old confirmation',async()=>{
+ await fillSetupForm()
+ await button('今日与任务').trigger('click');await settle();expect(w.text()).toContain('今天还没有训练安排')
+ await button('建立新计划').trigger('click');await settle()
+ const setup=w.findComponent(Setup),field=setup.find('input[type=text],input:not([type])')
+ expect(field.element.value).toBe('先练稳脚刹');expect(button('确认建立计划')).toBeTruthy()
+ await field.setValue('改练转向');await settle();expect(button('确认建立计划')).toBeUndefined();expect(m.api.send).not.toHaveBeenCalled()
 })
 it('feedback success shows fixed review and safety immediately; AI preview/confirm failure never resubmits feedback',async()=>{
  await mountPage();await w.findAll('button').find(b=>b.text().startsWith('查看任务：')).trigger('click');await settle();const feedback={instanceId:example(7).id,practiceDate:'2026-10-22',completion:'PARTIAL',actualMinutes:4,difficulty:'MODERATE',selfChecks:[],reasons:['TIME_SHORTAGE'],note:''};w.findComponent(Feedback).vm.$emit('submit',feedback);await settle();expect(m.api.send.mock.calls[0][0].payload.expectedVersion).toBe(0);expect(w.text()).toContain(example(8).review.message);expect(m.api.explain).not.toHaveBeenCalled();await w.find('textarea').setValue('站姿困难');await button('预览带入的问题与资料').trigger('click');await settle();expect(m.api.explain).not.toHaveBeenCalled();expect(w.text()).toContain('请确认后再请求AI解释');await button('确认请求AI解释').trigger('click');await settle();expect(m.api.send).toHaveBeenCalledTimes(1);expect(m.api.explain).toHaveBeenCalledTimes(1);expect(w.text()).toContain('已保存记录和固定指导不受影响');expect(w.text()).toContain(example(8).review.message);expect(button('确认请求AI解释')).toBeUndefined()
@@ -78,7 +99,7 @@ it('admin invalid JSON never sends; unsaved edit cannot publish previous version
  setAuth('SYNTHETIC_ADMIN','ADMIN','admin');await mountPage(Admin);await button('查看并编辑此版本').trigger('click');await settle();await w.find('textarea').setValue('{bad');await button('保存为新版本草稿').trigger('click');await settle();expect(m.api.send).not.toHaveBeenCalled();expect(w.text()).toContain('JSON语法未通过');expect(button('确认发布已保存版本').attributes('disabled')).toBeDefined()
 })
 it('completion ratio zero is not missing and source locator is readable, never an invented external href',()=>{
- w=mount(Stats,{props:{stats:{completedTasks:0,totalTasks:4,completionRate:0,practiceMinutes:0,practiceCount:0,selfAssessmentSummary:{NOT_ASSESSED:4}}}});expect(w.text()).toContain('0.0%');expect(w.text()).toContain('0 分钟');w.unmount();w=mount(Sources,{props:{sources:example(1).sources}});expect(w.findAll('summary')).toHaveLength(4);expect(w.findAll('a')).toHaveLength(0);for(const s of example(1).sources){expect(w.text()).toContain(s.excerpt);expect(w.text()).toContain(s.locator)}
+ w=mount(Stats,{props:{stats:{completedTasks:0,totalTasks:4,completionRate:0,practiceMinutes:0,practiceCount:0,selfAssessmentSummary:{NOT_ASSESSED:4}}}});expect(w.text()).toContain('0.0%');expect(w.text()).toContain('0 分钟');w.unmount();w=mount(Sources,{props:{sources:example(1).sources}});expect(w.findAll('.training-sources > details > summary')).toHaveLength(4);expect(w.findAll('a')).toHaveLength(0);for(const s of example(1).sources){expect(w.text()).toContain(s.excerpt);expect(w.text()).not.toContain(s.locator)}
 })
 
 it('unknown old feedback cannot retry into an in-flight different history plan, without waiting for new plan',async()=>{

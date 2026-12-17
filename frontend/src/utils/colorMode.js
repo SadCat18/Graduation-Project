@@ -16,3 +16,23 @@ export function writeColorMode(mode) {
     // Private or restricted browsers can still switch in memory.
   }
 }
+
+export const SOLID_MODE_KEY = 'skatehub.solid-mode'
+
+export function readSolidMode() {
+  try {
+    const preference = localStorage.getItem(SOLID_MODE_KEY)
+    if (preference === 'on' || preference === 'off') return preference === 'on'
+  } catch {
+    // Fall through to the system preference when storage is disabled.
+  }
+  return Boolean(window.matchMedia?.('(prefers-reduced-transparency: reduce)').matches)
+}
+
+export function writeSolidMode(solid) {
+  try {
+    localStorage.setItem(SOLID_MODE_KEY, solid ? 'on' : 'off')
+  } catch {
+    // Keep the switch functional for the current visit.
+  }
+}

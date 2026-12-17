@@ -54,8 +54,11 @@ public class AiCoachContentRecommendService {
 
     public List<AiCoachRelatedVideoResponse> recommendVideos(String question, String reply) {
         IntentProfile intent = buildIntentProfile(question, reply);
+        boolean footBrake = AiCoachLessonMatch.footBrake(question);
         return videoRepository.findAllByOrderByCreateTimeDesc().stream()
-                .map(video -> new ScoredVideo(video, scoreVideo(video, intent)))
+                .filter(video -> !footBrake || AiCoachLessonMatch.footBrake(video.getTitle()) || AiCoachLessonMatch.footBrake(video.getIntro()))
+                .map(video -> new ScoredVideo(video, scoreVideo(video, intent)
+                        + (footBrake && AiCoachLessonMatch.footBrake(video.getTitle()) ? 42 : 0)))
                 .filter(item -> item.score() > 0)
                 .sorted(Comparator.comparingInt(ScoredVideo::score).reversed()
                         .thenComparing(item -> item.video().getCreateTime(), Comparator.nullsLast(Comparator.reverseOrder())))
@@ -72,6 +75,8 @@ public class AiCoachContentRecommendService {
     }
 
     public List<AiCoachRelatedActivityResponse> recommendActivities(String question, String reply) {
+        // Keep general skills advice from turning into an unrelated invitation list.
+        if (!containsAny(normalize(question), "活动", "约板", "同城", "比赛", "聚会", "集合")) return List.of();
         IntentProfile intent = buildIntentProfile(question, reply);
         return activityRepository.findAll().stream()
                 .filter(this::isVisibleActivity)
@@ -94,10 +99,10 @@ public class AiCoachContentRecommendService {
     private IntentProfile buildIntentProfile(String question, String reply) {
         String text = normalize(question) + " " + normalize(reply);
         Set<String> keywords = new LinkedHashSet<>();
-        addKeywords(keywords, text, "ollie", "滑行", "平衡", "动作", "技巧", "练习", "训练", "落地", "刹车",
+        addKeywords(keywords, text, "ollie", "滑行", "平衡", "动作", "技巧", "练习", "训练", "落地", "脚刹", "脚煞", "刹车",
                 "转体", "新手", "入门", "教学", "板", "轮", "桥", "轴承", "护具", "鞋", "装备", "活动", "约板", "同城", "比赛");
 
-        boolean trickIntent = containsAny(text, "ollie", "动作", "技巧", "练习", "训练", "落地", "平衡", "教学", "入门", "滑行", "刹车");
+        boolean trickIntent = containsAny(text, "ollie", "动作", "技巧", "练习", "训练", "落地", "平衡", "教学", "入门", "滑行", "脚刹", "脚煞", "刹车");
         boolean gearIntent = containsAny(text, "装备", "板面", "板桥", "轮子", "轮", "轴承", "砂纸", "鞋", "护具", "选板");
         boolean activityIntent = containsAny(text, "活动", "约板", "同城", "比赛", "聚会", "参加", "集合");
 

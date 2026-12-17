@@ -23,7 +23,8 @@ assert.ok(compactApi.includes("levelRoadmap:()=>http.get('/api/user/level-roadma
 
 assert.match(profile, /import\s+GrowthCenterPanel\s+from\s+['"]\.\.\/components\/growth\/GrowthCenterPanel\.vue['"]/, 'profile imports panel')
 assert.match(profile, /const\s+profileTabs\s*=\s*\[[^;]*?\[\s*['"]growth['"],\s*['"]成长中心['"]\s*\]/, 'profile defines the growth tab')
-assert.match(profile, /<button\s+v-for="\[key, label\] in profileTabs"[^>]*@click="switchProfileTab\(key\)"[^>]*>\s*{{\s*label\s*}}/, 'profile renders clickable tab labels')
+assert.match(profile, /<button\s+v-for="\[key, label\] in group.links"[^>]*@click="switchProfileTab\(key\)"[^>]*>\s*{{\s*label\s*}}/, 'profile renders clickable tab labels')
+assert.match(profile, /links:\s*indexes\.map\(index\s*=>\s*profileTabs\[index\]\)/, 'grouped navigation maps all destinations through existing tab definitions')
 assert.match(profile, /profileTab\s*===\s*['"]growth['"]/, 'profile mounts panel only on growth tab')
 assert.match(profile, /<GrowthCenterPanel[^>]*:profile="profile"[^>]*@experience-changed="loadProfile"/s, 'profile passes profile and reload handler')
 assert.ok(compact(profile).includes('profile.nextLevelNeedExp=Number(user?.nextLevelNeedExp??100)'), 'profile preserves a zero next-level sentinel')

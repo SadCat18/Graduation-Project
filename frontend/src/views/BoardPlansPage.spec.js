@@ -11,6 +11,8 @@ describe('SYNTHETIC personal snapshots frontend',()=>{
   beforeEach(async()=>{vi.resetAllMocks();localStorage.setItem('skate_token','test');localStorage.setItem('skate_role','USER');api.plans.mockResolvedValue({list:[snapshot],total:1});api.plan.mockResolvedValue({snapshot,latestEvaluation:{...snapshot,totalCents:2000,validationState:'MANUFACTURER_COMPLETE'}});wrapper=mount(Page,{global:{stubs:{RouterLink:true}}});await flushPromises()})
   afterEach(()=>wrapper.unmount())
   it('separates snapshot and latest price, copy remains historical',async()=>{
+    expect(wrapper.text()).toContain('2026年10月10日 08:00（北京时间）')
+    expect(wrapper.text()).not.toContain('T00:00:00Z')
     await button('查看合成历史方案').trigger('click');await flushPromises();expect(wrapper.get('[data-testid="saved-snapshot"]').text()).toContain('¥10.00');expect(wrapper.get('[data-testid="latest-evaluation"]').text()).toContain('¥20.00')
     api.copy.mockResolvedValue({...snapshot,key:'TEST-COPY',historicalCopy:true,copiedFromKey:'TEST-S'});await button('复制历史方案').trigger('click');await flushPromises();expect(wrapper.text()).toContain('价格保留原快照');expect(wrapper.get('[data-testid="saved-snapshot"]').text()).toContain('¥10.00')
   })
