@@ -8,7 +8,8 @@ const props = defineProps({
   selection: { type: Object, default: () => ({}) },
   view: { type: String, default: 'assembled' },
   activeCategory: { type: String, default: 'DECK' },
-  interactive: { type: Boolean, default: true }
+  interactive: { type: Boolean, default: true },
+  picking: Boolean
 })
 const emit = defineEmits(['select', 'available'])
 const stage = ref(null), canvas = ref(null), hotspots = ref({}), hovered = ref('')
@@ -18,10 +19,12 @@ const view = computed(() => normalizeStageView(props.view))
 const viewName = computed(() => ({ assembled:'斜视', top:'俯视', exploded:'拆解', side:'侧视' })[view.value])
 const photo = computed(() => '/board-studio/' + (view.value === 'assembled' ? 'hero' : view.value) + '.webp')
 const sceneSpec = computed(() => normalizeBoardScene(props.selection))
+const stageEmpty = computed(() => !Object.values(sceneSpec.value.present).some(Boolean))
+const highlightedCategory = computed(() => props.picking ? props.activeCategory : '')
 const baseSlots = Object.keys(STUDIO_SLOTS).filter(key => key !== 'RISER')
 const referencePoster = computed(() => {
   const { present, assumed, dimensions:d } = sceneSpec.value
-  return ['loading','static'].includes(renderState.value) && !assumed.length
+  return renderState.value !== 'live' && !assumed.length
     && baseSlots.every(key => present[key] && props.selection[key].key === studyParts[key]?.[0]?.key) && !present.RISER
     && Math.abs(d.deckWidth-20.955)<.001 && Math.abs(d.deckLength-81.153)<.001
     && Math.abs(d.deckWheelbase-36.195)<.001 && Math.abs(d.axleWidth-20.955)<.001
@@ -41,8 +44,8 @@ const posterHotspots = computed(() => {
 const showHotspots = computed(() => {
   const use = renderState.value === 'live' ? hotspots.value : null
   if (!use) return []
-  const featured = [hovered.value, props.activeCategory]
-  if (view.value === 'exploded') featured.push('DECK','TRUCK','WHEEL')
+  const featured = [hovered.value, highlightedCategory.value]
+  if (props.picking && view.value === 'exploded') featured.push('DECK','TRUCK','WHEEL')
   return [...new Set(featured)].filter(key => STUDIO_SLOTS[key] && use[key]).map(key => ({
     key, label: STUDIO_SLOTS[key], x: use[key][0], y: use[key][1]
   }))
@@ -72,7 +75,7 @@ async function start() {
     await nextTick()
     if (current !== ticket || !mounted || !near || !props.interactive || !canvas.value) return
     engine = createStageRenderer(canvas.value, {
-      view: view.value, selection: props.selection, activeCategory: props.activeCategory, reduced: motion?.matches,
+      view: view.value, selection: props.selection, activeCategory: highlightedCategory.value, reduced: motion?.matches,
       ready() {
         if (!mounted || current !== ticket) return
         renderState.value = 'live'; emit('available', true)
@@ -147,7 +150,7 @@ watch(() => props.interactive, enabled => {
   } else { renderState.value = 'loading'; nextTick(start) }
 })
 watch(view, value => engine?.setView(value))
-watch(() => props.activeCategory, value => engine?.setActive(value))
+watch(highlightedCategory, value => engine?.setActive(value))
 watch(() => sceneSpec.value.signature, () => engine?.setSelection(props.selection))
 
 function select(key) {
@@ -199,17 +202,18 @@ function keyboard(event) {
     <div class="board-stage-visual">
       <template v-if="referencePoster">
         <img class="board-stage-poster" data-testid="studio-stage-fallback" :src="photo" alt="" draggable="false"
-          decoding="async" aria-hidden="true">
+          loading="eager" decoding="sync" :fetchpriority="view === 'assembled' ? 'high' : 'auto'" aria-hidden="true">
         <svg class="board-stage-poster-picks" viewBox="0 0 960 688" aria-label="示范板的配件位置">
           <g v-for="hotspot in posterHotspots" :key="hotspot.key" :transform="'translate('+hotspot.point.join(' ')+')'"
-            role="button" tabindex="0" :aria-label="'选择'+hotspot.label" :aria-pressed="activeCategory === hotspot.key"
+            role="button" tabindex="0" :aria-label="'选择'+hotspot.label" :aria-pressed="highlightedCategory === hotspot.key"
             @click="select(hotspot.key)" @keydown.enter.prevent="select(hotspot.key)" @keydown.space.prevent="select(hotspot.key)">
             <circle r="7" class="poster-hit" /><circle r="6" class="poster-mark" /><title>选择{{ hotspot.label }}</title>
           </g>
         </svg>
       </template>
       <StudioProjection v-else-if="renderState !== 'live'" data-testid="studio-stage-fallback"
-        :view="view" :scene="sceneSpec" :active-category="activeCategory" @select="select" />
+        :view="view" :scene="sceneSpec" :active-category="activeCategory" :picking="picking" @select="select" />
+      <p v-if="renderState === 'live' && stageEmpty" class="board-stage-empty">还没选配件</p>
       <canvas v-if="interactive && renderState !== 'fallback'" :key="canvasKey" ref="canvas"
         class="board-stage-canvas" :class="{ready: renderState === 'live'}"
         data-testid="studio-renderer" :aria-label="'滑板 3D '+viewName"
@@ -219,9 +223,9 @@ function keyboard(event) {
         @pointercancel="finishDrag($event,true)" @lostpointercapture="finishDrag($event,true)"
         @pointerleave="hovered = ''; if (!drag?.moved) drag = null"></canvas>
       <button v-for="hotspot in showHotspots" :key="hotspot.key" type="button"
-        class="board-hotspot" :class="{selected: activeCategory === hotspot.key, 'flip-label': hotspot.x > 84}"
+        class="board-hotspot" :class="{selected: highlightedCategory === hotspot.key, 'flip-label': hotspot.x > 84}"
         :style="{left: hotspot.x+'%', top: hotspot.y+'%'}" :aria-label="'选择'+hotspot.label"
-        :aria-pressed="activeCategory === hotspot.key" @click="select(hotspot.key)">
+        :aria-pressed="highlightedCategory === hotspot.key" @click="select(hotspot.key)">
         <span class="board-hotspot-dot" aria-hidden="true"></span>
         <span class="board-hotspot-text" aria-hidden="true">{{ hotspot.label }}</span>
       </button>
@@ -238,14 +242,15 @@ function keyboard(event) {
   --stage-line:color-mix(in srgb,var(--lg-accent,#357365) 19%,transparent);
   --stage-ink:var(--lg-text,#243f36);
   color:var(--stage-ink);overflow:hidden;border-radius:inherit}
-.board-stage-visual{position:absolute;inset:2rem 0 .5rem;isolation:isolate}
+.board-stage-visual{position:absolute;inset:2% 2.5% 4%;isolation:isolate}
+.board-stage-empty{position:absolute;inset:50% 0 auto;margin:0;text-align:center;color:var(--lg-muted);font-size:14px;pointer-events:none}
 .board-stage-poster,.board-stage-poster-picks,.board-stage-canvas{position:absolute;inset:0;width:100%;height:100%;user-select:none;-webkit-user-select:none}
 .board-stage-poster{object-fit:contain;pointer-events:none}
 .board-stage-poster-picks{pointer-events:none}
 .board-stage-poster-picks g{cursor:pointer;outline:none}
 .board-stage-poster-picks .poster-hit{fill:transparent;stroke:transparent;stroke-width:34px;vector-effect:non-scaling-stroke;pointer-events:all}
-.board-stage-poster-picks .poster-mark{fill:#225644;stroke:#e5f5e9;stroke-width:1.6px;vector-effect:non-scaling-stroke;pointer-events:none}
-.board-stage-poster-picks g:is(:focus-visible,[aria-pressed="true"]) .poster-mark{fill:#c7f2c0;stroke:#2b553e;stroke-width:3px}
+.board-stage-poster-picks .poster-mark{opacity:0;fill:#225644;stroke:#e5f5e9;stroke-width:1.6px;vector-effect:non-scaling-stroke;pointer-events:none}
+.board-stage-poster-picks g:is(:hover,:focus-visible,[aria-pressed="true"]) .poster-mark{opacity:1;fill:#c7f2c0;stroke:#2b553e;stroke-width:3px}
 .board-stage-canvas{opacity:0;pointer-events:none;touch-action:pan-y;cursor:grab;outline:none}
 .board-stage-canvas.ready{opacity:1;pointer-events:auto}
 .board-stage-canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--lg-focus,#175f52);border-radius:12px}
@@ -266,7 +271,7 @@ function keyboard(event) {
 .board-hotspot.flip-label .board-hotspot-text{left:auto;right:calc(50% + 9px)}
 .board-hotspot:is(.selected,:focus-visible,:hover) .board-hotspot-text{visibility:visible}
 @media(max-width:620px){
-  .board-stage-visual{inset:1.9rem 0 .4rem}
+  .board-stage-visual{inset:0 2% 2%}
   .board-hotspot{width:44px;height:44px}
 }
 </style>

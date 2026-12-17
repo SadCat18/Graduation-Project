@@ -6,16 +6,22 @@ const props = defineProps({
   open: Boolean,
   title: { type: String, required: true },
   headingId: { type: String, required: true },
-  drawer: Boolean
+  drawer: Boolean,
+  panel: Boolean
 })
 const emit = defineEmits(['close'])
 const dialog = ref(null)
+let wasPanel = false
 
 function syncOpen() {
   const element = dialog.value
   if (!element) return
-  if (props.open && !element.open) element.showModal()
-  else if (!props.open && element.open) element.close()
+  if (element.open && (!props.open || wasPanel !== props.panel)) element.close()
+  if (props.open && !element.open) {
+    wasPanel = props.panel
+    if (wasPanel) element.show()
+    else element.showModal()
+  }
 }
 
 function onOutside(event) {
@@ -27,12 +33,12 @@ function onOutside(event) {
 }
 
 onMounted(syncOpen)
-watch(() => props.open, syncOpen, { flush: 'post' })
+watch(() => [props.open, props.panel], syncOpen, { flush: 'post' })
 </script>
 
 <template>
-  <dialog ref="dialog" class="studio-dialog" :class="{ 'studio-dialog-drawer': drawer }" :aria-labelledby="headingId"
-    @cancel.prevent="emit('close')" @close="open && emit('close')" @click="onOutside">
+  <dialog ref="dialog" class="studio-dialog" :class="{ 'studio-dialog-drawer': drawer, 'studio-dialog-panel': panel }" :aria-labelledby="headingId"
+    @cancel.prevent="emit('close')" @close="open && !dialog?.open && emit('close')" @click="onOutside">
     <div v-if="open" class="studio-dialog-frame">
       <header class="studio-dialog-header">
         <h2 :id="headingId">{{ title }}</h2>
@@ -41,6 +47,7 @@ watch(() => props.open, syncOpen, { flush: 'post' })
         </button>
       </header>
       <div class="studio-dialog-body"><slot /></div>
+      <footer v-if="$slots.footer" class="studio-dialog-footer"><slot name="footer" /></footer>
     </div>
   </dialog>
 </template>
@@ -73,6 +80,12 @@ watch(() => props.open, syncOpen, { flush: 'post' })
 }
 .studio-dialog-header h2 { margin: 0; font-size: 20px; line-height: 1.25; }
 .studio-dialog-body { padding: 16px 18px 18px; }
+.studio-dialog-footer {
+  position: sticky; bottom: 0; z-index: 3;
+  padding: 7px 14px;
+  background: var(--lg-glass); border-top: 1px solid var(--lg-border);
+  -webkit-backdrop-filter: var(--lg-filter); backdrop-filter: var(--lg-filter);
+}
 .studio-dialog-header .studio-icon-button {
   display: grid; place-items: center; flex: none;
   width: 44px; min-height: 44px; padding: 0;
@@ -80,21 +93,35 @@ watch(() => props.open, syncOpen, { flush: 'post' })
   background: var(--lg-surface); color: var(--lg-text);
 }
 .studio-dialog-header .studio-icon-button:hover { border-color: var(--lg-accent); color: var(--lg-accent); }
+.studio-dialog-panel {
+  position: absolute; z-index: 4; inset: 12px 12px 12px auto;
+  width: var(--studio-editor-width, 380px); max-height: none; height: auto; margin: 0;
+  border-radius: 20px; background: var(--lg-surface);
+}
+.studio-dialog-panel .studio-dialog-frame,.studio-dialog-drawer .studio-dialog-frame {
+  display: flex; flex-direction: column; min-height: 100%;
+}
+.studio-dialog-panel .studio-dialog-header,.studio-dialog-drawer .studio-dialog-header { padding: 8px 14px; }
+.studio-dialog-panel .studio-dialog-body,.studio-dialog-drawer .studio-dialog-body { flex: 1; padding: 9px 14px 10px; }
+.studio-dialog-panel .studio-dialog-header h2,.studio-dialog-drawer .studio-dialog-header h2 { font-size: 17px; }
+.studio-dialog-panel .studio-icon-button,.studio-dialog-drawer .studio-icon-button { background: transparent; border-color: transparent; }
 .studio-dialog-drawer {
-  inset: auto 0 0;
+  position: fixed; inset: auto 0 0;
   width: 100%; margin: 0; border-width: 1px 0 0;
   border-radius: 22px 22px 0 0;
-  max-height: min(85vh, 780px); max-height: min(85dvh, 780px);
+  max-height: min(66vh, 730px); max-height: min(66dvh, 730px);
 }
-.studio-dialog-drawer .studio-dialog-header {
-  padding-top: 16px;
-}
+.studio-dialog-drawer::backdrop { background: #080e0b45; }
+.studio-dialog-drawer .studio-dialog-header { padding-top: 14px; }
+.studio-dialog-drawer .studio-dialog-footer { padding-bottom: max(7px, env(safe-area-inset-bottom, 0px)); }
 .studio-dialog-drawer .studio-dialog-header::before {
   content: ""; position: absolute; inset: 6px auto auto calc(50% - 18px);
   width: 36px; height: 3px; border-radius: 99px;
   background: var(--lg-input-border); opacity: .65; pointer-events: none;
 }
-.studio-dialog-drawer .studio-dialog-body { padding-bottom: max(20px, calc(env(safe-area-inset-bottom, 0px) + 12px)); }
+@media (max-height: 470px) {
+  .studio-dialog-drawer { max-height: 85dvh; }
+}
 @keyframes studio-dialog-open {
   from { opacity: 0; translate: 0 9px; }
   to { opacity: 1; translate: 0 0; }

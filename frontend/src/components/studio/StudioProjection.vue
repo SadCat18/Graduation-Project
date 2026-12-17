@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import { STUDIO_SLOTS } from '../../studio/sceneDimensions'
 import { projectBoardDiagram } from '../../studio/sceneProjection'
-const props = defineProps({ scene:{type:Object, required:true},view:String,activeCategory:String })
+const props = defineProps({ scene:{type:Object, required:true},view:String,activeCategory:String,picking:Boolean })
 const emit = defineEmits(['select'])
 const view = computed(() => projectBoardDiagram(props.scene,props.view))
 const labels = computed(() => {
@@ -14,11 +14,11 @@ const labels = computed(() => {
 
 <template>
   <div class="stage-projection">
-    <svg :viewBox="'0 0 '+view.width+' '+view.height" aria-label="所选装备技术示意图">
+    <svg :viewBox="'0 0 '+view.width+' '+view.height" aria-label="滑板预览图">
       <path v-for="(poly,i) in view.polys" :key="poly.category+'-'+i" :d="poly.d" :class="poly.cls"
         :data-projected-part="poly.category" @click="emit('select',poly.category)" />
       <g v-for="{key,point,label} in labels" :key="key" class="projection-target" role="button" tabindex="0"
-        :aria-label="'选择'+label" :aria-pressed="key === activeCategory" :transform="'translate('+point.join(' ')+')'"
+        :aria-label="'选择'+label" :aria-pressed="picking && key === activeCategory" :transform="'translate('+point.join(' ')+')'"
         @click="emit('select',key)" @keydown.enter.prevent="emit('select',key)" @keydown.space.prevent="emit('select',key)">
         <circle r="15" class="projection-hitbox" />
         <circle r="4" class="projection-marker" />
@@ -51,8 +51,8 @@ const labels = computed(() => {
 .stage-projection .hardware{fill:#b9b7a7;stroke:#283631}
 .projection-target{cursor:pointer;outline:none}
 .projection-target .projection-hitbox{fill:transparent;stroke:none}
-.projection-target .projection-marker{fill:#225644;stroke:#e0f2e4;stroke-width:1.5;vector-effect:non-scaling-stroke}
-.projection-target:is(:focus-visible,[aria-pressed="true"]) .projection-marker{fill:#cef2be;stroke:#295440;stroke-width:2.5}
+.projection-target .projection-marker{opacity:0;fill:#225644;stroke:#e0f2e4;stroke-width:1.5;vector-effect:non-scaling-stroke}
+.projection-target:is(:hover,:focus-visible,[aria-pressed="true"]) .projection-marker{opacity:1;fill:#cef2be;stroke:#295440;stroke-width:2.5}
 .stage-projection p{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);margin:0;font-size:13px;font-weight:650;
   white-space:nowrap;color:var(--lg-muted,#4b6056);pointer-events:none}
 </style>

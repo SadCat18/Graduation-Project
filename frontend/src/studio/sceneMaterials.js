@@ -80,7 +80,8 @@ export function createBoardMaterials() {
   }, false)
   const shadow = tex(128, 256, (ctx, w, h) => {
     const gradient = ctx.createRadialGradient(w / 2, h / 2, 2, w / 2, h / 2, w / 2)
-    gradient.addColorStop(0, 'rgba(10,23,18,.32)'); gradient.addColorStop(.47, 'rgba(10,23,18,.21)')
+    gradient.addColorStop(0, 'rgba(3,7,5,.58)'); gradient.addColorStop(.40, 'rgba(4,9,6,.37)')
+    gradient.addColorStop(.79, 'rgba(5,11,7,.10)')
     gradient.addColorStop(1, 'rgba(10,23,18,0)')
     ctx.save(); ctx.translate(w / 2, h / 2); ctx.scale(1, h / w); ctx.translate(-w / 2, -h / 2)
     ctx.fillStyle = gradient; ctx.fillRect(0, h / 2 - w / 2, w, w); ctx.restore()
@@ -92,7 +93,7 @@ export function createBoardMaterials() {
     deck: physical({ color: lacquerPrint ? 0xffffff : 0x315643, map: lacquerPrint, roughness: .44, metalness: .10, clearcoat: .33, clearcoatRoughness: .34 }),
     rail: standard({ color: mapleEdge ? 0xffffff : 0xc18b54, map: mapleEdge, roughness: .65 }),
     maple: standard({ color: 0xa2734c, roughness: .68 }),
-    grip: standard({ color: 0x1b211d, roughness: .93, metalness: .04, bumpMap: grit, bumpScale: .16 }),
+    grip: standard({ color: 0x151a17, roughness: .94, metalness: .03, bumpMap: grit, bumpScale: .13 }),
     alloy: physical({ color: 0xabb7ba, metalness: .73, roughness: .31, clearcoat: .09, envMapIntensity: 1.08 }),
     blackAlloy: standard({ color: 0x374447, metalness: .79, roughness: .33 }),
     steel: standard({ color: 0x555954, metalness: .72, roughness: .36 }),

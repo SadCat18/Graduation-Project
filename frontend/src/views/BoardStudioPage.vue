@@ -1,11 +1,10 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import BoardStage from '../components/studio/BoardStage.vue'
 import StudioDialog from '../components/studio/StudioDialog.vue'
 import StudioGuideForm from '../components/studio/StudioGuideForm.vue'
 import StudioSelectionPanel from '../components/studio/StudioSelectionPanel.vue'
-import StudioSlotStrip from '../components/studio/StudioSlotStrip.vue'
 import { money, priceLabel, reasonLabel, safeSource } from '../board/state'
 import { checkGroups } from '../board/presentation'
 import { studioChannels, studioPartName } from '../studio/catalog'
@@ -25,8 +24,10 @@ const viewOptions = [
   { key: 'exploded', label: '拆解' }, { key: 'side', label: '侧面' }
 ]
 const slots = categories.map(key => ({ key, label: studioLabels[key] }))
-const dialogTitles = { picker: '挑选配件', guide: '帮我搭配', channels: '配件与渠道', options: '搭配选项', checks: '适配详情', save: '保存搭配', share: '分享搭配' }
+const dialogTitles = { guide: '帮我搭配', channels: '配件与渠道', options: '搭配选项', checks: '适配详情', save: '保存搭配', share: '分享搭配' }
 const dialog = ref('')
+const editor = ref(false)
+const editorButton = ref(null)
 const queryMedia = typeof window !== 'undefined' ? window.matchMedia('(max-width: 860px)') : null
 const mobile = ref(Boolean(queryMedia?.matches))
 const render3D = ref(false)
@@ -35,7 +36,6 @@ const stage = ref(null)
 const savedName = ref('')
 const shareAddress = ref('')
 const clipboardNotice = ref('')
-const pickerHeader = ref(null)
 const catalogSize = computed(() => Object.keys(selection.value).length)
 const isDemo = computed(() => status.value === 'demo')
 const busy = computed(() => Boolean(opening.value || saving.value))
@@ -44,11 +44,6 @@ const previewBadge = computed(() => opening.value ? '载入中…' : isDemo.valu
   : savedCurrent.value ? '已保存' : '我的草稿')
 const lockedNames = computed(() => slots.filter(slot => lockedCategories.value.has(slot.key))
   .map(slot => studioPartName(selection.value[slot.key]) || slot.label))
-const deckWidth = computed(() => {
-  const raw = selection.value.DECK?.specs?.widthInch
-  const width = Number(raw?.value ?? raw)
-  return width > 0 && width < 30 ? '板宽 ' + width + '″' : ''
-})
 const briefParts = computed(() => slots.filter(slot => selection.value[slot.key])
   .map(slot => ({ ...slot, part: selection.value[slot.key] })))
 const groupedChannels = computed(() => briefParts.value.map(item => ({
@@ -73,19 +68,33 @@ const evaluationChecks = computed(() => evaluation.value
 const missingData = computed(() => Array.isArray(evaluation.value?.missing)
   ? [...new Set(evaluation.value.missing.map(value => reasonLabel(value, evaluation.value.pricingMode === 'REFERENCE')))] : [])
 
-function updateMedia() {
-  mobile.value = Boolean(queryMedia?.matches)
-  if (!mobile.value && dialog.value === 'picker') dialog.value = ''
+function updateMedia() { mobile.value = Boolean(queryMedia?.matches) }
+function closePicker() {
+  editor.value = false
+  nextTick(() => editorButton.value?.focus({ preventScroll: true }))
 }
-onMounted(() => queryMedia?.addEventListener?.('change', updateMedia))
-onBeforeUnmount(() => queryMedia?.removeEventListener?.('change', updateMedia))
+function editorEscape(event) {
+  if (event.key !== 'Escape' || event.defaultPrevented || mobile.value || !editor.value || dialog.value ||
+      document.querySelector('dialog:modal')) return
+  event.preventDefault()
+  closePicker()
+}
+onMounted(() => {
+  queryMedia?.addEventListener?.('change', updateMedia)
+  document.addEventListener('keydown', editorEscape)
+})
+onBeforeUnmount(() => {
+  queryMedia?.removeEventListener?.('change', updateMedia)
+  document.removeEventListener('keydown', editorEscape)
+})
 function pickCategory(category) {
   setActiveCategory(category)
-  if (mobile.value) dialog.value = 'picker'
+  editor.value = true
 }
-function openPicker() {
-  if (mobile.value) dialog.value = 'picker'
-  else pickerHeader.value?.focus()
+function openPicker() { if (editor.value) closePicker(); else editor.value = true }
+function openSave() {
+  if (isDemo.value) startDemo()
+  dialog.value = 'save'
 }
 function togglePreview() {
   if (previewUnavailable.value) {
@@ -96,7 +105,7 @@ function togglePreview() {
 function blank() {
   dialog.value = ''
   startBlank()
-  openPicker()
+  editor.value = true
 }
 function openShare() {
   shareAddress.value = share() || ''
@@ -123,95 +132,82 @@ async function tryGuide(result) {
   <section class="board-studio" aria-labelledby="board-studio-title" data-testid="board-studio">
     <header class="studio-intro">
       <h1 id="board-studio-title">装板工作室</h1>
-      <div class="studio-utilities">
-        <RouterLink class="studio-text-button studio-browse" aria-label="浏览配件库" :to="{ path: '/parts', query: { from: 'studio' } }" @click="beginBrowse">配件库 <AppIcon name="arrow-right" :size="14" /></RouterLink>
-        <button type="button" class="studio-button studio-guide" data-testid="studio-guide-open" aria-haspopup="dialog" :disabled="busy" @click="dialog = 'guide'">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M10 4Q11 13 19 13Q11 14 10 22Q9 14 1 13Q9 12 10 4ZM19 1Q19.5 5 23 5Q19.5 5.5 19 9Q18.5 5.5 15 5Q18.5 5 19 1Z"/></svg>
-          帮我搭配
-        </button>
-      </div>
+      <span class="studio-sr" role="status" data-testid="studio-preview-status">{{ previewBadge }}</span>
     </header>
 
-    <div class="studio-work">
+    <div class="studio-work" :class="{ 'is-editing': editor }">
       <section class="studio-visual" aria-label="滑板预览">
-        <div class="studio-stage-grid" aria-hidden="true"></div>
-        <div class="studio-stage-top">
-          <span class="studio-stage-status" data-testid="studio-preview-status">{{ previewBadge }}</span>
-          <span v-if="deckWidth" class="studio-measure">{{ deckWidth }}</span>
-        </div>
         <div class="studio-stage-shell">
           <BoardStage ref="stage" :selection="selection" :view="view" :active-category="activeCategory" :interactive="render3D"
-            @available="previewUnavailable = !$event" @select="pickCategory" />
+            :picking="editor" @available="previewUnavailable = !$event" @select="pickCategory" />
         </div>
-        <div class="studio-stage-bottom">
-          <div class="studio-segment studio-views lg-glass" role="group" aria-label="预览视角">
-            <button v-for="option in viewOptions" :key="option.key" type="button"
-              :aria-pressed="view === option.key" @click="setView(option.key)">{{ option.label }}</button>
-          </div>
-          <button class="studio-button studio-live-toggle" data-testid="studio-live-toggle" type="button"
-            :aria-pressed="render3D && !previewUnavailable" :aria-label="previewUnavailable ? '重试 3D' : render3D ? '关闭实时 3D' : '开启实时 3D'" @click="togglePreview">
-            <AppIcon :name="previewUnavailable ? 'refresh' : 'box'" :size="16" />
-            {{ previewUnavailable ? '重试' : '' }}3D
+      </section>
+      <StudioDialog :open="editor" title="挑选配件" heading-id="studio-picker-title" id="studio-picker-drawer" data-testid="studio-picker-dialog"
+        :panel="!mobile" :drawer="mobile" @close="closePicker">
+        <div class="studio-edit-tools">
+          <button type="button" class="studio-text-button" data-testid="studio-guide-open" aria-haspopup="dialog" :disabled="busy" @click="dialog = 'guide'">
+            帮我搭配
           </button>
+          <RouterLink class="studio-text-button" aria-label="浏览配件库" :to="{ path: '/parts', query: { from: 'studio' } }" @click="beginBrowse">配件库 <AppIcon name="arrow-right" :size="14" /></RouterLink>
+          <button v-if="canUndo" class="studio-icon studio-editor-undo" type="button" title="撤销" aria-label="撤销" :disabled="busy" @click="undo">
+            <svg width="19" height="19" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4 3 10l6 6M3 10h11a7 7 0 0 1 7 7v2"/></svg>
+          </button>
+          <button class="studio-icon studio-edit-more" type="button" title="更多搭配选项" aria-label="更多搭配选项" aria-haspopup="dialog" :disabled="busy" @click="dialog = 'options'"><AppIcon name="more" :size="20" /></button>
         </div>
-      </section>
-
-      <section v-if="!mobile" class="studio-selector" aria-labelledby="studio-picker-title">
-        <h2 id="studio-picker-title" class="studio-sr" ref="pickerHeader" tabindex="-1">挑选配件</h2>
-        <StudioSelectionPanel :slots="slots" :category="activeCategory" :selection="selection" :locked-categories="lockedCategories"
-          :demo-candidates="demoCandidates" :demo="isDemo" :busy="busy"
+        <p v-if="actionError && !dialog" class="studio-live-message studio-error" role="alert">
+          {{ actionError }}
+          <button v-if="!isDemo && catalogSize && !evaluation && !evaluationLoading" type="button" class="studio-text-button"
+            :disabled="busy" @click="retryEvaluation()">重试</button>
+        </p>
+        <StudioSelectionPanel :slots="slots" :category="activeCategory" :selection="selection"
+          :locked-categories="lockedCategories" :demo-candidates="demoCandidates" :demo="isDemo" :busy="busy"
           @select="setActiveCategory" @pick="setPart" @lock="toggleLock" @remove="removePart" />
-      </section>
-      <section v-else class="studio-selector studio-mobile-picker" aria-labelledby="studio-picker-title">
-        <h2 id="studio-picker-title" class="studio-sr">挑选配件</h2>
-        <StudioSlotStrip :slots="slots" :active="activeCategory" :selection="selection" :locked="lockedCategories" @select="pickCategory" />
-        <button type="button" class="studio-mobile-current" aria-haspopup="dialog" data-testid="studio-picker-open" @click="openPicker">
-          <strong v-if="selection[activeCategory]">{{ studioPartName(selection[activeCategory]) }}</strong>
-          <strong v-else>{{ studioLabels[activeCategory] }}</strong>
-          <span>换配件 <AppIcon name="arrow-right" :size="16" /></span>
-        </button>
-      </section>
+        <template #footer>
+          <div class="studio-edit-actions">
+            <button class="studio-text-button" type="button" :disabled="busy || !catalogSize" aria-haspopup="dialog" @click="dialog = 'channels'">
+              配件与渠道
+            </button>
+            <button v-if="evaluation?.validationState === 'INCOMPATIBLE'" class="studio-text-button studio-error" type="button"
+              aria-haspopup="dialog" @click="dialog = 'checks'">查看冲突</button>
+            <button class="studio-button studio-primary" data-testid="studio-save" type="button" :disabled="busy || !catalogSize"
+              @click="openSave">{{ saving ? '正在保存…' : '保存搭配' }}</button>
+          </div>
+        </template>
+      </StudioDialog>
     </div>
 
-    <div class="studio-action-bar">
-      <div class="studio-action-summary">
-        <button class="studio-text-button" type="button" :disabled="busy || !catalogSize" aria-haspopup="dialog" @click="dialog = 'channels'">
-          <AppIcon name="posts" :size="17" /> 配件与渠道
+    <div class="studio-toolbar">
+      <div class="studio-preview-controls">
+        <div class="studio-view-control">
+          <select aria-label="预览视角" :value="view" @change="setView($event.target.value)">
+            <option v-for="option in viewOptions" :key="option.key" :value="option.key">{{ option.label }}</option>
+          </select>
+          <svg viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true"><path d="m4 6 4 4 4-4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </div>
+        <button class="studio-button studio-live-toggle" data-testid="studio-live-toggle" type="button"
+          :aria-pressed="render3D && !previewUnavailable" :aria-label="previewUnavailable ? '重试 3D' : render3D ? '关闭实时 3D' : '开启实时 3D'" @click="togglePreview">
+          <AppIcon :name="previewUnavailable ? 'refresh' : 'box'" :size="16" />
+          {{ previewUnavailable ? '重试 3D' : '3D' }}
         </button>
-        <span v-if="coverageLabel">{{ coverageLabel }}</span>
-        <button v-if="evaluation" class="studio-text-button" type="button"
-          :class="{ 'studio-error': evaluation.validationState === 'INCOMPATIBLE' }" aria-haspopup="dialog" @click="dialog = 'checks'">
-          {{ validationStates[evaluation.validationState] || '查看适配' }}
-        </button>
-        <RouterLink v-if="savedCurrent" class="studio-text-button" aria-label="前往我的方案" to="/profile/board-plans">我的方案</RouterLink>
       </div>
-      <div class="studio-actions" role="group" aria-label="搭配操作">
-        <button v-if="canUndo" class="studio-icon" type="button" title="撤销" aria-label="撤销" :disabled="busy" @click="undo">
-          <svg width="19" height="19" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4 3 10l6 6M3 10h11a7 7 0 0 1 7 7v2"/></svg>
-        </button>
-        <button class="studio-icon" type="button" title="分享搭配" aria-label="分享搭配" aria-haspopup="dialog" :disabled="busy || !catalogSize" @click="openShare"><AppIcon name="share" :size="18" /></button>
-        <button class="studio-icon" type="button" title="更多选项" aria-label="更多搭配选项" aria-haspopup="dialog" :disabled="busy" @click="dialog = 'options'"><AppIcon name="more" :size="20" /></button>
-        <button v-if="isDemo" class="studio-button studio-primary" data-testid="studio-begin" type="button" :disabled="busy" @click="startDemo">用这套开始</button>
-        <button v-else class="studio-button studio-primary" data-testid="studio-save" type="button" :disabled="busy || !catalogSize"
-          @click="dialog = 'save'">{{ saving ? '正在保存…' : '保存搭配' }}</button>
-      </div>
+      <button ref="editorButton" class="studio-button studio-primary studio-open" data-testid="studio-picker-open" type="button"
+        aria-haspopup="dialog" aria-controls="studio-picker-drawer" :aria-expanded="editor" :disabled="busy" @click="openPicker">
+        {{ editor ? '看整板' : isDemo ? '开始装板' : '换配件' }} <AppIcon :name="editor ? 'check' : 'arrow-right'" :size="16" />
+      </button>
     </div>
+
     <p v-if="message" :class="message.startsWith('未载入') ? 'studio-live-message' : 'studio-sr'" role="status">{{ message }}</p>
-    <p v-if="actionError && !dialog" class="studio-live-message studio-error" role="alert">
-      {{ actionError }}
-      <button v-if="!isDemo && catalogSize && !evaluation && !evaluationLoading" type="button" class="studio-text-button"
-        :disabled="busy" @click="retryEvaluation()">重试</button>
-    </p>
-
     <StudioDialog :open="Boolean(dialog)" :title="dialogTitles[dialog] || '装板工作室'" heading-id="studio-dialog-title" :data-testid="dialog ? 'studio-' + dialog + '-dialog' : undefined"
-      :drawer="dialog === 'picker'" @close="dialog = ''">
-      <StudioSelectionPanel v-if="dialog === 'picker'" :slots="slots" :category="activeCategory" :selection="selection"
-        :locked-categories="lockedCategories" :demo-candidates="demoCandidates" :demo="isDemo" :busy="busy"
-        @select="setActiveCategory" @pick="setPart" @lock="toggleLock" @remove="removePart" />
-      <StudioGuideForm v-else-if="dialog === 'guide'" :demand="demand" :locked-names="lockedNames" :results="guidedResults"
+      @close="dialog = ''">
+      <StudioGuideForm v-if="dialog === 'guide'" :demand="demand" :locked-names="lockedNames" :results="guidedResults"
         :state="guidedState" :error="guidedError" :loading="guidedLoading" :applying="opening"
         @recommend="requestGuide" @apply="tryGuide" />
       <div v-else-if="dialog === 'options'" class="studio-option-list">
+        <button type="button" class="studio-text-button" :disabled="busy || !catalogSize" @click="openShare"><AppIcon name="share" />分享搭配</button>
+        <button v-if="evaluation" type="button" class="studio-text-button" :disabled="busy" @click="dialog = 'checks'">
+          <AppIcon name="check" />{{ validationStates[evaluation.validationState] || '查看适配' }}
+        </button>
+        <RouterLink v-if="savedCurrent" class="studio-text-button" aria-label="前往我的方案" to="/profile/board-plans"><AppIcon name="collect" />我的方案</RouterLink>
         <button type="button" class="studio-text-button" :disabled="busy" @click="dialog = ''; reset()"><AppIcon name="refresh" />还原示范板</button>
         <button type="button" class="studio-text-button" :disabled="busy" @click="blank"><AppIcon name="plus" />从空白开始</button>
       </div>
@@ -226,6 +222,7 @@ async function tryGuide(result) {
         <button class="studio-text-button" type="button" :disabled="busy || evaluationLoading" @click="dialog = ''; retryEvaluation()">重新检查</button>
       </div>
       <div v-else-if="dialog === 'channels'" class="studio-channel-sheet">
+        <p v-if="coverageLabel">{{ coverageLabel }}</p>
         <ul class="studio-channel-parts">
           <li v-for="item in groupedChannels" :key="item.key">
             <span class="studio-channel-category">{{ item.label }}</span>
@@ -262,49 +259,51 @@ async function tryGuide(result) {
 </template>
 
 <style scoped>
-.board-studio { --studio-radius: 22px; color: var(--lg-text); padding-block: 16px; min-width: 0; }
-.studio-intro,.studio-utilities,.studio-actions,.studio-action-bar,.studio-action-summary { display: flex; align-items: center; }
-.studio-intro { justify-content: space-between; gap: 8px; margin-block-end: 18px; }
-.studio-intro h1 { margin: 0; font-size: clamp(25px, 2.4vw, 34px); font-weight: 730; letter-spacing: -.04em; line-height: 1.2; }
-.studio-utilities { gap: 18px; }
-.studio-segment { display: inline-flex; flex: none; align-items: center; padding: 3px; gap: 3px; border-radius: 13px; }
-.studio-segment button {
-  padding: 0 12px; min-width: 44px; min-height: 44px; border: 1px solid transparent; border-radius: 9px;
-  background: transparent; color: var(--lg-text); font-size: 13px; white-space: nowrap;
-}
-.studio-segment button[aria-pressed="true"],.studio-segment button:not(:disabled):hover {
-  color: var(--lg-accent); background: var(--lg-soft);
-}
-.studio-segment button[aria-pressed="true"] { font-weight: 680; }
-.studio-work { --studio-work-height: clamp(480px, 62vh, 560px); display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(364px, 1fr); gap: clamp(18px, 2vw, 30px); align-items: start; }
-.studio-visual,.studio-selector { box-sizing: border-box; min-width: 0; height: var(--studio-work-height); border-radius: var(--studio-radius); }
+.board-studio { --studio-radius: 26px; color: var(--lg-text); padding-block: 15px 22px; min-width: 0; }
+.studio-intro { margin-block-end: 14px; }
+.studio-intro h1 { margin: 0; font-size: clamp(24px, 2.1vw, 30px); font-weight: 720; letter-spacing: -.045em; line-height: 1.2; }
+.studio-work { position: relative; --studio-editor-width: clamp(342px, 35%, 435px); }
 .studio-visual {
-  display: flex; flex-direction: column; position: relative; isolation: isolate; overflow: hidden;
-  background: radial-gradient(ellipse at 50% 44%, color-mix(in srgb, var(--lg-accent) 20%, var(--lg-tone)), var(--lg-tone) 65%, var(--lg-soft));
+  position: relative; isolation: isolate; overflow: hidden;
+  height: clamp(450px, 62vh, 625px);
+  height: clamp(450px, 62svh, 625px);
+  border-radius: var(--studio-radius);
+  background: radial-gradient(ellipse 59% 60% at 50% 42%, #f7f9f3, #e2e8e0 69%, #d9e1d9);
 }
-.studio-stage-grid {
-  position: absolute; inset: 0; z-index: -1; pointer-events: none;
-  background-image: linear-gradient(90deg, var(--lg-input-border) 1px, transparent 1px), linear-gradient(var(--lg-input-border) 1px, transparent 1px);
-  background-size: 38px 38px; opacity: .11;
-  mask-image: radial-gradient(ellipse at 51% 45%, #000 4%, transparent 74%);
+:global(.app-shell[data-color-mode="dark"] .board-studio .studio-visual) {
+  background: radial-gradient(ellipse 59% 63% at 50% 42%, #303c33, #1b2420 58%, #151a18 100%);
 }
-.studio-stage-top,.studio-stage-bottom { z-index: 3; display: flex; align-items: center; justify-content: space-between; gap: 5px 12px; padding: 14px 16px; }
-.studio-stage-top { position: absolute; inset: 0 0 auto; pointer-events: none; }
-.studio-stage-bottom { position: relative; align-items: center; flex-wrap: wrap; padding-top: 5px; }
-.board-studio :deep(.studio-live-toggle[aria-pressed='true']) { color: var(--lg-accent); border-color: var(--lg-accent); }
-.studio-stage-status,.studio-measure { color: var(--lg-muted); font-size: 13px; font-weight: 550; line-height: 1.5; }
-.studio-measure { font-variant-numeric: tabular-nums; }
-.studio-stage-shell { flex: 1 1 0; min-width: 0; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+.studio-visual::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit;
+  pointer-events: none; box-shadow: inset 0 1px 0 #ffffff14, inset 0 -1px 0 #0b170d10;
+}
+.studio-stage-shell {
+  position: absolute; inset: 0;
+  display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  transition: inset-inline-end .24s cubic-bezier(.2,.76,.23,1);
+}
 .studio-stage-shell > * { grid-area: 1 / 1; }
-.studio-selector { display: flex; flex-direction: column; overflow: hidden; border-radius: 0; }
-.studio-selector > :deep(.studio-selection-panel) { flex: 1; min-height: 0; }
-.studio-selector :deep(.studio-selector-scroller) { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 2px 4px 4px 1px; }
-.studio-mobile-current {
-  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: left;
-  padding: 9px 4px; border: 0; background: transparent; color: var(--lg-text); min-height: 54px; font-size: 14px;
+.studio-work.is-editing .studio-stage-shell { inset-inline-end: calc(var(--studio-editor-width) + 24px); }
+.studio-toolbar,.studio-preview-controls,.studio-edit-tools,.studio-edit-actions { display: flex; align-items: center; min-width: 0; }
+.studio-toolbar { justify-content: space-between; gap: 8px; margin-block-start: 14px; }
+.studio-preview-controls { gap: 4px; background: var(--lg-soft); border-radius: 13px; padding-inline: 3px; }
+.studio-view-control { position: relative; display: grid; }
+.studio-view-control select {
+  appearance: none; -webkit-appearance: none;
+  min-height: 44px; min-width: 71px; padding: 0 25px 0 10px;
+  border: 0; border-radius: 10px; background: transparent;
+  color: var(--lg-text); font-size: 14px; font-weight: 600; cursor: pointer;
 }
-.studio-mobile-current strong { min-width: 0; overflow-wrap: anywhere; line-height: 1.4; }
-.studio-mobile-current span { display: inline-flex; align-items: center; gap: 4px; color: var(--lg-accent); flex: none; }
+.studio-view-control select option { color: var(--lg-text); background: var(--lg-surface); }
+.studio-view-control svg { position: absolute; inset: calc(50% - 6px) 9px auto auto; pointer-events: none; color: var(--lg-muted); }
+.studio-view-control select:hover { color: var(--lg-accent); }
+.studio-edit-tools,.studio-edit-actions { gap: 6px; }
+.studio-edit-tools { margin: 0 -2px 2px; }
+.studio-edit-tools .studio-text-button,.studio-edit-actions .studio-text-button { padding-inline: 6px; }
+.studio-edit-tools .studio-edit-more { margin-inline-start: auto; }
+.studio-edit-tools .studio-editor-undo { margin-inline-start: auto; }
+.studio-edit-tools .studio-editor-undo + .studio-edit-more { margin-inline-start: 0; }
+.studio-edit-actions .studio-primary { margin-inline-start: auto; }
 .board-studio :deep(.studio-button) {
   display: inline-flex; align-items: center; justify-content: center; gap: 4px;
   min-width: 44px; min-height: 44px; padding: 6px 10px; border: 1px solid var(--lg-border);
@@ -317,11 +316,13 @@ async function tryGuide(result) {
 }
 .board-studio :deep(.studio-primary:not(:disabled):hover) { background: var(--lg-primary-hover, var(--lg-primary)); }
 .board-studio :deep(button:disabled) { opacity: .56; cursor: not-allowed; }
-.studio-action-bar { justify-content: space-between; flex-wrap: wrap; gap: 0 12px; margin-top: 16px; }
-.studio-action-summary { gap: 0 14px; min-width: 0; flex-wrap: wrap; }
-.studio-action-summary > span { color: var(--lg-muted); font-size: 13px; }
-.studio-actions { margin-inline-start: auto; }
-.studio-actions .studio-primary { margin-inline-start: 6px; padding-inline: 20px; }
+.studio-toolbar .studio-live-toggle {
+  background: transparent; border-color: transparent; font-size: 14px;
+  color: var(--lg-muted); padding-inline: 7px; border-radius: 10px;
+}
+.studio-toolbar .studio-live-toggle:not(:disabled):hover { border-color: transparent; background: var(--lg-surface); }
+.studio-toolbar .studio-live-toggle[aria-pressed="true"] { color: var(--lg-accent); background: var(--lg-surface); }
+.studio-toolbar .studio-open { gap: 8px; padding-inline: 18px; min-height: 46px; font-size: 14px; border-radius: 13px; }
 .studio-icon { display: grid; place-items: center; inline-size: 44px; block-size: 44px; padding: 0; color: var(--lg-muted); border: 0; background: transparent; border-radius: 50%; }
 .studio-icon:hover { color: var(--lg-text); background: var(--lg-soft); }
 .studio-option-list { display: grid; gap: 6px; }
@@ -356,26 +357,14 @@ async function tryGuide(result) {
 .studio-sr { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; white-space: nowrap; }
 
 @media (max-width: 860px) {
-  .board-studio { --studio-radius: 18px; padding-block: 9px 6px; }
+  .board-studio { --studio-radius: 20px; padding-block: 10px 12px; }
   .studio-intro { margin-bottom: 12px; }
-  .studio-intro h1 { font-size: clamp(21px, 5.8vw, 27px); }
-  .studio-utilities { gap: 9px; }
-  .studio-work { grid-template-columns: minmax(0, 1fr); gap: 10px; }
-  .studio-visual,.studio-selector { height: auto; }
-  .studio-stage-shell { flex: 0 0 auto; height: clamp(226px, 38vh, 375px); height: clamp(226px, 38dvh, 375px); }
-  .studio-stage-top,.studio-stage-bottom { padding: 10px 12px; gap: 4px; }
-  .studio-stage-bottom { padding-top: 0; }
-  .studio-measure,.studio-stage-status { font-size: 12px; }
-  .studio-segment button { padding-inline: 6px; font-size: 12px; }
-  .studio-action-bar { margin-top: 8px; gap: 0 6px; }
-  .studio-action-summary { gap: 0 8px; }
-  .board-studio :deep(.studio-button) { padding-inline: 9px; }
+  .studio-intro h1 { font-size: clamp(21px, 5.5vw, 27px); }
+  .studio-visual { height: clamp(262px, 48svh, 420px); }
+  .studio-work.is-editing .studio-stage-shell { inset: 0 0 auto; height: clamp(82px, calc(34dvh - 137px), 207px); }
+  .studio-toolbar { margin-block-start: 10px; }
 }
-@media (max-width: 365px) {
-  .studio-utilities { gap: 5px; }
-  .studio-browse svg,.studio-guide svg { display: none; }
-  .studio-stage-bottom { padding-inline: 7px; }
-  .studio-segment { gap: 0; }
-  .studio-actions .studio-primary { margin-inline-start: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  .studio-stage-shell { transition: none; }
 }
 </style>

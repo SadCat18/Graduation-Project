@@ -9,7 +9,7 @@ import { createBoardModel } from './sceneModel'
 import { normalizeBoardScene, normalizeStageView } from './sceneDimensions'
 
 const PRESETS = {
-  assembled: { theta: .86, phi: 1.055, roll: .13, expanded: 0 },
+  assembled: { theta: .97, phi: 1.19, roll: .12, expanded: 0 },
   top: { theta: 0, phi: .024, roll: Math.PI / 2, expanded: 0 },
   side: { theta: Math.PI / 2, phi: Math.PI / 2 - .012, roll: .015, expanded: 0 },
   exploded: { theta: .86, phi: 1.96, roll: -.41, expanded: 1 }
@@ -28,7 +28,7 @@ export function createStageRenderer(canvas, options) {
     renderer = new WebGLRenderer({ canvas, context: gl, alpha: true, antialias: true })
     renderer.setClearColor(0x000000, 0)
     renderer.toneMapping = ACESFilmicToneMapping
-    renderer.toneMappingExposure = 1.12
+    renderer.toneMappingExposure = 1
     renderer.outputColorSpace = SRGBColorSpace
     pmrem = new PMREMGenerator(renderer)
     room = new RoomEnvironment()
@@ -37,7 +37,7 @@ export function createStageRenderer(canvas, options) {
     room.dispose(); room = null
     pmrem.dispose(); pmrem = null
     scene.environment = environmentTexture.texture
-    scene.environmentIntensity = .82
+    scene.environmentIntensity = .62
     materials = createBoardMaterials()
     shadowGeometry = new PlaneGeometry(1, 1)
   } catch (error) {
@@ -49,13 +49,13 @@ export function createStageRenderer(canvas, options) {
   const ray = new Raycaster()
   const shadow = new Mesh(shadowGeometry, materials.shadow)
   shadow.rotation.x = -Math.PI / 2; scene.add(shadow)
-  const sky = new HemisphereLight(0xe6f1eb, 0x827361, 1.32); scene.add(sky)
+  const sky = new HemisphereLight(0xdfede3, 0x6e6156, .88); scene.add(sky)
   function light(color, power, x, y, z) {
     const l = new DirectionalLight(color, power); l.position.set(x, y, z); scene.add(l)
   }
-  light(0xfff1db, 2.45, -38, 70, 28)
-  light(0xcde3f4, 1.68, 53, 48, -42)
-  light(0xf2e2c0, .89, -42, -20, -48)
+  light(0xffeed5, 2.85, -46, 71, 19)
+  light(0xd2ece7, 2.26, 28, 44, -51)
+  light(0xf2e2d0, .38, 25, -10, -49)
   const cameraTarget = new Vector3()
   const cameraSpace = new Box3(), worldBounds = new Box3()
   const hotspotWorld = new Vector3()
@@ -147,7 +147,7 @@ export function createStageRenderer(canvas, options) {
     const d = data.dimensions
     shadow.position.y = model.baseY - value * 12.35
     shadow.scale.set((Math.max(d.deckWidth,d.axleWidth) + 22 + value * 20) * 1.04, d.deckLength * 1.18, 1)
-    materials.shadow.opacity = .78 - value * .25
+    materials.shadow.opacity = .96 - value * .36
     model.model.updateMatrixWorld(true)
   }
 
@@ -163,7 +163,9 @@ export function createStageRenderer(canvas, options) {
     cameraSpace.copy(worldBounds).applyMatrix4(camera.matrixWorldInverse)
     const extentX = Math.max(cameraSpace.max.x, -cameraSpace.min.x)
     const extentY = Math.max(cameraSpace.max.y, -cameraSpace.min.y)
-    const bound = Math.max(extentY + 3.6, (extentX + 4.0) / a)
+    // Give the product edge and the two kicktails a deliberate margin in each preset.
+    const room = width < 540 ? 6.8 : 9.5
+    const bound = Math.max(extentY + room, (extentX + room) / a)
     const h = Math.max(zoom || 0, 11, bound)
     camera.left = -h * a; camera.right = h * a; camera.top = h; camera.bottom = -h
     camera.updateProjectionMatrix()
