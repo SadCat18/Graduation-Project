@@ -7,7 +7,7 @@ const mapCardBlock = source.match(/\.map-card\s*\{[\s\S]*?\n\}/)?.[0] || ''
 
 assert.match(
   source,
-  /\.right-pane\s*\{[\s\S]*position:\s*sticky[\s\S]*top:\s*74px[\s\S]*max-height:\s*calc\(100vh - 90px\)[\s\S]*overflow-y:\s*auto/,
+  /\.right-pane\s*\{[\s\S]*position:\s*sticky[\s\S]*top:\s*100px[\s\S]*max-height:\s*calc\(100vh - 116px\)[\s\S]*overflow-y:\s*auto/,
   'the whole map/sidebar column is sticky and scrolls within the viewport'
 )
 

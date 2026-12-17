@@ -125,7 +125,10 @@ test('运营驾驶舱在窄屏下无横向溢出', async ({ page }) => {
   const quickTop = await page.locator('.dashboard-quick').evaluate(element => element.getBoundingClientRect().top)
   expect(priorityTop).toBeLessThan(kpiTop)
   expect(kpiTop).toBeLessThan(trendTop)
-  expect(trendTop).toBeLessThan(quickTop)
+  expect(quickTop).toBeLessThan(priorityTop)
+  const launch = page.getByRole('button', {name:/新建公告/})
+  await expect(launch).toBeInViewport()
+  await expect(launch).toBeVisible()
 })
 
 test('风险卡跳转会带入待处理筛选', async ({ page }) => {

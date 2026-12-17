@@ -3,6 +3,8 @@ const fs = require('fs')
 const path = require('path')
 
 const apiSource = fs.readFileSync(path.resolve(__dirname, '../src/api/index.js'), 'utf8')
+const appSource = fs.readFileSync(path.resolve(__dirname, '../src/App.vue'), 'utf8')
+const searchSource = fs.readFileSync(path.resolve(__dirname, '../src/components/AppSearch.vue'), 'utf8')
 const growthSource = fs.readFileSync(path.resolve(__dirname, '../src/components/growth/GrowthCenterPanel.vue'), 'utf8')
 const adminSource = fs.readFileSync(path.resolve(__dirname, '../src/views/AdminPage.vue'), 'utf8')
 const profileSource = fs.readFileSync(path.resolve(__dirname, '../src/views/ProfilePage.vue'), 'utf8')
@@ -28,7 +30,13 @@ assert.match(adminSource, /reportFilters/, 'admin report queue should keep filte
 assert.match(adminSource, /false_report/, 'admin report queue should support false report status')
 
 assert.match(profileSource, /REVIEWABLE/, 'profile activity center should keep a reviewable post-event lane')
-assert.match(homeSource, /runUnifiedSearch/, 'home page should provide unified search')
+assert.match(homeSource, /<form role="search" aria-label="全站搜索"[^>]*@submit\.prevent="openSearch\(true\)"/,
+  'home search box should open unified search and submit the entered keyword')
+assert.match(appSource, /provide\('openSearch', openSearch\)/, 'app shell should expose the shared search controller')
+assert.match(appSource, /<AppSearch ref="appSearch"/, 'app shell should mount unified search')
+assert.match(searchSource, /<dialog id="global-search"[^>]*aria-labelledby="search-title"/,
+  'unified search results should appear in an accessible dialog')
+assert.match(searchSource, /api\.publicSearch\(\{\s*keyword[,\s}]/, 'unified search should query public content')
 assert.match(skateSource, /learningStages/, 'skate page should render a staged learning path')
 assert.match(skateSource, /askCoachForStage/, 'learning path should link a stage to AI Coach')
 assert.match(publishSource, /publishWarnings/, 'post publish should show pre-publish warnings')

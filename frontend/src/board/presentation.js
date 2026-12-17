@@ -74,3 +74,28 @@ const publicLimitations = {
   '8.0 exact variant height not separately verified here. Official store unit does not silently overwrite a domestic quote explicitly estimated as a pair.': '8.0 规格的桥高尚未单独核实。官方店的销售单位仅适用于该来源，国内报价仍保留原有按一对桥估算的说明。'
 }
 export const publicLimitation = value => publicLimitations[String(value || '').trim()] || String(value || '')
+
+// Keep manufacturer model and the actual distinguishing choice together, never the catalog key.
+export function boardVariantTitle(plan, index = 0) {
+  const items = plan.items || []
+  const part = category => items.find(i => i.category === category)
+  if (plan.kind === 'COMPLETE') return items[0] ? itemName(items[0]) : `成品整板 ${index + 1}`
+  const deck = part('DECK')
+  const riser = part('RISER')?.specs?.heightMm
+  const keyFacts = [
+    deck?.specs?.widthInch != null && `${deck.specs.widthInch}″`,
+    part('TRUCK')?.specs?.sizeCode,
+    part('WHEEL')?.specs?.diameterMm != null && `${part('WHEEL').specs.diameterMm} mm 轮`,
+    riser != null && `${riser} mm 垫片`
+  ].filter(Boolean)
+  return [deck ? itemName(deck) : `组装方案 ${index + 1}`, ...keyFacts].join(' · ')
+}
+
+export function replacementDifference(previous, next) {
+  if (!validCents(previous?.totalCents) || !validCents(next?.totalCents)) {
+    return '有未计价项，无法比较整套差价'
+  }
+  const delta = next.totalCents - previous.totalCents
+  const prefix = isReference(previous) || isReference(next) ? '参考总价' : '整套总价'
+  return delta === 0 ? `${prefix}不变` : `${prefix}${delta < 0 ? '减少' : '增加'} ¥${(Math.abs(delta) / 100).toFixed(2)}`
+}

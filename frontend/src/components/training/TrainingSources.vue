@@ -1,6 +1,6 @@
 <script setup>
 import { label } from '../../training/display'
-defineProps({ sources: { type: Array, default: () => [] } })
+defineProps({ sources: { type: Array, default: () => [] }, showLocator: { type:Boolean, default:false } })
 </script>
 <template>
   <div class="training-sources">
@@ -9,7 +9,7 @@ defineProps({ sources: { type: Array, default: () => [] } })
       <summary>查看来源：{{ source.title || source.id }} · 版本 {{ source.version ?? '未知' }}</summary>
       <p>状态：{{ label(source.status) }} · 本站文字资料</p>
       <blockquote>{{ source.excerpt || '未提供摘录' }}</blockquote>
-      <p>原文定位（说明）：{{ source.locator || '未提供定位' }}</p>
+      <details v-if="showLocator && source.locator"><summary>资料标识（供核对）</summary><p class="muted">{{ source.locator }}</p></details>
       <p>{{ source.limitations }}</p>
       <p class="muted">文字资料不代表视频理解、专业认证或动作能力认证。</p>
     </details>

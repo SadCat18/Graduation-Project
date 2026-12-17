@@ -26,6 +26,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -35,6 +36,8 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class ActivityService {
+    // ActivityCreateRequest accepts a China wall time (no offset), not the host JVM time zone.
+    private static final ZoneId ACTIVITY_ZONE = ZoneId.of("Asia/Shanghai");
 
     private final ActivityRepository activityRepository;
     private final ActivitySignRepository activitySignRepository;
@@ -50,7 +53,7 @@ public class ActivityService {
         String cityLike = normalizeKeyword(city);
         String districtLike = normalizeKeyword(district);
         String keywordLike = normalizeKeyword(keyword);
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(ACTIVITY_ZONE);
 
         Page<Activity> activityPage = activityRepository.findAll((root, query, builder) -> {
             List<Predicate> predicates = new ArrayList<>();
@@ -60,9 +63,11 @@ public class ActivityService {
                             .in(ActivityStatus.SIGNUP_OPEN, ActivityStatus.FULL, ActivityStatus.ENDED)
             );
             predicates.add(publicVisiblePredicate);
+            Predicate ended = builder.equal(
+                    builder.coalesce(root.get("activityStatus"), root.get("status")), ActivityStatus.ENDED);
             predicates.add(Boolean.TRUE.equals(expired)
-                    ? builder.lessThan(root.get("activityTime"), now)
-                    : builder.greaterThanOrEqualTo(root.get("activityTime"), now));
+                    ? builder.or(ended, builder.lessThan(root.get("activityTime"), now))
+                    : builder.and(builder.not(ended), builder.greaterThanOrEqualTo(root.get("activityTime"), now)));
 
             if (StringUtils.hasText(cityLike)) {
                 predicates.add(builder.or(
@@ -401,7 +406,10 @@ public class ActivityService {
 
     private Map<String, Object> toActivityVO(Activity activity, Long userId) {
         Map<String, Object> map = new HashMap<>();
-        String activityStatus = resolveActivityStatus(activity);
+        String recordedStatus = resolveActivityStatus(activity);
+        // Public display only. Do not rewrite historical records or change sign/check-in state.
+        String activityStatus = (ActivityStatus.SIGNUP_OPEN.equals(recordedStatus) || ActivityStatus.FULL.equals(recordedStatus))
+                && isExpired(activity) ? ActivityStatus.ENDED : recordedStatus;
         map.put("activityId", activity.getActivityId());
         map.put("userId", activity.getUserId());
         map.put("title", activity.getTitle());
@@ -556,7 +564,7 @@ public class ActivityService {
     }
 
     private boolean isExpired(Activity activity) {
-        return activity.getActivityTime() != null && activity.getActivityTime().isBefore(LocalDateTime.now());
+        return activity.getActivityTime() != null && activity.getActivityTime().isBefore(LocalDateTime.now(ACTIVITY_ZONE));
     }
 
     private String normalizeActivityStatus(String status) {
@@ -613,7 +621,7 @@ public class ActivityService {
         if (activityTime == null) {
             throw new BizException("活动时间不能为空");
         }
-        if (activityTime.isBefore(LocalDateTime.now())) {
+        if (activityTime.isBefore(LocalDateTime.now(ACTIVITY_ZONE))) {
             throw new BizException("活动时间不能早于当前时间");
         }
         if (maxNum == null) {

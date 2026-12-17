@@ -2,7 +2,7 @@ const { test, expect } = require('@playwright/test')
 
 test('incomplete legacy plan remains usable for an existing enrollment but cannot be rejoined', async ({ page }) => {
   const plan = { planId: 3, planName: '测试训练计划', durationDays: 3 }
-  const first = { taskId: 1, dayNo: 1, taskTitle: '第一天训练', targetMinutes: 30 }
+  const first = { taskId: 1, dayNo: 1, taskTitle: '第一天训练', targetMinutes: 25 }
   const next = { taskId: 2, dayNo: 2, taskTitle: '第二天训练', targetMinutes: 30 }
   const tasks = [first, next]
   let active = true
@@ -36,8 +36,9 @@ test('incomplete legacy plan remains usable for an existing enrollment but canno
   })
 
   await page.goto('/skate?tab=training')
-  await expect(page.getByText('此阶段暂无独立进度').first()).toBeVisible()
-  await expect(page.getByText('此计划正在进行中，可在下方继续训练。')).toBeVisible()
+  await expect(page.getByRole('heading', { name: '今日训练' })).toBeVisible()
+  await expect(page.getByText('此计划正在进行中，可在上方继续训练。')).toBeVisible()
+  await expect(page.getByLabel('实际时长')).toHaveValue('25')
   await page.getByLabel('实际时长').fill('47')
   await page.getByRole('button', { name: '完成今日任务' }).click()
   await expect(page.locator('.today-card')).toContainText(next.taskTitle)

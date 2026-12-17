@@ -49,7 +49,7 @@ public class AiCoachRagService {
         addTricks(chunks, tokens);
         addTrainingPlans(chunks, tokens);
         addTrainingTasks(chunks, tokens);
-        addVideos(chunks, tokens);
+        addVideos(chunks, tokens, AiCoachLessonMatch.footBrake(normalizedQuestion));
         addPosts(chunks, tokens);
         addEquipments(chunks, tokens);
 
@@ -102,11 +102,16 @@ public class AiCoachRagService {
         }
     }
 
-    private void addVideos(List<AiCoachRagChunk> chunks, List<String> tokens) {
+    private void addVideos(List<AiCoachRagChunk> chunks, List<String> tokens, boolean footBrake) {
         for (Video video : videoRepository.findAllByOrderByCreateTimeDesc()) {
             String title = firstNonBlank(video.getTitle(), "Video");
             String content = firstNonBlank(video.getIntro(), "");
-            int score = score(title, content, tokens, "video", "教学", "视频", "分解", "ollie");
+            int score = score(title, content, tokens, "video", "教学", "视频", "分解", "ollie", "脚刹");
+            if (footBrake && AiCoachLessonMatch.footBrake(title)) score += 64;
+            else if (footBrake && AiCoachLessonMatch.footBrake(content)) score += 32;
+            if (AiCoachLessonMatch.unavailableSource(video.getUrl())) {
+                content = joinText("这是课程文字介绍，当前没有可用的播放源。", content);
+            }
             chunks.add(new AiCoachRagChunk("VIDEO", video.getVideoId(), title, summarize(content),
                     "/videos/" + video.getVideoId(), boost(score, 2)));
         }
@@ -186,7 +191,7 @@ public class AiCoachRagService {
                 tokens.add(part);
             }
         }
-        addIfPresent(tokens, text, "ollie", "shove", "kickflip", "滑行", "刹车", "转弯", "动作", "技巧", "训练", "计划",
+        addIfPresent(tokens, text, "ollie", "shove", "kickflip", "滑行", "脚刹", "脚煞", "刹车", "转弯", "动作", "技巧", "训练", "计划",
                 "练习", "新手", "入门", "装备", "护具", "板", "轮", "鞋", "活动", "比赛", "摔", "疼", "痛", "伤", "肿",
                 "gear", "helmet", "protective", "wrist", "bearing", "wheel", "deck");
         return new ArrayList<>(tokens);

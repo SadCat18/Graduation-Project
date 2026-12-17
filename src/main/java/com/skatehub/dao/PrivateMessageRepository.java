@@ -8,6 +8,7 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -33,6 +34,42 @@ public interface PrivateMessageRepository extends JpaRepository<PrivateMessage, 
             """)
     List<PrivateMessage> visibleReplies(@Param("conversationId") Long conversationId,
                                         @Param("ids") Collection<Long> ids);
+
+    @Query("""
+            SELECT m FROM PrivateMessage m
+            WHERE m.conversationId = :id AND m.status = 'NORMAL'
+              AND (:before IS NULL OR m.messageId < :before)
+              AND (:kind = 'all' OR (:kind = 'text' AND m.messageType = 'text')
+                 OR (:kind = 'media' AND m.messageType IN ('image', 'video'))
+                 OR (:kind = 'file' AND m.messageType = 'file')
+                 OR (:kind = 'voice' AND m.messageType = 'voice'))
+              AND (:keyword = '' OR (m.messageType = 'text' AND LOCATE(LOWER(:keyword), LOWER(m.content)) > 0)
+                 OR LOCATE(LOWER(:keyword), LOWER(COALESCE(m.attachmentName,''))) > 0)
+            ORDER BY m.messageId DESC
+            """)
+    Slice<PrivateMessage> searchHistory(@Param("id") Long id, @Param("before") Long before,
+                                       @Param("keyword") String keyword, @Param("kind") String kind,
+                                       Pageable pageable);
+
+    @Query("""
+            SELECT m FROM PrivateMessage m WHERE m.conversationId = :id
+              AND m.status = 'NORMAL' AND m.messageId > :after ORDER BY m.messageId ASC
+            """)
+    List<PrivateMessage> visibleAfter(@Param("id") Long id, @Param("after") Long after, Pageable pageable);
+
+    // Both production MySQL DATETIME and test H2 store these values as Shanghai wall time.
+    // Native date extraction avoids Hibernate's LOCAL_DATE_TIME type validation for EXTRACT.
+    @Query(value = """
+            SELECT YEAR(create_time), MONTH(create_time), DAY(create_time),
+                   COUNT(DISTINCT sender_id), MIN(sender_id)
+            FROM tb_private_message WHERE conversation_id = :id AND status = 'NORMAL'
+              AND (sender_id = :me OR sender_id = :other)
+              AND create_time >= :start AND create_time < :end
+            GROUP BY YEAR(create_time), MONTH(create_time), DAY(create_time)
+            """, nativeQuery = true)
+    List<Object[]> conversationDays(@Param("id") Long id, @Param("me") Long me,
+                                    @Param("other") Long other,
+                                    @Param("start") LocalDateTime start, @Param("end") LocalDateTime end);
 
     long countByReceiverIdAndReadStatus(Long receiverId, String readStatus);
 

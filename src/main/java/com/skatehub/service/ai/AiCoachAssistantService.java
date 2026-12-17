@@ -162,8 +162,9 @@ public class AiCoachAssistantService {
                 - reply must be useful for skateboard teaching scenarios.
                 - Use Station reference material when it is relevant.
                 - Do not claim SkateHub has a trick, video, plan, post, equipment, or activity unless it appears in the Station reference material.
-                - If the Station reference material is weak or missing, say the station material is limited and give general safe practice guidance.
-                - suggestions should contain 2 to 4 short items, each written as a natural user question or request that extends the current topic. For example, write âè½è¯¦ç»è®²è®²è©é¨åååâ instead of âç»ä¹ æ¶æ³¨æè©é¨ååâ.
+                - If no relevant source was retrieved, say “这次没匹配到合适的站内资料”. Retrieval is not an exhaustive catalog search; never claim that SkateHub has no such lesson based on these search results.
+                - When a reference is labeled as a text introduction without a playable source, describe it as reading material, not a playable video.
+                - suggestions should contain 2 to 4 short natural questions that extend the current topic. For example: “能详细讲讲肩部怎么发力吗？”
                 - suggestions should be specific, contextual follow-ups to your reply, so the next round of conversation stays meaningful and on-topic.
                 - Do not include markdown code fences.
                 """;

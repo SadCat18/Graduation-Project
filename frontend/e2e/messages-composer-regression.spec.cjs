@@ -50,7 +50,8 @@ async function mockThread(page, viewport) {
       const message = { ...history[59], messageId: history.length + 1, content: request.postDataJSON().content, readStatus: '0' }
       history.push(message)
       data = { message }
-    } else if (url.pathname === '/api/messages/unread-count') data = { unreadCount: 0 }
+    } else if (url.pathname === thread + '/spark' && request.method() === 'GET') data = {days:0,todayState:'NONE',throughDate:null,capped:false}
+    else if (url.pathname === '/api/messages/unread-count') data = { unreadCount: 0 }
     else if (url.pathname === thread + '/read' && request.method() === 'POST') {
       reads.push(request.postDataJSON().lastReadMessageId)
       data = {}
@@ -401,8 +402,9 @@ for (const width of [1440, 390]) test(`admin and user sharing ID 7 exchange priv
   await page.goto('/admin')
   await expect.poll(() => paths).toContain('ADMIN/api/admin/stats')
   await expect(page.locator('h1').first()).toBeVisible()
-  const nav = page.locator('a[href="/messages"]:visible')
-  await expect(nav.locator('small')).toHaveText('2')
+  const nav = page.getByRole('link', { name: '私信，2 条未读', exact: true })
+  await expect(nav).toHaveAttribute('href', '/messages')
+  await expect(nav.getByText('2', { exact: true })).toBeVisible()
   await nav.click()
   await expect(page.locator('.conversation-item')).toContainText('滑手七')
   await page.goto('/users/7')
@@ -554,7 +556,8 @@ test.describe('received image preview', () => {
     expect(await page.evaluate(async url => (await fetch(url)).ok, src)).toBe(true)
     await page.goBack()
     await expect(page.locator('.conversation-item')).toBeVisible()
-    await expect(page.locator('dialog')).toHaveCount(0)
+    await expect(page.locator('dialog[aria-label="图片预览"]')).toHaveCount(0)
+    await expect(page.locator('dialog[open]')).toHaveCount(0)
     expect(await page.evaluate(url => fetch(url).then(() => true, () => false), src)).toBe(false)
     expect(requests).toBe(2)
     expect(unexpected).toEqual([])
@@ -1021,6 +1024,37 @@ for (const width of [390, 1440]) test('private video capture and playback at ' +
   })
   await expect(page.locator('dialog[open]')).toHaveCount(0)
   expect(await page.evaluate(src => fetch(src).then(() => true, () => false), lastUrl)).toBe(false)
+})
+
+test('a late read receipt never fades already-visible messages or drops the composer', async ({ page }) => {
+  const { thread } = await mockThread(page, { width: 390, height: 844 })
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  await page.route('**' + thread + '/read', async route => {
+    await gate
+    return route.fulfill({ json: { code: 200, data: {} } })
+  })
+  const read = page.waitForRequest(request => request.url().endsWith(thread + '/read'))
+  await page.goto('/messages/1')
+  await read
+  await expect(page.getByText('历史消息 60', { exact: true }).last()).toBeVisible()
+  const composer = page.getByRole('textbox', { name: '撰写私信' })
+  await composer.fill('等待回执时仍然可以输入')
+  await page.evaluate(() => {
+    const surfaces = [...document.querySelectorAll('.message-thread, .message-scroll, .composer')]
+    window.chatFades = []
+    const observer = new MutationObserver(() => {
+      for (const el of surfaces) if (Number(getComputedStyle(el).opacity) < .99) window.chatFades.push(el.className)
+    })
+    for (const el of surfaces) observer.observe(el, { attributes: true, attributeFilter: ['style'] })
+  })
+  const refreshed = page.waitForResponse(response => new URL(response.url()).pathname === '/api/messages/conversations')
+  release()
+  await refreshed
+  await expect(composer).toBeFocused()
+  await expect(composer).toHaveValue('等待回执时仍然可以输入')
+  expect(await page.evaluate(() => window.chatFades)).toEqual([])
 })
 
 test('two active chats preserve decoded avatars, rows, draft and scroll without flashing', async ({ page, browser }, info) => {

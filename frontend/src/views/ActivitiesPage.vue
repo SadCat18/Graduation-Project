@@ -1,1094 +1,461 @@
-﻿<script setup>
+<script setup>
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
-import SkateboardSketch from '../components/SkateboardSketch.vue'
 import { api } from '../api'
 import { ACTIVITY_STATUS_LABEL, normalizeActivityStatus } from '../constants/activity'
 import { getToken } from '../utils/auth'
 import { loadAMap } from '../utils/amap'
 import { getCachedResource } from '../utils/requestCache'
-import {
-  ACTIVITY_EXPIRY_FILTER,
-  canCancelSignActivity,
-  canSignActivity,
-  filterActivitiesByExpiry,
-  getActivityStatusLabel
-} from '../utils/activityExpiry'
-import { regionOptions } from '../utils/regions'
-import { reviewScoreText, reviewCountText, localReviewSummary } from '../utils/localReviews'
+import { canCancelSignActivity, canSignActivity, filterActivitiesByExpiry, getActivityStatusLabel } from '../utils/activityExpiry'
+import { formatChinaTime } from '../utils/chinaTime'
+import { cityDirectory } from '../utils/regions'
+import { focusContent } from '../utils/pageFocus'
+import { activityAddressLabel, locationPoint, normalizeCity, venueMatches } from '../utils/venueRegion'
+import { reviewScoreText, localReviewSummary } from '../utils/localReviews'
 import { buildActivityPlaceRecommendations } from '../utils/activityPlaceRecommendations'
+import './explore.css'
 
 defineOptions({ name: 'ActivitiesPage' })
-
 const router = useRouter()
-
-const list = ref([])
-const places = ref([])
-const placesLoading = ref(false), placesError = ref('')
-const loading = ref(false)
-const loadError = ref('')
-const mapRequested = ref(false)
-const mapLoading = ref(false)
-const mapReady = ref(false)
-const mapError = ref('')
-const selectedActivityId = ref(null)
-const mobilePanel = ref('list')
-const isCompact = ref(false)
-const activityActionMessage = ref('')
-const activityActionId = ref(null)
-
-const mapRef = ref(null)
-const provinceOptions = ref([])
-const cityOptions = ref([])
-const districtOptions = ref([])
-const regionLoading = reactive({ province: false, city: false, district: false })
-const regionError = reactive({ province: '', city: '', district: '' })
-const regionReady = reactive({ province: false, city: false, district: false })
-const regionSequence = { province: 0, city: 0, district: 0 }
-const filter = reactive({
-  province: '',
-  city: '',
-  district: '',
-  keyword: '',
-  expiry: ACTIVITY_EXPIRY_FILTER.ACTIVE
-})
-
-const isLoggedIn = computed(() => !!getToken())
-const recommendedPlaces = computed(() => buildActivityPlaceRecommendations(places.value, list.value, 8))
-const placeRecommendationSummary = computed(() => {
-  const activeCount = recommendedPlaces.value.filter(item => item.hasActivityLink).length
-  if (activeCount) return `${activeCount} 个场地有关联活动`
-  return recommendedPlaces.value.length ? '按评分与评价热度推荐' : '等待更多场地数据'
-})
-const PLACE_CACHE_TTL = 5 * 60 * 1000
-
-let mapInstance = null
-let citySearchInstance = null
-let activityMarkers = []
-let actionMessageTimer = null
-
-function onResize() {
-  isCompact.value = window.innerWidth <= 768
-}
-
-
-
-function buildQueryParams() {
-  const params = { page: 1, size: 50 }
-  if (filter.city.trim()) params.city = filter.city.trim()
-  if (filter.district.trim()) params.district = filter.district.trim()
-  if (filter.keyword.trim()) params.keyword = filter.keyword.trim()
-  params.expired = filter.expiry === ACTIVITY_EXPIRY_FILTER.EXPIRED
-  return params
-}
-
-function goPublish() {
-  if (!isLoggedIn.value) {
-    router.push('/login')
-    return
+const route = useRoute()
+const directory = ref([]), regionError = ref(false)
+const rows = ref([]), loading = ref(false), loadError = ref(''), total = ref(0)
+const places = ref([]), placesLoading = ref(false), placesError = ref(false)
+const mapRef = ref(null), mapLoading = ref(false), mapReady = ref(false), mapError = ref(false)
+const selectedActivityId = ref(null), compact = ref(false), mobilePanel = ref('list')
+const actionId = ref(null), actionText = ref(''), actionError = ref(false)
+const now = ref(Date.now())
+const advancedFilters = ref(false), advancedToggle = ref(null)
+const cityInput = ref(null), mobileTabs = ref(null), mapHeading = ref(null)
+const pageSize = 50
+let directorySequence = 0
+let map = null, markers = [], mapApi, mapPromise, generation = 0, disposed = false, tick
+let lastQuery = '', lastPanel = '', active = false
+const field = (value, size = 50) => typeof value === 'string' ? value.trim().slice(0, size) : ''
+function readFilters(query = {}) {
+  return {
+    city: field(query.city), district: field(query.district), keyword: field(query.keyword),
+    expiry: query.expiry === 'expired' ? 'expired' : 'active',
+    placeId: /^[1-9]\d{0,15}$/.test(field(query.placeId)) ? query.placeId : '',
+    place: field(query.place, 100)
   }
-  router.push('/activities/publish')
 }
-
-function goPlaceDetail(placeId) {
-  if (!placeId) return
-  router.push(`/places/${placeId}`)
+function queryFor(value) {
+  const clean = readFilters(value)
+  if (clean.expiry === 'active') delete clean.expiry
+  return Object.fromEntries(Object.entries(clean).filter(([, v]) => v))
 }
-
-function goActivityDetail(activityId) {
-  if (!activityId) return
-  router.push(`/activities/${activityId}`)
+const applied = ref(readFilters(route.query))
+const activeExtraCount = computed(() => Number(!!applied.value.district) + Number(!!applied.value.keyword))
+const filter = reactive({ ...applied.value })
+const districtOptions = computed(() => {
+  const city = normalizeCity(filter.city, directory.value)
+  return directory.value.find(row => row.city === city)?.districts || []
+})
+const list = computed(() => filterActivitiesByExpiry(rows.value, applied.value.expiry, now.value)
+  .filter(item => {
+    const { placeId, place } = applied.value
+    if (!placeId) return true
+    return item.placeId ? String(item.placeId) === placeId :
+      Boolean(place && (item.place === place || item.address?.includes(place)))
+  }))
+const recommendedPlaces = computed(() => buildActivityPlaceRecommendations(
+  places.value.filter(item => venueMatches(item, applied.value, directory.value)), list.value, 8
+))
+const area = computed(() => [applied.value.city, applied.value.district].filter(Boolean).join(' · ') || '全国')
+const archive = computed(() => applied.value.expiry === 'expired')
+const hasFilter = computed(() => Object.keys(queryFor(applied.value)).length > 0)
+function onResize() { compact.value = window.innerWidth <= 768 }
+function goPublish() { router.push(getToken() ? '/activities/publish' : '/login') }
+function activityLink(item) {
+  return { path: `/activities/${item.activityId}`, query: queryFor(applied.value) }
 }
-
-const placeScore = reviewScoreText
-function placeScorePercent(place) {
-  return `${(localReviewSummary(place)?.score ?? 0) * 20}%`
+function updateCity() {
+  filter.district = ''
+  filter.placeId = ''
+  filter.place = ''
 }
-
-async function filterByPlace(place) {
-  if (!place?.name) return
-  filter.keyword = place.name
+async function applyFilter(changes = {}) {
+  const next = { ...filter, ...changes }
+  next.city = normalizeCity(next.city, directory.value)
+  const location = { path: '/activities', query: queryFor(next) }
+  if (router.resolve(location).fullPath === route.fullPath) {
+    Object.assign(filter, readFilters(location.query))
+    await loadData()
+  } else await router.replace(location)
+  if (compact.value && advancedFilters.value) {
+    const restoreFocus = document.getElementById('activity-advanced')?.contains(document.activeElement)
+    advancedFilters.value = false
+    if (restoreFocus) {
+      await nextTick()
+      advancedToggle.value?.focus({ preventScroll: true })
+    }
+  }
+}
+function changeCity() {
+  cityInput.value?.focus()
+  cityInput.value?.select()
+}
+async function restore() {
+  if (route.path !== '/activities') return
+  const value = readFilters(route.query)
+  const id = JSON.stringify(value)
+  const panel = route.query.panel === 'map' ? 'map' : 'list'
+  const changed = lastQuery !== id
+  if (!changed && panel === lastPanel) return
+  lastQuery = id
+  lastPanel = panel
+  mobilePanel.value = panel
+  Object.assign(filter, value)
+  applied.value = value
+  if (!changed) return
+  actionText.value = ''
+  selectedActivityId.value = null
+  if (map && value.city) map.setCity(value.city)
   await loadData()
 }
-
-async function loadData() {
+watch(() => route.fullPath, restore)
+async function loadData(append = false) {
+  const current = ++generation
+  const { city, district, keyword, expiry } = applied.value
+  const params = {
+    page: append ? Math.floor(rows.value.length / pageSize) + 1 : 1, size: pageSize,
+    expired: expiry === 'expired', city: city || undefined, district: district || undefined,
+    keyword: keyword || undefined
+  }
   loading.value = true
   loadError.value = ''
+  if (!append) {
+    rows.value = []
+    total.value = 0
+  }
   try {
-    const params = buildQueryParams()
-    let activities
-    if (isLoggedIn.value) {
-      try {
-        activities = await api.myActivities(params)
-      } catch (e) {
-        if (e?.response?.status === 403 || e?.response?.status === 401) {
-          activities = await api.publicActivities(params)
-        } else {
-          throw e
-        }
+    let data
+    if (getToken()) {
+      try { data = await api.myActivities(params) }
+      catch (error) {
+        if (![401,403].includes(error?.response?.status)) throw error
+        data = await api.publicActivities(params)
       }
-    } else {
-      activities = await api.publicActivities(params)
-    }
-
-    list.value = filterActivitiesByExpiry(activities.list || [], filter.expiry)
-    renderActivityMarkers()
-  } catch (e) {
-    loadError.value = e?.message || '活动加载失败，请稍后重试'
+    } else data = await api.publicActivities(params)
+    if (current !== generation || disposed) return
+    if (!Array.isArray(data?.list)) throw new Error()
+    now.value = Date.now()
+    rows.value = append ? [...rows.value, ...data.list] : data.list
+    total.value = data.list.length < pageSize ? rows.value.length : Number(data.total) || rows.value.length
+  } catch (_) {
+    if (current === generation) loadError.value = '活动列表暂时打不开，请稍后重试。'
   } finally {
-    loading.value = false
+    if (current === generation) loading.value = false
   }
 }
-
+async function loadDirectory() {
+  const request = ++directorySequence
+  regionError.value = false
+  try {
+    const result = await cityDirectory()
+    if (!Array.isArray(result) || !result.length) throw new Error()
+    if (!disposed && request === directorySequence) directory.value = result
+  } catch (_) {
+    if (!disposed && request === directorySequence) regionError.value = true
+  }
+}
 async function loadPlaces() {
   if (placesLoading.value) return
-  placesLoading.value = true; placesError.value = ''
+  placesLoading.value = true
+  placesError.value = false
   try {
-    const data = await getCachedResource('public:places', () => api.places(), PLACE_CACHE_TTL)
-    if (!Array.isArray(data)) throw new Error('场地资料格式不可用')
+    const data = await getCachedResource('public:places', () => api.places(), 300000)
+    if (!Array.isArray(data)) throw new Error()
     places.value = data
-  } catch (e) { placesError.value = e?.message || '场地加载失败' }
+  } catch (_) { placesError.value = true }
   finally { placesLoading.value = false }
 }
-
-async function applyFilter() {
-  await loadData()
-}
-
-async function clearFilter() {
-  filter.province = ''
-  filter.city = ''
-  filter.district = ''
-  filter.keyword = ''
-  filter.expiry = ACTIVITY_EXPIRY_FILTER.ACTIVE
-  resetRegion('city'); resetRegion('district')
-  await loadData()
-}
-
-async function sign(item) {
-  if (!isLoggedIn.value) {
-    router.push('/login')
-    return
-  }
-  await api.signActivity(item.activityId)
-  activityActionId.value = item.activityId
-  activityActionMessage.value = `已报名「${item.title}」`
-  window.clearTimeout(actionMessageTimer)
-  actionMessageTimer = window.setTimeout(() => {
-    activityActionMessage.value = ''
-    activityActionId.value = null
-  }, 2200)
-  await loadData()
-}
-
-async function cancelSign(item) {
-  if (!isLoggedIn.value) {
-    router.push('/login')
-    return
-  }
-  await api.cancelSignActivity(item.activityId)
-  activityActionId.value = item.activityId
-  activityActionMessage.value = `已退出「${item.title}」报名`
-  window.clearTimeout(actionMessageTimer)
-  actionMessageTimer = window.setTimeout(() => {
-    activityActionMessage.value = ''
-    activityActionId.value = null
-  }, 2200)
-  await loadData()
-}
-
-function resetRegion(level) {
-  regionSequence[level]++
-  regionLoading[level] = false
-  regionReady[level] = false
-  regionError[level] = ''
-  ;({ city: cityOptions, district: districtOptions })[level].value = []
-}
-async function loadRegion(level) {
-  const sequence = ++regionSequence[level], province = filter.province, city = filter.city
-  regionLoading[level] = true
-  regionError[level] = ''
-  regionReady[level] = false
-  const current = () => sequence === regionSequence[level] && (level === 'province' || province === filter.province) && (level !== 'district' || city === filter.city)
+async function changeSign(item, join) {
+  if (actionId.value || !(join ? canSignActivity(item) : canCancelSignActivity(item))) return
+  if (!getToken()) { router.push('/login'); return }
+  actionId.value = item.activityId
+  actionText.value = ''
+  actionError.value = false
   try {
-    const options = await regionOptions(level, province, city)
-    if (!current()) return
-    ;({ province: provinceOptions, city: cityOptions, district: districtOptions })[level].value = options
-    regionReady[level] = true
-  } catch (e) {
-    if (current()) regionError[level] = e?.message || '地区资料加载失败'
-  } finally { if (current()) regionLoading[level] = false }
+    await (join ? api.signActivity(item.activityId) : api.cancelSignActivity(item.activityId))
+    if (disposed) return
+    actionText.value = join ? `已提交「${item.title}」报名，等待发起人确认。` : `已退出「${item.title}」报名。`
+    await loadData()
+  } catch (_) {
+    actionError.value = true
+    actionText.value = '未能确认报名变化，请稍后查看参与状态。'
+    if (!disposed) await loadData()
+  } finally { actionId.value = null }
 }
-async function onProvinceChange() {
-  filter.city = ''; filter.district = ''
-  resetRegion('city'); resetRegion('district')
-  if (filter.province) await loadRegion('city')
-}
-async function onCityChange() {
-  filter.district = ''; resetRegion('district')
-  if (filter.city) await loadRegion('district')
-}
-
-async function initMap() {
-  await nextTick()
-  if (!mapRef.value || mapInstance || mapLoading.value) return
-
-  try {
-    mapLoading.value = true
-    mapError.value = ''
-    const AMap = await loadAMap()
-    mapInstance = new AMap.Map(mapRef.value, {
-      zoom: 11,
-      center: [116.397428, 39.90923],
-      viewMode: '3D'
-    })
-    citySearchInstance = new AMap.CitySearch()
-    citySearchInstance.getLocalCity((status, result) => {
-      if (status === 'complete' && result?.city && mapInstance) {
-        mapInstance.setCity(result.city)
-      }
-    })
-    mapReady.value = true
-    renderActivityMarkers()
-  } catch (error) {
-    mapInstance?.destroy()
-    mapInstance = null
-    citySearchInstance = null
-    mapReady.value = false
-    mapError.value = error?.message || '地图加载失败，请检查网络或高德 Key 配置'
-  } finally {
-    mapLoading.value = false
-  }
-}
-
-async function requestMap() {
-  mapRequested.value = true
-  await initMap()
-}
-
-function renderActivityMarkers() {
-  if (!mapInstance || !window.AMap) return
-
-  activityMarkers.forEach(marker => marker.setMap(null))
-  activityMarkers = []
-
-  list.value.forEach((item) => {
-    const lng = Number(item.longitude)
-    const lat = Number(item.latitude)
-    if (!Number.isFinite(lng) || !Number.isFinite(lat)) return
-
-    const marker = new window.AMap.Marker({
-      position: [lng, lat],
-      title: item.title,
-      map: mapInstance
-    })
-    marker.on('click', () => locateOnMap(item))
-    activityMarkers.push(marker)
+function renderMarkers() {
+  if (!map || !mapApi) return
+  markers.forEach(marker => marker.setMap(null))
+  markers = []
+  list.value.forEach(item => {
+    const point = locationPoint(item)
+    if (!point) return
+    const marker = new mapApi.Marker({ position: point, title: item.title, map })
+    marker.on('click', () => locate(item))
+    markers.push(marker)
   })
 }
-
-async function locateOnMap(item) {
-  const lng = Number(item.longitude)
-  const lat = Number(item.latitude)
-  if (!Number.isFinite(lng) || !Number.isFinite(lat)) return
-  if (!mapInstance) {
-    await requestMap()
-  }
-  if (!mapInstance) return
+watch(list, renderMarkers)
+async function requestMap() {
+  if (map || disposed) return
+  if (mapPromise) return mapPromise
+  mapLoading.value = true
+  mapError.value = false
+  mapPromise = (async () => {
+    try {
+      await nextTick()
+      const AMap = await loadAMap()
+      if (disposed || !mapRef.value) return
+      mapApi = AMap
+      map = new AMap.Map(mapRef.value, { zoom: 11, viewMode: '3D' })
+      if (applied.value.city) map.setCity(applied.value.city)
+      else if (AMap.CitySearch) new AMap.CitySearch().getLocalCity((status, result) => {
+        if (status === 'complete' && result?.city && map && !applied.value.city && !selectedActivityId.value) map.setCity(result.city)
+      })
+      mapReady.value = true
+      renderMarkers()
+    } catch (_) {
+      map?.destroy()
+      map = null
+      mapReady.value = false
+      mapError.value = true
+    } finally { mapLoading.value = false; mapPromise = null }
+  })()
+  return mapPromise
+}
+async function showMobilePanel(panel, moveFocus = false) {
+  mobilePanel.value = panel
+  await nextTick()
+  if (disposed || !compact.value || mobilePanel.value !== panel) return
+  mobileTabs.value?.scrollIntoView?.({ block: 'start', behavior: 'instant' })
+  if (moveFocus && panel === 'map') focusContent(mapHeading.value, false)
+}
+async function locate(item) {
+  const point = locationPoint(item)
+  if (!point) return
   selectedActivityId.value = item.activityId
-  mapInstance.setZoomAndCenter(14, [lng, lat])
+  if (compact.value && mobilePanel.value !== 'map') await showMobilePanel('map', true)
+  else await nextTick()
+  await requestMap()
+  if (selectedActivityId.value === item.activityId && map) map.setZoomAndCenter(15, point)
 }
-
-function displayAddress(item) {
-  const values = [item.city, item.district, item.place, item.address].filter(Boolean)
-  return values.join(' · ') || '未设置地点'
+function status(item) {
+  return getActivityStatusLabel(item, now.value) || ACTIVITY_STATUS_LABEL[normalizeActivityStatus(item.activityStatus ?? item.status)] || '状态待确认'
 }
-
-function formatTime(item) {
-  if (!item.activityTime) return '未设置'
-  return String(item.activityTime).replace('T', ' ')
-}
-
-function displayActivityStatus(item) {
-  const expiryLabel = getActivityStatusLabel(item)
-  if (expiryLabel) return expiryLabel
-  const status = normalizeActivityStatus(item.activityStatus ?? item.status)
-  return ACTIVITY_STATUS_LABEL[status] || '未知状态'
-}
-
-function activityStatusClass(item) {
-  if (getActivityStatusLabel(item)) return 'expired'
-  return normalizeActivityStatus(item.activityStatus ?? item.status)
-}
-
-function canSign(item) {
-  return canSignActivity(item)
-}
-
-function canCancelSign(item) {
-  return canCancelSignActivity(item)
-}
-
-watch(() => filter.city, (city) => {
-  if (city && mapInstance) {
-    mapInstance.setCity(city)
-  }
-})
-
-watch(mobilePanel, async (next) => {
-  if (next === 'map' && !mapRequested.value) {
-    await requestMap()
-  }
-})
-
-onMounted(async () => {
+function activate() {
+  if (active) return
+  active = true
   onResize()
   window.addEventListener('resize', onResize)
-  loadRegion('province')
-  loadPlaces()
-  await loadData()
-})
+  tick = window.setInterval(() => { now.value = Date.now() }, 30000)
+  void restore()
+}
+function deactivate() {
+  active = false
+  window.removeEventListener('resize', onResize)
+  window.clearInterval(tick)
+}
+onMounted(() => { activate(); void loadDirectory(); void loadPlaces() })
 onActivated(() => {
-  onResize()
-  window.addEventListener('resize', onResize)
-})
-onDeactivated(() => {
-  window.removeEventListener('resize', onResize)
-})
-
-onBeforeUnmount(() => {
-  Object.keys(regionSequence).forEach(level => regionSequence[level]++)
-  window.removeEventListener('resize', onResize)
-  window.clearTimeout(actionMessageTimer)
-  activityMarkers.forEach(marker => marker.setMap(null))
-  activityMarkers = []
-  if (mapInstance) {
-    mapInstance.destroy()
-    mapInstance = null
+  if (!active && lastQuery === JSON.stringify(readFilters(route.query)) && route.path === '/activities') {
+    now.value = Date.now()
+    void loadData()
   }
+  activate()
+})
+onDeactivated(deactivate)
+onBeforeUnmount(() => {
+  disposed = true
+  generation++
+  deactivate()
+  markers.forEach(marker => marker.setMap(null))
+  map?.destroy()
+  map = null
 })
 </script>
 
 <template>
-  <div class="page-grid activity-page">
-    <div v-if="isCompact" class="mobile-switch">
-      <button class="btn-soft" :class="{ active: mobilePanel === 'list' }" @click="mobilePanel = 'list'">活动列表</button>
-      <button class="btn-soft" :class="{ active: mobilePanel === 'map' }" @click="mobilePanel = 'map'">地图与场地</button>
+  <div class="explore-page activity-page">
+    <header class="ex-heading">
+      <div>
+        <p class="ex-kicker">去滑板 / 同城</p>
+        <h1>同城约板活动</h1>
+        <p class="muted">找同城活动，也看看附近有哪些场地。</p>
+      </div>
+      <button class="btn-primary" @click="goPublish"><AppIcon name="plus" :size="17" />发布约板活动</button>
+    </header>
+    <div v-if="compact" ref="mobileTabs" class="ex-tabs explore-switch" role="group" aria-label="活动和地图视图">
+      <button :aria-pressed="mobilePanel === 'list'" @click="showMobilePanel('list')">活动列表</button>
+      <button :aria-pressed="mobilePanel === 'map'" @click="showMobilePanel('map')">地图与场地</button>
     </div>
-    <section v-show="!isCompact || mobilePanel === 'list'" class="left-pane">
-      <div class="card list-card">
-        <div class="list-toolbar">
-          <div>
-            <h2>同城约板活动</h2>
-            <p class="muted">按城市找板友、练习场地和活动。</p>
+    <div class="ex-columns">
+      <section v-show="!compact || mobilePanel === 'list'" class="ex-stack">
+        <div class="ex-panel ex-stack">
+          <form class="ex-filter" @submit.prevent="applyFilter()">
+            <label>城市
+              <input ref="cityInput" v-model="filter.city" list="activity-cities" maxlength="50" placeholder="全国" @input="updateCity" />
+            </label>
+            <datalist id="activity-cities">
+              <option v-for="item in directory" :key="item.province + item.city" :value="item.city">{{ item.province }}</option>
+            </datalist>
+            <div v-show="!compact || advancedFilters" id="activity-advanced" class="ex-filter-more" role="group" aria-label="次级筛选">
+              <label>区县
+                <input v-model="filter.district" list="activity-districts" placeholder="不限" maxlength="50" @input="filter.placeId='';filter.place=''" />
+              </label>
+              <datalist id="activity-districts"><option v-for="d in districtOptions" :key="d" :value="d" /></datalist>
+              <label>关键词<input v-model="filter.keyword" placeholder="地点、动作或活动名" maxlength="50" type="search" /></label>
+            </div>
+            <button type="submit" class="btn-primary">筛选</button>
+          </form>
+          <p v-if="regionError" role="alert" class="muted">地区列表暂不可用，可以直接输入城市。<button @click="loadDirectory">重试地区资料</button></p>
+          <div class="activity-toolbar">
+            <div class="ex-tabs" role="group" aria-label="活动时间">
+              <button aria-label="近期活动" :aria-pressed="!archive" @click="applyFilter({expiry:'active'})">{{ compact ? '近期' : '近期活动' }}</button>
+              <button aria-label="往期活动" :aria-pressed="archive" @click="applyFilter({expiry:'expired'})">{{ compact ? '往期' : '往期活动' }}</button>
+            </div>
+            <button v-if="compact" ref="advancedToggle" class="activity-more-filter" :aria-expanded="advancedFilters" aria-controls="activity-advanced" @click="advancedFilters = !advancedFilters">
+              更多筛选<span v-if="activeExtraCount" class="ex-filter-count" :aria-label="`，已启用 ${activeExtraCount} 项`">{{ activeExtraCount }}</span>
+            </button>
+            <button v-if="hasFilter" class="ex-link activity-filter-clear" aria-label="清除筛选" @click="applyFilter(readFilters())">{{ compact ? '清除' : '清除筛选' }}</button>
           </div>
-          <button class="btn-primary" @click="goPublish">
-            <AppIcon name="plus" :size="15" />
-            发布约板活动
-          </button>
-        </div>
-
-        <div class="filter-row">
-          <select v-model="filter.province" :disabled="!regionReady.province || regionLoading.province" aria-label="省份（用于选择城市）" @change="onProvinceChange">
-            <option value="">省份（用于选择城市）</option>
-            <option v-for="item in provinceOptions" :key="item" :value="item">{{ item }}</option>
-          </select>
-          <select v-model="filter.city" :disabled="!filter.province || !regionReady.city || regionLoading.city" aria-label="城市" @change="onCityChange">
-            <option value="">{{ filter.province ? '选择城市' : '请先选择省份' }}</option>
-            <option v-for="item in cityOptions" :key="item" :value="item">{{ item }}</option>
-          </select>
-          <select v-model="filter.district" :disabled="!filter.city || !regionReady.district || regionLoading.district" aria-label="区县">
-            <option value="">{{ filter.city ? '选择区县（可选）' : '请先选择城市' }}</option>
-            <option v-for="item in districtOptions" :key="item" :value="item">{{ item }}</option>
-          </select>
-          <input v-model="filter.keyword" placeholder="关键词（地点/动作/活动名）" @keyup.enter="applyFilter" />
-          <select v-model="filter.expiry" @change="applyFilter">
-            <option :value="ACTIVITY_EXPIRY_FILTER.ACTIVE">未过期活动</option>
-            <option :value="ACTIVITY_EXPIRY_FILTER.EXPIRED">已过期活动</option>
-          </select>
-          <button class="btn-soft" @click="applyFilter">
-            <AppIcon name="search" :size="15" />
-            筛选
-          </button>
-          <button @click="clearFilter">重置</button>
-        </div>
-
-        <p class="muted">省份仅用于选择城市；地区资料为固定版本，未覆盖的地区可使用关键词查找活动。</p>
-        <div v-for="(label, level) in { province: '省份', city: '城市', district: '区县' }" :key="level">
-          <p v-if="regionLoading[level]" role="status">{{ label }}资料加载中…</p>
-          <p v-if="regionError[level]" role="alert">{{ label }}：{{ regionError[level] }} <button type="button" @click="loadRegion(level)">重试{{ label }}资料</button></p>
-          <p v-if="regionReady[level] && !({ province: provinceOptions, city: cityOptions, district: districtOptions })[level].length">当前资料无下级{{ label }}选项。</p>
-        </div>
-        <div v-if="loading" class="skate-loading-state">
-          <div class="skate-loading-board"><SkateboardSketch class="skate-loading-sketch" /></div>
-          <p>正在加载同城约板活动...</p>
-        </div>
-        <p v-if="loadError" class="error">{{ loadError }}</p>
-        <p v-if="activityActionMessage" class="success action-feedback">{{ activityActionMessage }}</p>
-
-        <div v-if="!loading && !loadError && !list.length" class="empty-state">
-          <p>当前筛选条件下暂无活动，试试更换地区或关键词。</p>
-          <button class="btn-primary" @click="goPublish">发布第一个活动</button>
-        </div>
-
-        <div v-if="!loading && !loadError && list.length" class="motion-list activity-motion-list">
-          <div
-            v-for="(item, index) in list"
-            :key="item.activityId"
-            class="activity-item motion-card"
-            :class="{ active: selectedActivityId === item.activityId }"
-            :style="{ '--motion-index': index }"
-            @click="goActivityDetail(item.activityId)"
-          >
-            <div class="item-top">
-              <h4>{{ item.title }}</h4>
-              <span
-                class="status-tag"
-                :class="`status-${activityStatusClass(item)}`"
-              >
-                {{ displayActivityStatus(item) }}
-              </span>
-            </div>
-            <div class="meta-grid">
-              <span><AppIcon name="notice" :size="13" /> {{ formatTime(item) }}</span>
-              <span><AppIcon name="location" :size="13" /> {{ displayAddress(item) }}</span>
-              <span><AppIcon name="user" :size="13" /> {{ item.signNum }}/{{ item.maxNum || '不限' }} 人 · {{ item.publisherName }}</span>
-            </div>
-            <p class="content">{{ item.content || '暂无说明' }}</p>
-            <div class="inline">
-              <button
-                v-if="canSign(item)"
-                :class="{ 'success-action': activityActionId === item.activityId }"
-                @click.stop="sign(item)"
-              >
-                报名
-              </button>
-              <button
-                v-else
-                class="btn-soft"
-                :class="{ 'success-action': activityActionId === item.activityId }"
-                :disabled="!canCancelSign(item)"
-                @click.stop="cancelSign(item)"
-              >
-                退出报名
-              </button>
-              <button v-if="item.longitude && item.latitude" class="btn-soft" @click.stop="locateOnMap(item)">
-                <AppIcon name="location" :size="14" />
-                {{ mapReady ? '地图定位' : '加载地图定位' }}
-              </button>
+          <div v-if="applied.placeId" class="ex-row ex-note">
+            {{ applied.place || '所选场地' }}
+            <button class="ex-link" @click="applyFilter({placeId:'',place:''})">{{ applied.city ? '查看全市活动' : '不限场地' }}</button>
+          </div>
+          <p v-if="actionText" :class="actionError ? 'ex-alert' : 'ex-note'" role="status">{{ actionText }}</p>
+          <p v-if="loadError" class="ex-alert" role="alert">{{ loadError }} <button @click="loadData()">重试</button></p>
+          <p v-if="loading" role="status">正在查找{{ area }}的活动…</p>
+          <div v-if="!loading && !loadError && !list.length" class="ex-empty">
+            <p class="ex-kicker">{{ area }} / {{ archive ? '往期' : '近期' }}</p>
+            <h2>暂无{{ archive ? '往期' : '近期' }}活动</h2>
+            <p class="muted">{{ hasFilter ? '换个城市或放宽筛选条件，看看还有哪些板友在约练。' : '先看看场地，或从往期活动里找灵感。' }}</p>
+            <div class="ex-actions">
+              <button v-if="!archive" @click="applyFilter({expiry:'expired'})">看往期</button>
+              <button @click="changeCity">换城市</button>
+              <button v-if="compact" @click="showMobilePanel('map', true)">看场地</button>
             </div>
           </div>
+          <article v-for="item in list" :key="item.activityId" class="ex-listing" :class="{ 'is-located': selectedActivityId === item.activityId }">
+            <div class="ex-row">
+              <h2><RouterLink :to="activityLink(item)">{{ item.title }}</RouterLink></h2>
+              <span class="ex-tag">{{ status(item) }}</span>
+            </div>
+            <p><AppIcon name="notice" :size="16" /> {{ formatChinaTime(item.activityTime) }}</p>
+            <p><AppIcon name="location" :size="16" /> {{ activityAddressLabel(item) || '地点待确认' }}</p>
+            <div class="ex-row">
+              <p class="muted">{{ [item.activityType, item.publisherName].filter(Boolean).join(' · ') }}{{ item.activityType || item.publisherName ? ' · ' : '' }}{{ item.signNum == null ? '人数待确认' : `${item.signNum} 人已报名` }}{{ item.maxNum ? ` / ${item.maxNum} 人` : '' }}</p>
+              <div class="ex-actions">
+                <button v-if="canSignActivity(item, now)" :disabled="!!actionId" @click="changeSign(item,true)">报名</button>
+                <button v-else-if="canCancelSignActivity(item, now)" :disabled="!!actionId" @click="changeSign(item,false)">退出报名</button>
+                <button v-if="locationPoint(item)" class="ex-link" :aria-label="`地图定位：${item.title}`" @click="locate(item)">地图定位</button>
+              </div>
+            </div>
+          </article>
+          <button v-if="rows.length < total" :disabled="loading" @click="loadData(true)">加载更多活动</button>
         </div>
-      </div>
-    </section>
-
-    <aside v-show="!isCompact || mobilePanel === 'map'" class="right-pane">
-      <div class="card map-card">
-        <div class="section-head"><h3>活动地图</h3></div>
-        <div v-if="!mapRequested" class="map-lazy-panel">
-          <AppIcon name="map" :size="28" />
-          <strong>地图按需加载</strong>
-          <p>先浏览活动列表；需要定位场地时再加载地图资源，地区筛选独立可用。</p>
-          <button class="btn-primary" @click="requestMap">加载地图</button>
-        </div>
-        <div v-if="mapRequested && mapLoading && !mapReady && !mapError" class="skate-loading-state map-loading-state">
-          <div class="skate-loading-board"><SkateboardSketch class="skate-loading-sketch" /></div>
-          <p>地图加载中...</p>
-        </div>
-        <p v-if="mapError" class="error">{{ mapError }} <button type="button" @click="requestMap">重试地图</button></p>
-        <div v-if="mapRequested" ref="mapRef" class="amap-container"></div>
-      </div>
-
-      <div class="card place-card">
-        <div class="section-head place-head">
-          <div>
-            <h3>推荐场地</h3>
-            <p class="muted">按活动、评分和评价热度自动排序</p>
+      </section>
+      <aside v-show="!compact || mobilePanel === 'map'" class="right-pane ex-stack">
+        <div class="ex-panel map-card">
+          <div class="ex-row">
+            <h2 ref="mapHeading">活动地图</h2>
+            <span class="ex-tag">{{ area }}</span>
           </div>
-          <span class="place-summary">{{ placeRecommendationSummary }}</span>
-        </div>
-        <p v-if="placesLoading" role="status">场地加载中…</p>
-        <p v-if="placesError" role="alert">场地加载失败：{{ placesError }} <button type="button" @click="loadPlaces">重试场地</button></p>
-        <p v-if="!placesLoading && !placesError && !recommendedPlaces.length" class="muted place-empty">当前暂无推荐场地，稍后再来看看。</p>
-        <div class="motion-list place-motion-list">
-          <div
-            v-for="(p, index) in recommendedPlaces"
-            :key="p.placeId"
-            class="place-recommend-item motion-card"
-            :style="{ '--motion-index': index }"
-          >
-            <span class="place-reason">{{ p.recommendReason }}</span>
-            <div class="place-title-row">
-              <strong>{{ p.name }}</strong>
-              <span class="place-score">{{ placeScore(p) }}</span>
-            </div>
-            <p class="muted place-address">
-              <AppIcon name="location" :size="13" />
-              {{ p.address || '暂无地址' }}
-            </p>
-            <div class="place-score-row" aria-hidden="true">
-              <span class="score-track"><i :style="{ width: placeScorePercent(p) }"></i></span>
-              <span>{{ reviewCountText(p) }}</span>
-            </div>
-            <div class="place-tags">
-              <span v-for="tag in p.placeTags" :key="`${p.placeId}-${tag}`">{{ tag }}</span>
-            </div>
-            <p v-if="p.hasActivityLink" class="place-link">
-              关联 {{ p.relatedCount }} 个当前活动
-              <template v-if="p.latestActivity"> · 最近：{{ p.latestActivity.title }}</template>
-            </p>
-            <div class="inline place-actions">
-              <button v-if="p.hasActivityLink" class="btn-soft" @click="filterByPlace(p)">筛选活动</button>
-              <button v-if="p.placeId" class="btn-soft" @click="goPlaceDetail(p.placeId)">查看场地</button>
-            </div>
+          <div v-if="!mapReady" class="ex-map-idle">
+            <AppIcon name="map" :size="35" />
+            <p v-if="mapError" role="alert">地图暂不可用，仍可查看活动和场地地址。</p>
+            <p v-else-if="mapLoading" role="status">地图加载中…</p>
+            <p v-else>有坐标的集合点会标在地图上。</p>
+            <button :disabled="mapLoading" @click="requestMap">{{ mapError ? '重试地图' : '加载地图' }}</button>
+          </div>
+          <div v-show="mapReady || mapLoading" ref="mapRef" class="ex-map"></div>
+          <div v-if="mapReady" class="ex-pins ex-actions">
+            <button v-for="item in list.filter(locationPoint)" :key="item.activityId"
+              :aria-pressed="selectedActivityId === item.activityId" @click="locate(item)">{{ item.title }}</button>
+            <span v-if="!list.some(locationPoint)" class="muted">当前筛选没有带坐标的活动。</span>
           </div>
         </div>
-      </div>
-    </aside>
+        <section id="city-places" class="ex-panel ex-stack">
+          <div class="ex-row">
+            <h2>{{ area }}场地</h2>
+            <button v-if="applied.city || applied.district" class="ex-link" @click="applyFilter({...readFilters(),expiry:applied.expiry})">看全国</button>
+          </div>
+          <p v-if="placesLoading" role="status">场地加载中…</p>
+          <p v-else-if="placesError" role="alert">场地暂不可用。<button @click="loadPlaces">重试场地</button></p>
+          <p v-else-if="!recommendedPlaces.length" class="muted">暂无可确认的{{ area }}场地，试试其他地区。</p>
+          <article v-for="p in recommendedPlaces" :key="p.placeId" class="ex-place-row">
+            <h3><RouterLink :to="`/places/${p.placeId}`">{{ p.name }} ↗</RouterLink></h3>
+            <p class="muted">{{ p.address || '地址待确认' }}</p>
+            <p v-if="localReviewSummary(p)?.count">{{ reviewScoreText(p) }} 分 · {{ localReviewSummary(p).count }} 条本站评价</p>
+            <p v-else class="muted">{{ reviewScoreText(p) }}</p>
+            <button v-if="p.hasActivityLink" class="ex-link" @click="applyFilter({placeId:String(p.placeId),place:p.name,keyword:''})">看 {{ p.relatedCount }} 场相关活动</button>
+          </article>
+        </section>
+      </aside>
+    </div>
   </div>
 </template>
 
 <style scoped>
-.activity-page {
-  align-items: start;
-  grid-template-columns: minmax(0, 1.6fr) minmax(300px, 0.9fr);
-  gap: 18px;
-}
-
-.left-pane,
-.right-pane {
-  min-width: 0;
-}
-
+.explore-switch { scroll-margin-top: 90px; }
 .right-pane {
   position: sticky;
-  top: 74px;
-  max-height: calc(100vh - 90px);
+  top: 100px;
+  max-height: calc(100vh - 116px);
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding-right: 2px;
   scrollbar-width: thin;
 }
-
-.list-card {
+.activity-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+.activity-toolbar .activity-filter-clear { margin-inline-start: auto; }
+.ex-filter-more { display: contents; }
+.ex-filter-count { color: var(--ex-brand); font-variant-numeric: tabular-nums; font-weight: 700; }
+.ex-filter {
   display: grid;
-  gap: 16px;
-  border-radius: 18px;
-  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.06);
-  padding: 18px;
-}
-
-.list-toolbar {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 14px;
-}
-
-.list-toolbar h2 {
-  margin: 0;
-  font-size: 28px;
-}
-
-.list-toolbar .muted {
-  margin: 6px 0 0;
-}
-
-.mobile-switch {
-  display: none;
-  gap: 8px;
-}
-
-.mobile-switch button {
-  flex: 1;
-  min-height: 42px;
-}
-
-.mobile-switch .active {
-  background: var(--surface-muted);
-  border-color: var(--text-soft);
-}
-
-.filter-row {
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: minmax(0,1fr) minmax(0,.9fr) minmax(0,1.5fr) auto;
   gap: 10px;
+  align-items: end;
 }
-
-.filter-row :deep(select),
-.filter-row :deep(input),
-.filter-row :deep(button) {
-  min-height: 42px;
-}
-
-.activity-item {
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  padding: 14px 15px;
-  background: var(--night-surface, #fff);
-  cursor: pointer;
-  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.05);
-  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
-}
-
-.activity-item:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 12px 24px rgba(15, 23, 42, 0.09);
-}
-
-.activity-item.active {
-  border-color: rgba(59, 130, 246, 0.45);
-  box-shadow: 0 0 0 2px rgba(148, 163, 184, 0.18);
-}
-
-.item-top {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-}
-
-.item-top h4,
-.content {
-  margin: 0;
-}
-
-.item-top h4 {
-  font-size: 19px;
-  line-height: 1.35;
-  color: var(--night-text, #0f172a);
-  word-break: break-word;
-}
-
-.status-tag {
-  display: inline-flex;
-  align-items: center;
-  border-radius: 999px;
-  padding: 3px 10px;
-  font-size: 12px;
-  font-weight: 700;
-  border: 1px solid transparent;
-}
-
-.status-0,
-.status-signup_open {
-  color: var(--night-theme-info-text, #0369a1);
-  background: var(--night-theme-info-surface, #e0f2fe);
-  border-color: var(--night-theme-info-border, #bae6fd);
-}
-
-.status-1,
-.status-full {
-  color: var(--night-theme-warn-text, #92400e);
-  background: var(--night-theme-warn-surface, #fef3c7);
-  border-color: var(--night-theme-warn-border, #fde68a);
-}
-
-.status-2,
-.status-3,
-.status-ended,
-.status-canceled,
-.status-expired {
-  color: var(--night-text-muted, #64748b);
-  background: var(--night-surface-muted, #f1f5f9);
-  border-color: var(--night-line-strong, #cbd5e1);
-}
-
-.meta-grid {
+.ex-listing, .ex-place-row { border-top: 1px solid var(--ex-line); padding-top: 14px; }
+.ex-listing { display: grid; gap: 6px; }
+.ex-listing.is-located { border-color: var(--ex-brand); }
+.ex-listing p { font-size: 15px; }
+.ex-place-row p { margin-top: 5px; }
+.map-card { display: grid; gap: 14px; }
+.ex-map-idle {
   display: grid;
-  grid-template-columns: 1.15fr 1.5fr 1fr;
-  gap: 8px 12px;
-  margin-top: 8px;
-  color: var(--night-text-soft, #475569);
-  font-size: 13px;
-}
-
-.meta-grid span {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  word-break: break-word;
-}
-
-.content {
-  margin-top: 10px;
-  color: var(--night-text-soft, #334155);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.manage-box {
-  margin-top: 10px;
-  border-top: 1px dashed var(--line);
-  padding-top: 10px;
-  display: grid;
-  gap: 8px;
-}
-
-.sign-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 8px 10px;
-  background: var(--night-surface-muted, #fafafa);
-}
-
-.inline :deep(button) {
-  min-height: 40px;
-}
-
-.map-card {
-  border-radius: 18px;
-  box-shadow: 0 12px 26px rgba(15, 23, 42, 0.08);
-}
-
-.amap-container {
-  width: 100%;
-  height: 380px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--line);
-  overflow: hidden;
-  background: var(--night-surface-muted, #f1f5f9);
-}
-
-.map-lazy-panel {
-  min-height: 260px;
-  border: 1px dashed var(--night-line-strong, #cbd5e1);
-  border-radius: var(--radius-md);
-  background: var(--night-surface-muted, #f8fafc);
-  display: grid;
+  gap: 12px;
+  min-height: 190px;
   place-items: center;
   align-content: center;
-  gap: 10px;
-  padding: 24px;
+  padding: 18px;
   text-align: center;
-  color: var(--night-text-soft, #334155);
+  background-color: var(--ex-soft);
+  background-image: linear-gradient(32deg, transparent 49%, var(--ex-line) 49%, var(--ex-line) 50%, transparent 50%),
+    linear-gradient(136deg, transparent 49%, var(--ex-line) 49%, var(--ex-line) 50%, transparent 50%);
+  background-size: 88px 74px, 162px 176px;
+  border-radius: 16px;
 }
-
-.map-lazy-panel strong {
-  color: var(--night-text, #111827);
-  font-size: 18px;
-}
-
-.map-lazy-panel p {
-  max-width: 320px;
-  margin: 0;
-  color: var(--text-muted);
-  line-height: 1.5;
-}
-
-.place-card {
-  margin-top: 14px;
-  position: relative;
-  z-index: 1;
-  overflow: hidden;
-  border-radius: 18px;
-  background: radial-gradient(circle at 0% 0%, rgba(20, 184, 166, 0.1), transparent 38%),
-    linear-gradient(180deg, rgba(var(--night-paper-rgb, 255, 255, 255), 0.98), rgba(var(--night-muted-rgb, 248, 250, 252), 0.96));
-  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.08);
-}
-
-.place-head {
-  align-items: flex-start;
-}
-
-.place-head .muted {
-  margin: 4px 0 0;
-  font-size: 13px;
-}
-
-.place-summary {
-  display: inline-flex;
-  align-items: center;
-  min-height: 28px;
-  padding: 4px 10px;
-  border: 1px solid rgba(15, 23, 42, 0.08);
-  border-radius: 999px;
-  background: rgba(var(--night-paper-rgb, 255, 255, 255), 0.72);
-  color: var(--night-text-soft, #334155);
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.place-empty {
-  margin: 2px 0 8px;
-  padding: 10px 12px;
-  border: 1px dashed var(--night-line-strong, #cbd5e1);
-  border-radius: 12px;
-  background: var(--night-surface-muted, #f8fafc);
-}
-
-.place-recommend-item {
-  position: relative;
-  display: grid;
-  gap: 8px;
-  padding: 14px;
-  overflow: hidden;
-  border: 1px solid rgba(148, 163, 184, 0.28);
-  border-radius: 14px;
-  background: rgba(var(--night-paper-rgb, 255, 255, 255), 0.82);
-}
-
-.place-recommend-item::before {
-  content: '';
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 4px;
-  background: linear-gradient(180deg, #0f766e, #38bdf8);
-  opacity: 0.72;
-}
-
-.place-reason {
-  width: fit-content;
-  padding: 4px 9px;
-  border-radius: 999px;
-  background: rgba(15, 118, 110, 0.1);
-  color: var(--night-accent, #0f766e);
-  font-size: 12px;
-  font-weight: 800;
-}
-
-.place-title-row {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.place-title-row strong {
-  min-width: 0;
-  line-height: 1.35;
-}
-
-.place-score {
-  display: inline-grid;
-  place-items: center;
-  flex: 0 0 auto;
-  min-width: 42px;
-  padding: 5px 8px;
-  font-size: 13px;
-  text-align: center;
-  min-height: 34px;
-  border-radius: 12px;
-  background: #111827;
-  color: #fff;
-  font-weight: 900;
-}
-
-.place-address {
-  display: inline-flex;
-  align-items: flex-start;
-  gap: 5px;
-  margin: 0;
-  line-height: 1.5;
-}
-
-.place-score-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 8px;
-  align-items: center;
-  color: var(--text-muted);
-  font-size: 12px;
-}
-
-.score-track {
-  position: relative;
-  height: 6px;
-  overflow: hidden;
-  border-radius: 999px;
-  background: rgba(148, 163, 184, 0.22);
-}
-
-.score-track i {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: linear-gradient(90deg, #0f766e, #38bdf8);
-}
-
-.place-tags {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.place-tags span {
-  padding: 3px 8px;
-  border: 1px solid rgba(148, 163, 184, 0.22);
-  border-radius: 999px;
-  background: rgba(var(--night-muted-rgb, 248, 250, 252), 0.82);
-  color: var(--night-text-soft, #475569);
-  font-size: 12px;
-}
-
-.place-link {
-  margin: 0;
-  color: var(--night-text-soft, #334155);
-  line-height: 1.5;
-}
-
-.place-actions {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  margin-top: 2px;
-}
-
-.place-actions :deep(button) {
-  justify-content: center;
-  min-height: 36px;
-}
-
-.inline :deep(button) {
-  transition: filter 0.18s ease, transform 0.18s ease;
-}
-
-.inline :deep(button:hover:not(:disabled)) {
-  filter: brightness(1.04);
-  transform: translateY(-1px);
-}
-
+.ex-pins button { font-size: 13px; }
 @media (max-width: 980px) {
-  .activity-page {
-    grid-template-columns: 1fr;
-  }
-
-  .filter-row {
-    grid-template-columns: 1fr 1fr;
-  }
-
-  .list-toolbar {
-    flex-direction: column;
-    gap: 10px;
-  }
-
-  .list-toolbar .btn-primary {
-    width: 100%;
-    min-height: 42px;
-  }
-
   .right-pane {
     position: static;
     max-height: none;
     overflow: visible;
-    padding-right: 0;
-  }
-
-  .map-card {
-    position: static;
-  }
-
-  .meta-grid {
-    grid-template-columns: 1fr;
   }
 }
-
-@media (max-width: 640px) {
-  .list-card {
-    padding: 14px;
-    gap: 12px;
-  }
-
-  .place-head,
-  .place-title-row {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .place-summary,
-  .place-score {
-    width: fit-content;
-  }
-
-  .place-actions {
-    grid-template-columns: 1fr;
-  }
-
-  .list-toolbar h2 {
-    font-size: 24px;
-  }
-
-  .filter-row {
-    grid-template-columns: 1fr;
-    gap: 8px;
-  }
-
-  .activity-item {
-    padding: 12px;
-    border-radius: 14px;
-  }
-
-  .item-top {
-    align-items: flex-start;
-  }
-
-  .item-top h4 {
-    font-size: 17px;
-  }
-
-  .status-tag {
-    flex: 0 0 auto;
-  }
-
-  .meta-grid {
-    gap: 6px;
-    font-size: 12px;
-  }
-
-  .content {
-    -webkit-line-clamp: 3;
-  }
-
-  .inline {
-    flex-wrap: wrap;
-  }
-
-  .inline :deep(button) {
-    flex: 1 1 calc(50% - 6px);
-    min-height: 42px;
-  }
-
-  .sign-row {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-}
-
 @media (max-width: 768px) {
-  .mobile-switch {
-    display: flex;
-    position: sticky;
-    top: 8px;
-    z-index: 6;
-    padding: 6px;
-    border: 1px solid rgba(226, 232, 240, 0.9);
-    border-radius: 14px;
-    background: rgba(var(--night-paper-rgb, 255, 255, 255), 0.86);
-    backdrop-filter: blur(12px);
-  }
+  .explore-switch { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); width: 100%; padding: 2px; }
+  .ex-filter { grid-template-columns: minmax(0,1fr) max-content; gap: 9px; }
+  .ex-filter > button { grid-column: 2; grid-row: 1; }
+  .ex-filter-more { grid-column: 1 / -1; grid-row: 2; display: grid; grid-template-columns: minmax(0,.75fr) minmax(0,1fr); gap: 9px; }
+  .activity-toolbar .ex-tabs { padding: 2px; gap: 2px; }
+  .activity-toolbar .ex-tabs button, .activity-toolbar .activity-more-filter { padding-inline: 8px; font-size: 14px; }
+  .activity-toolbar .activity-filter-clear { min-width: 44px; }
 }
-
-@media (max-width: 420px) {
-  .inline :deep(button) {
-    flex: 1 1 100%;
-  }
-
-  .item-top {
-    display: grid;
-  }
-}
-</style>
-
-
-
-
-<style scoped>
-@media(min-width:981px) { .filter-row select,.filter-row input { grid-column:span 2; }.filter-row button { min-width:100px; } }
 </style>

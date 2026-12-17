@@ -18,7 +18,7 @@
         <div class="identity-copy">
           <p class="eyebrow">板友主页</p>
           <h1 id="profile-name">{{ profile.username || '匿名滑手' }}</h1>
-          <p class="bio">{{ profile.bio || '这个滑手还没有填写简介。' }}</p>
+          <p class="bio">{{ profile.bio || (isSelf ? '你还没有填写简介。' : '这位滑友还没有填写简介。') }}</p>
           <div class="profile-meta" aria-label="用户标签">
             <span class="meta-chip level-chip">Lv{{ profile.level || 1 }}</span>
             <span v-if="profile.skateStyle" class="meta-chip">{{ profile.skateStyle }}</span>
@@ -37,7 +37,7 @@
               {{ followStatus?.following ? (followStatus?.mutual ? '互相关注' : '已关注') : '关注' }}
             </button>
           </template>
-          <div class="more-actions" @keydown.esc.stop="closeMoreMenu">
+          <div v-if="!isSelf" class="more-actions" @keydown.esc.stop="closeMoreMenu">
             <button
               class="more-button"
               type="button"
@@ -55,10 +55,6 @@
               <button type="button" role="menuitem" @click="scrollToPosts">
                 <AppIcon name="posts" :size="17" />
                 查看 TA 的帖子
-              </button>
-              <button v-if="isSelf" type="button" role="menuitem" @click="router.push('/profile?tab=settings')">
-                <AppIcon name="user" :size="17" />
-                编辑个人资料
               </button>
             </div>
           </div>
@@ -97,7 +93,10 @@
 
           <div v-if="postsLoading" class="profile-state">正在加载帖子…</div>
           <div v-else-if="postError" class="profile-state">{{ postError }}</div>
-          <div v-else-if="!posts.length" class="profile-state">TA 还没有发布帖子。</div>
+          <div v-else-if="!posts.length" class="profile-state">
+            <p>{{ isSelf ? '你还没有公开帖子。' : '这位滑友还没有发布帖子。' }}</p>
+            <RouterLink class="profile-empty-link" :to="isSelf ? '/community/publish' : '/community'">{{ isSelf ? '写第一篇' : '去帖子广场' }}</RouterLink>
+          </div>
 
           <article
             v-for="post in sortedPosts"
@@ -108,7 +107,7 @@
               <span class="post-category">{{ post.category || '社区分享' }}</span>
               <time>{{ formatTime(post.createTime) }}</time>
             </div>
-            <h3><RouterLink :to="`/community/post/${post.postId}`">{{ post.title }}</RouterLink></h3>
+            <h3><RouterLink :to="postFromUser(post.postId, profile.userId) || '/community'">{{ post.title }}</RouterLink></h3>
             <div class="post-metrics" aria-label="帖子互动数据">
               <span><AppIcon name="like" :size="16" />{{ post.likeCount || 0 }}</span>
               <span><AppIcon name="comment" :size="16" />{{ post.commentCount || 0 }}</span>
@@ -165,6 +164,7 @@ import { api } from '../api'
 import { getRole, getToken } from '../utils/auth'
 import { localImageFallback } from '../utils/imageFallback'
 import { normalizeMediaUrl } from '../utils/url'
+import { postFromUser } from '../utils/communityNavigation.mjs'
 
 const route = useRoute()
 const router = useRouter()
@@ -349,7 +349,7 @@ watch(() => route.params.id, loadAll)
 .bio { max-width: 590px; margin: 7px 0 12px; color: var(--text-soft); line-height: 1.65; }
 .profile-meta { display: flex; flex-wrap: wrap; gap: 7px; }
 .meta-chip { padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; background: rgba(var(--night-paper-rgb, 255,255,255), .6); color: var(--text-soft); font-size: 12px; font-weight: 700; }
-.level-chip { border-color: rgba(249,115,22,.25); color: var(--night-theme-warn-text, #bc5b13); background: rgba(249,115,22,.08); }
+.level-chip { border-color: rgba(249,115,22,.25); color: var(--night-theme-warn-text, #9e4910); background: rgba(249,115,22,.08); }
 .profile-actions { display: flex; align-items: center; gap: 9px; }
 .message-button, .follow-button { display: inline-flex; align-items: center; justify-content: center; min-width: 92px; min-height: 44px; padding: 10px 16px; border-radius: 999px; font-weight: 800; }
 .message-button { border-color: #087a6d; background: #087a6d; color: #fff; box-shadow: 0 8px 18px rgba(8,122,109,.22); }
@@ -428,4 +428,13 @@ watch(() => route.params.id, loadAll)
 }
 @media (max-width: 420px) { .profile-rail { grid-template-columns: 1fr; } .creator-card { grid-column: auto; } .post-topline time { max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }
 @media (prefers-reduced-motion: reduce) { .mobile-actions-enter-active, .mobile-actions-leave-active { transition: none; } }
+
+.user-profile-page .profile-identity { background: var(--lg-surface, var(--surface)); border-radius: 24px; box-shadow: none; }
+.user-profile-page .profile-avatar { width: 72px; height: 72px; }
+.user-profile-page .identity-copy h1 { font-size: clamp(26px, 3.6vw, 36px); line-height: 1.2; }
+.user-profile-page .stats-row { background: var(--lg-surface, var(--surface)); border: 1px solid var(--lg-border, var(--line)); border-radius: 16px; gap: 0; }
+.user-profile-page .stats-row .stat-card { padding: 10px 14px; background: transparent; border: 0; border-radius: 0; box-shadow: none; min-height: 56px; }
+.user-profile-page .stats-row .stat-card + .stat-card { border-left: 1px solid var(--lg-border, var(--line)); }
+.user-profile-page .feed-panel { background: var(--lg-surface, var(--surface)); border-radius: 20px; box-shadow: none; }
+.profile-empty-link { display: inline-flex; align-items: center; min-height: 44px; color: var(--lg-accent, var(--accent)); font-weight: 700; }
 </style>

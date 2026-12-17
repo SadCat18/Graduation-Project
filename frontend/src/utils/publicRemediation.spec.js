@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
-import { regionOptions } from './regions'
+import { cityDirectory, regionOptions } from './regions'
 import regions from '../../public/regions/china-area-5.0.1.json'
 import { localReviewSummary, reviewScoreText, reviewCountText } from './localReviews'
 import { buildActivityPlaceRecommendations } from './activityPlaceRecommendations'
 import { absoluteDate, bulletinTiming, placeTagLabel, sourceLinkLabel } from './publicDisplay'
 import { localImageFallback } from './imageFallback'
 import { api } from '../api'
+import { activityAddressLabel } from './venueRegion'
 import http from '../api/http'
 const response = data => ({ok:true,json:async()=>data})
 afterEach(()=>{vi.unstubAllGlobals();vi.useRealTimers()})
@@ -39,6 +40,15 @@ describe('pinned region snapshot: actual names and independent failure semantics
   fetch.mockResolvedValueOnce(response({}));await expect(regionOptions('province')).rejects.toThrow('格式')
   await expect(regionOptions('district','四川省','北京市')).rejects.toThrow('城市资料不可用')
  })
+ it('rejects corrupt city and district tables without poisoning the next directory retry',async()=>{
+  for(const broken of [{86:[]},{86:{}},{...regions,510000:null},{...regions,510100:[]},{...regions,510100:{510107:''}}]){
+   fetch.mockResolvedValueOnce(response(broken))
+   await expect(cityDirectory()).rejects.toThrow('格式')
+  }
+  const result=await cityDirectory()
+  expect(result.find(row=>row.city==='成都市').districts).toContain('武侯区')
+  expect(result.find(row=>row.city==='仙桃市').districts).toEqual([])
+ })
  it('times out independently of SDK and can retry',async()=>{
   vi.useFakeTimers();fetch.mockImplementationOnce(()=>new Promise(()=>{}))
   const rejected=expect(regionOptions('province')).rejects.toThrow('超时');await vi.advanceTimersByTimeAsync(10001);await rejected
@@ -66,6 +76,13 @@ describe('public contract truthfulness',()=>{
  it('preserves successful empty contracts separately from failures',async()=>{
   const old=http.defaults.adapter;http.defaults.adapter=async config=>({status:200,data:{code:200,data:config.url.includes('posts')?{filterOptions:[],createOptions:[],aliasMap:{}}:[]},headers:{},config})
   try{expect(await api.equipmentCategories()).toEqual([]);expect(await api.postCategories()).toEqual({filterOptions:[],createOptions:[],aliasMap:{}})}finally{http.defaults.adapter=old}
+ })
+ it('keeps a distinct meeting place and missing region context without repeating a full address prefix',()=>{
+  const primary={city:'成都市',district:'成华区',place:'东郊滑板公园',address:'成都市成华区东郊记忆北门'}
+  expect(activityAddressLabel(primary)).toBe('东郊滑板公园 · 成都市成华区东郊记忆北门')
+  expect(activityAddressLabel({...primary,address:null})).toBe('成都市 · 成华区 · 东郊滑板公园')
+  expect(activityAddressLabel({place:'北门',address:'北门'})).toBe('北门')
+  expect(activityAddressLabel({})).toBe('')
  })
  it('fallback changes image once then hides, including initial local image failure',()=>{
   const img=document.createElement('img');img.src='https://example.invalid/avatar';localImageFallback({currentTarget:img},'/fallback/avatar.svg');expect(img.getAttribute('src')).toBe('/fallback/avatar.svg');localImageFallback({currentTarget:img},'/fallback/avatar.svg');expect(img.hidden).toBe(true)

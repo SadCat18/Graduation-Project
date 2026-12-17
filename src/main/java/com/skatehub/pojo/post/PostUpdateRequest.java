@@ -1,7 +1,6 @@
 package com.skatehub.pojo.post;
 
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
 
@@ -15,10 +14,9 @@ public class PostUpdateRequest {
     @Size(max = 20000, message = "正文长度不能超过 20000")
     private String content;
 
-    @Size(max = 4000, message = "图片地址长度不能超过 4000")
+    @Size(max = 1000, message = "图片地址总长度不能超过 1000")
     private String images;
 
-    @Size(max = 30, message = "分类长度不能超过 30")
-    @Pattern(regexp = "^[\\p{IsHan}A-Za-z0-9_\\-\\s]*$", message = "分类格式不合法")
+    @Size(max = 20, message = "分类长度不能超过 20")
     private String category;
 }

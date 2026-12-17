@@ -2,7 +2,7 @@ const { test, expect } = require('@playwright/test')
 
 const category = '技巧交流'
 const oldPost = { postId: 10, title: 'Ollie 练习记录', category, content: '合成测试数据' }
-const newPost = { postId: 41, title: 'Ollie 发布验证', category, content: '合成测试数据' }
+const newPost = { postId: 41, title: 'Ollie 发布验证', category, content: '合成发布测试：记录一次平地练习。' }
 const filters = { category, sort: 'hot', page: '2', keyword: 'Ollie' }
 const listUrl = '/community?' + new URLSearchParams(filters)
 
@@ -41,7 +41,7 @@ function currentQuery(page) {
 test('detail and explicit back preserve the desktop list filters and page', async ({ page }) => {
   await setup(page)
   await page.goto(listUrl + '&unknown=discard')
-  await page.getByRole('button', { name: '查看详情' }).click()
+  await page.getByRole('link', { name: oldPost.title, exact: true }).click()
   await expect(page).toHaveURL(/\/community\/post\/10\?/)
   expect(currentQuery(page)).toEqual(filters)
   await page.getByRole('button', { name: '返回帖子列表' }).click()

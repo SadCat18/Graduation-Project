@@ -1,4 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils'
+import { ref } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Trend from './AdminTrendChart.vue'
 import Donut from './AdminDonutChart.vue'
@@ -24,6 +25,26 @@ beforeEach(() => {
 afterEach(() => { wrapper?.unmount(); document.body.innerHTML=''; vi.unstubAllGlobals() })
 
 describe('chart DOM lifecycle with mocked ECharts and ResizeObserver, not actual canvas', () => {
+  it('recolors canvas axes, grid lines, tooltip and series on the shared theme without replacing the chart', async () => {
+    const mode = ref('light')
+    wrapper = mount(Trend,{attachTo:document.body,props:{rows:[{date:'2026-10-19',newUsers:3}]},
+      global:{stubs:{AppIcon:true},provide:{appColorMode:mode}}})
+    await flushPromises()
+    const chart = instances[0]
+    const light = chart.setOption.mock.calls.at(-1)[0]
+    expect(light.tooltip.backgroundColor).toBe('#17362e')
+    mode.value = 'dark'
+    await flushPromises()
+    const dark = chart.setOption.mock.calls.at(-1)[0]
+    expect(instances).toHaveLength(1)
+    expect(chart.dispose).not.toHaveBeenCalled()
+    expect(dark.xAxis.axisLabel.color).toBe('#b3c6b6')
+    expect(dark.yAxis.splitLine.lineStyle.color).toBe('#496354')
+    expect(dark.tooltip.textStyle.color).toBe('#172420')
+    expect(dark.tooltip.backgroundColor).toBe('#dceadd')
+    expect(dark.color[0]).toBe('#80d9bf')
+  })
+
   it.each([
     ['trend',Trend,{rows:[{date:'2026-10-19',newUsers:3}]},{rows:[]}],
     ['donut',Donut,{items:[{type:'采集分类',count:3}]},{items:[]}],

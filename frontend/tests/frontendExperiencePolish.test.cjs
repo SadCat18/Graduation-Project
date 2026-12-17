@@ -26,15 +26,9 @@ assert.match(app, /<AppToast\s*\/>/, 'mounts global toast feedback')
 assert.match(app, /installToastAlertBridge/, 'bridges legacy alert feedback into toast notifications')
 assert.match(toast, /window\.alert\s*=\s*\(message\)\s*=>\s*notify\(message\)/, 'toast utility replaces alert with non-blocking feedback')
 
-assert.match(home, /mobile-event-strip/, 'keeps latest skate news visible on mobile below the hero')
-const mobileEventPanelBlock = home.match(
-  /@media \(max-width:\s*980px\)[\s\S]*?\.event-panel\s*\{([\s\S]*?)\n\s*\}/
-)?.[1] || ''
-assert.doesNotMatch(
-  mobileEventPanelBlock,
-  /display:\s*none/,
-  'mobile layout should transform hero news instead of hiding it completely'
-)
+assert.match(home, /anchor: 'skate-news'/, 'news remains available in the responsive reading list')
+assert.match(home, /<RouterLink[^>]*class="reading-row"/, 'news and bulletins use keyboard accessible links')
+assert.match(home, /@media \(max-width: 755px\)[\s\S]*?\.home-feed-grid[^}]*grid-template-columns:\s*minmax\(0, 1fr\)/, 'mobile reading list stacks without hiding either column')
 assert.match(home, /name="arrow-left"/, 'carousel previous button uses an icon')
 assert.match(home, /name="arrow-right"/, 'carousel next button uses an icon')
 assert.match(home, /home-feed-grid/, 'home feed grid opts out of equal-height stretching')

@@ -63,3 +63,87 @@ test('slow A response cannot replace fast B, mark A read, or replace B older cur
   await expect(page.getByText('合成线程2消息15')).toBeVisible()
   expect(older).toEqual(['20']);expect(reads).toEqual([{id:2,lastReadMessageId:20}]);expect(errors).toEqual([])
 })
+
+test.describe('compact mobile inbox', () => {
+  test.use({ viewport: { width: 320, height: 568 }, isMobile: true, hasTouch: true })
+  test('an unavailable list shows no fake total, then retries from a reachable control', async ({page}) => {
+    let attempts = 0
+    await mock(page, async ({route,path}) => {
+      if (path !== '/api/messages/conversations') return
+      if (++attempts === 1) {
+        await route.fulfill({json:{code:503,message:'会话服务稍后恢复',data:null}})
+        return true
+      }
+      return {list:[conversation(1)],total:1,totalPages:1}
+    })
+    await page.goto('/messages')
+    await expect(page.getByRole('alert')).toHaveText('会话服务稍后恢复')
+    await expect(page.locator('.list-heading span')).toHaveCount(0)
+    const retry = page.getByRole('button', {name:'重新加载会话',exact:true})
+    await expect(retry).toBeVisible()
+    await retry.tap()
+    await expect(page.locator('.list-heading span')).toHaveText('1 个')
+    const entry = page.locator('.conversation-item').first()
+    await expect(entry).toBeVisible()
+    const [box, dock] = await Promise.all([entry.boundingBox(),page.getByRole('navigation',{name:'移动端主导航'}).boundingBox()])
+    expect(box.y + box.height / 2).toBeLessThan(dock.y)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+  })
+})
+
+test.describe('private chat history and spark', () => {
+  test.use({ viewport: { width: 320, height: 640 }, isMobile: true, hasTouch: true })
+  test('searches by filter, reads context and returns to an intact unsent draft', async ({page}) => {
+    const routes = []
+    const history = {messageId:12,mine:false,messageType:'file',preview:'训练计划.pdf',createTime:'2026-12-17T09:00:00+08:00'}
+    await mock(page, async ({route,request,path}) => {
+      if (path === '/api/messages/conversations') return {list:[conversation(1),conversation(2)],total:2,totalPages:1}
+      if (path.endsWith('/spark')) return {days:2,todayState:'MINE',throughDate:'2026-12-16',capped:false}
+      if (path.endsWith('/history/search')) {
+        routes.push(request.postDataJSON())
+        expect(new URL(request.url()).search).toBe('')
+        if (routes.length===1) {
+          await route.fulfill({json:{code:503,message:'查找暂时失败',data:null}})
+          return true
+        }
+        return {list:[history],nextBeforeMessageId:null}
+      }
+      if (path.endsWith('/history/12')) {
+        return [{...history,messageId:11,mine:true,messageType:'text',preview:'这是前一条'},history]
+      }
+      if (path.endsWith('/messages')) return {list:[],hasMore:false}
+    })
+    await page.goto('/messages')
+    await page.getByRole('button',{name:/^合成会话1/}).tap()
+    await expect(page).toHaveURL(/\/messages\/1$/)
+    const editor=page.getByPlaceholder('输入消息...')
+    await editor.fill('未发送草稿，不能丢')
+    await page.getByRole('button',{name:'查找聊天记录',exact:true}).tap()
+    const panel=page.getByRole('dialog',{name:'查找聊天记录'})
+    await panel.getByRole('combobox',{name:'类型'}).selectOption('file')
+    await panel.getByRole('button',{name:'查找',exact:true}).tap()
+    await expect(panel.getByRole('alert')).toHaveText('查找暂时失败')
+    await panel.getByRole('button',{name:'查找',exact:true}).tap()
+    await panel.getByRole('button',{name:/训练计划.pdf/}).tap()
+    const context=page.getByRole('dialog',{name:'消息上下文'})
+    await expect(context.getByText('这是前一条')).toBeVisible()
+    await expect(context.getByText('匹配消息')).toBeVisible()
+    await context.getByRole('button',{name:'返回搜索结果'}).tap()
+    await expect(panel.getByText('训练计划.pdf')).toBeVisible()
+    await panel.getByRole('button',{name:'关闭对话框'}).tap()
+    await page.getByRole('button',{name:'聊天火花',exact:true}).tap()
+    const spark=page.getByRole('dialog',{name:'聊天火花'})
+    await expect(spark.getByText('已续 2 天')).toBeVisible()
+    await expect(spark.getByText(/等对方也发一条/)).toBeVisible()
+    await spark.getByRole('button',{name:'关闭对话框'}).tap()
+    await page.getByRole('button',{name:'返回会话列表'}).tap()
+    await expect(page.getByText('有未发送草稿')).toBeVisible()
+    await page.getByRole('button',{name:/^合成会话2/}).tap()
+    await expect(editor).toHaveValue('')
+    await page.getByRole('button',{name:'返回会话列表'}).tap()
+    await page.getByRole('button',{name:/^合成会话1/}).tap()
+    await expect(editor).toHaveValue('未发送草稿，不能丢')
+    expect(routes).toEqual([{kind:'file',keyword:'',beforeMessageId:null},{kind:'file',keyword:'',beforeMessageId:null}])
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(320)
+  })
+})

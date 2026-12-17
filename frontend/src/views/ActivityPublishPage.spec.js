@@ -4,10 +4,10 @@ import ActivityPublishPage from './ActivityPublishPage.vue'
 import { regionOptions } from '../utils/regions'
 
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
-vi.mock('../utils/auth', () => ({ getToken: () => 'test' }))
+vi.mock('../utils/auth', () => ({ getToken: () => 'test', getName: () => 'demo' }))
 vi.mock('../api', () => ({ api: { places: vi.fn().mockRejectedValue(new Error('recommendations offline')) } }))
 vi.mock('../utils/amap', () => ({ loadAMap: vi.fn().mockRejectedValue(new Error('map key offline')) }))
-vi.mock('../utils/regions', () => ({ regionOptions: vi.fn() }))
+vi.mock('../utils/regions', () => ({ regionOptions: vi.fn(), cityDirectory: vi.fn().mockResolvedValue([]) }))
 
 describe('activity publish locations', () => {
   let wrapper
@@ -20,6 +20,8 @@ describe('activity publish locations', () => {
     wrapper = mount(ActivityPublishPage)
     await flushPromises()
     expect(wrapper.get('select[aria-label="省份"]').text()).toContain('浙江省')
+    await wrapper.findAll('button').find(b => b.text() === '加载地图').trigger('click')
+    await flushPromises()
     expect(wrapper.text()).toContain('地图暂不可用')
     expect(wrapper.find('input[placeholder="详细地址"]').exists()).toBe(true)
   })

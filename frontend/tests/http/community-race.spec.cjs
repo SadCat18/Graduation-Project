@@ -18,12 +18,12 @@ test('actual H2 service filtered 2 completes before initial 6; late real respons
  page.on('response',r=>{if(new URL(r.url()).pathname==='/api/public/posts')reads.push(r.finished())})
  try{
   await page.goto('/community');await captured
-  await page.getByRole('button',{name:category,exact:true}).click()
-  await expect(page.locator('.post-card-item')).toHaveCount(2);await expect(page.getByText(category+' · 最新排序 · 共 2 条')).toBeVisible()
+  await page.getByLabel('帖子分类').selectOption(category)
+  await expect(page.locator('.post-card-item')).toHaveCount(2);await expect(page.locator('.results-bar').getByRole('status')).toHaveText(category+' · 最新排序 · 共 2 条')
   expect(events.filter(e=>e.phase==='delivered unchanged real response').map(e=>e.ordinal)).toEqual([2])
   const before=await page.locator('.post-card-item').allTextContents();releaseOld()
   await expect.poll(()=>events.filter(e=>e.phase==='delivered unchanged real response').length).toBe(2);await Promise.all(reads);await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
-  await expect(page.locator('.post-card-item')).toHaveCount(2);await expect(page.getByText(category+' · 最新排序 · 共 2 条')).toBeVisible();expect(await page.locator('.post-card-item').allTextContents()).toEqual(before)
+  await expect(page.locator('.post-card-item')).toHaveCount(2);await expect(page.locator('.results-bar').getByRole('status')).toHaveText(category+' · 最新排序 · 共 2 条');expect(await page.locator('.post-card-item').allTextContents()).toEqual(before)
   expect(errors).toEqual([])
  }finally{
   releaseOld();fs.writeFileSync(path.join(process.env.COMMUNITY_REVIEW_EVIDENCE,'browser-order.json'),JSON.stringify({layer:'REAL_LISTENING_HTTP_SECURITY_H2_SYNTHETIC_ROWS_CLIENT_RESPONSE_TIMING_ONLY',apiPayloadMocked:false,externalMediaSubstituted:true,events,errors},null,2))

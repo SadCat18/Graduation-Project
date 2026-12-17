@@ -3,10 +3,7 @@
     <div class="messages-layout" :class="{ 'has-thread': selectedConversationId }">
       <aside ref="conversationList" class="conversation-list" aria-label="私信会话列表">
         <header class="messages-header">
-          <div>
-            <p class="eyebrow">MESSAGES</p>
-            <h1>私信</h1>
-          </div>
+          <h1>私信</h1>
           <button
             class="icon-button"
             type="button"
@@ -25,6 +22,7 @@
             <input
               v-model="conversationKeyword"
               type="search"
+              aria-label="搜索私信会话"
               placeholder="搜索会话"
               @input="loadConversations({ keepSelection: true, resetPage: true })"
             />
@@ -40,14 +38,26 @@
         </div>
 
         <div class="list-heading">
-          <h2>全部会话</h2>
-          <span>{{ conversationTotal }}</span>
+          <h2>{{ hasConversationFilters ? '筛选结果' : '全部会话' }}</h2>
+          <span v-if="!loadingConversations && !conversationError">{{ conversationTotal }} 个</span>
         </div>
 
-        <p v-if="conversationError" class="inline-error">{{ conversationError }}</p>
-        <p v-if="loadingConversations && !conversations.length" class="muted list-status">会话加载中...</p>
-        <div v-else-if="!conversations.length" class="empty-tip">
-          暂无匹配会话。进入其他用户主页后可以发起私信。
+        <div v-if="conversationError" class="inline-error inbox-error">
+          <p role="alert">{{ conversationError }}</p>
+          <button v-if="!conversations.length" class="btn-soft" type="button"
+            @click="loadConversations({ keepSelection: true, resetPage: true })">重新加载会话</button>
+        </div>
+        <p v-if="loadingConversations && !conversations.length" class="muted list-status" role="status">会话加载中…</p>
+        <div v-else-if="!conversations.length && !conversationError" class="empty-tip inbox-empty" role="status">
+          <template v-if="hasConversationFilters">
+            <strong>{{ conversationKeyword.trim() ? '找不到匹配会话' : '没有未读会话' }}</strong>
+            <button type="button" class="btn-soft" @click="clearConversationFilters">清除筛选</button>
+          </template>
+          <template v-else>
+            <strong>还没有私信</strong>
+            <p>从板友的公开主页可以发起私信。</p>
+            <a href="/community" @click.left.exact.prevent="router.push('/community')">去社区找滑友</a>
+          </template>
         </div>
 
         <div v-for="conversation in conversations" :key="conversation.conversationId" class="conversation-entry">
@@ -58,15 +68,17 @@
           </button>
           <button type="button" class="conversation-item"
             :class="{ active: Number(selectedConversationId) === Number(conversation.conversationId) }"
+            :aria-pressed="Number(selectedConversationId) === Number(conversation.conversationId)"
             @click="selectConversation(conversation.conversationId)">
             <span class="conversation-copy">
               <span class="conversation-topline">
                 <strong>{{ conversation.otherUsername || '滑手' }}</strong>
                 <small>{{ formatConversationTime(conversation.lastMessageTime) }}</small>
               </span>
-              <span class="conversation-preview">{{ conversation.lastMessageContent || '还没有消息' }}</span>
+              <span v-if="drafts.has(Number(conversation.conversationId))" class="conversation-preview conversation-draft">有未发送草稿</span>
+              <span v-else class="conversation-preview">{{ conversation.lastMessageContent || '还没有消息' }}</span>
             </span>
-            <span v-if="conversation.unreadCount" class="unread-dot">{{ conversation.unreadCount }}</span>
+            <span v-if="conversation.unreadCount" class="unread-dot" :aria-label="`${conversation.unreadCount} 条未读消息`">{{ conversation.unreadCount }}</span>
           </button>
         </div>
 
@@ -81,12 +93,38 @@
         </button>
       </aside>
 
+      <PrivateChatHistory :visible="historyOpen" :conversation-id="selectedConversationId"
+        :counterparty="activeConversation?.otherUsername || '对方'" @close="historyOpen = false" />
+      <SocialModal :visible="sparkOpen" title="聊天火花" @close="sparkOpen = false">
+        <div v-if="spark" class="spark-info">
+          <strong>{{ spark.days ? (spark.capped ? '366 天以上' : '已续 ' + spark.days + ' 天') : '还没有连续记录' }}</strong>
+          <p role="status">{{ sparkHint }}</p>
+          <p>按北京时间算，同一天双方都发过一条消息才续上。火花只在你们的会话里显示。</p>
+        </div>
+      </SocialModal>
       <section ref="threadPanel" class="message-thread" aria-label="私信对话"
         @dragover="allowFileDrop" @drop="dropFiles">
         <div v-if="!selectedConversationId" class="thread-empty">
           <span class="thread-empty-icon"><AppIcon name="message" :size="26" /></span>
-          <strong>选择一个会话</strong>
-          <p>从左侧选择一位滑友，继续你们的对话。</p>
+          <template v-if="conversations.length">
+            <strong>选择一个会话</strong>
+            <p>从左侧选择想继续的对话。</p>
+          </template>
+          <template v-else-if="loadingConversations">
+            <strong>正在打开私信</strong>
+          </template>
+          <template v-else-if="conversationError">
+            <strong>暂时没加载成功</strong>
+            <p>可刷新左侧的会话列表。</p>
+          </template>
+          <template v-else-if="hasConversationFilters">
+            <strong>没有可打开的会话</strong>
+            <p>清除筛选或换个关键词试试。</p>
+          </template>
+          <template v-else>
+            <strong>你的对话会显示在这里</strong>
+            <p>从社区认识滑友，打开对方主页就能发起私信。</p>
+          </template>
         </div>
 
         <template v-else>
@@ -102,6 +140,15 @@
               <h2>{{ activeConversation?.otherUsername || '私信会话' }}</h2>
               <p>{{ activeConversation?.lastMessageTime ? `最近消息 ${formatConversationTime(activeConversation.lastMessageTime)}` : '开始新的对话' }}</p>
             </div>
+            <button v-if="spark" type="button" class="thread-spark icon-button"
+              aria-label="聊天火花" title="聊天火花" @click="sparkOpen = true">
+              <span aria-hidden="true" :class="{ lit: spark.days > 0 }">✦</span>
+              <span v-if="spark.days > 0" aria-hidden="true">{{ spark.capped ? '366+' : spark.days }}</span>
+            </button>
+            <button class="thread-history icon-button" type="button"
+              aria-label="查找聊天记录" title="查找聊天记录" @click="historyOpen = true">
+              <AppIcon name="search" :size="17" />
+            </button>
             <button
               class="thread-refresh icon-button"
               type="button"
@@ -273,6 +320,7 @@
                 v-model="messageInput"
                 maxlength="1000"
                 rows="1"
+                aria-label="撰写私信"
                 placeholder="输入消息..."
                 @paste="pasteFile"
                 @keydown.enter="handleEnter"
@@ -294,7 +342,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { gsap } from 'gsap'
 import { useRoute, useRouter } from 'vue-router'
 import { unheard, useMessageVoice } from '../utils/messageVoice'
@@ -307,6 +355,8 @@ import { api } from '../api'
 import { getRole, getToken, getAuthChangedEventName } from '../utils/auth'
 import { notify } from '../utils/toast'
 import StickerPicker from '../components/StickerPicker.vue'
+import PrivateChatHistory from '../components/PrivateChatHistory.vue'
+import SocialModal from '../components/SocialModal.vue'
 import { normalizeMediaUrl } from '../utils/url'
 
 const route = useRoute()
@@ -339,7 +389,29 @@ const messageError = ref('')
 const olderError = ref('')
 const sendError = ref('')
 const editor = ref(null)
-const drafts = new Map()
+const drafts = reactive(new Map())
+const historyOpen = ref(false), sparkOpen = ref(false), spark = ref(null)
+let lastSparkPollAt = 0, sparkSequence = 0
+const sparkHint = computed(() => ({
+  BOTH: '今天已续上。', MINE: '你今天发过消息了，等对方也发一条。',
+  THEIRS: '对方今天发过消息了，你发一条就能续上。', NONE: '今天双方都还没有发消息。'
+})[spark.value?.todayState])
+async function updateSpark() {
+  const id = selectedConversationId.value
+  if (!id || document.hidden || disposed || !ownerToken || ownerToken !== getToken()) return
+  const request = ++sparkSequence
+  lastSparkPollAt = Date.now()
+  try {
+    const result = await api.privateConversationSpark(id)
+    if (request === sparkSequence && !disposed && id === selectedConversationId.value && ownerToken === getToken()
+      && Number.isInteger(result?.days) && ['BOTH','MINE','THEIRS','NONE'].includes(result.todayState)) spark.value = result
+  } catch { /* The chat itself works even if the optional spark is unavailable. */ }
+}
+watch(selectedConversationId, () => {
+  ++sparkSequence
+  spark.value = null; historyOpen.value = false; sparkOpen.value = false
+  void updateSpark()
+})
 const replyTo = ref(null)
 const stickersOpen = ref(false)
 const savingSticker = ref(false)
@@ -363,6 +435,12 @@ const fileHint = '支持 MP4、MOV、M4V、WebM（最多 50 MiB）、JPG、JPEG�
 const messageInput = ref('')
 const conversationKeyword = ref('')
 const unreadOnly = ref(false)
+const hasConversationFilters = computed(() => unreadOnly.value || Boolean(conversationKeyword.value.trim()))
+function clearConversationFilters() {
+  conversationKeyword.value = ''
+  unreadOnly.value = false
+  return loadConversations({ keepSelection: true, resetPage: true })
+}
 const conversationPage = ref(1)
 const conversationTotal = ref(0)
 const hasMoreConversations = ref(false)
@@ -431,9 +509,9 @@ function changeThread(id) {
   media = new AbortController()
   if (attachmentMenu.value?.open) attachmentMenu.value.close()
   cancelVoice()
-  if (messageInput.value) drafts.set(selectedConversationId.value, messageInput.value)
-  messageInput.value = drafts.get(id) || ''
-  drafts.delete(id)
+  if (selectedConversationId.value && messageInput.value.trim()) drafts.set(Number(selectedConversationId.value), messageInput.value)
+  messageInput.value = drafts.get(Number(id)) || ''
+  drafts.delete(Number(id))
   clearAttachment()
   replyTo.value = null
   stickersOpen.value = false
@@ -671,21 +749,23 @@ function animatePageEnter() {
   const timeline = gsap.timeline({ defaults: { ease: 'power2.out' } })
 
   timeline
-    .from(header, { y: 12, opacity: 0, duration: 0.24 }, 0)
-    .from(conversationList.value, { x: -14, opacity: 0, duration: 0.28 }, 0.04)
-    .from(threadPanel.value, { y: 16, opacity: 0, duration: 0.32 }, 0.08)
+    .from(header, { y: 6, duration: 0.20 }, 0)
+    .from(conversationList.value, { x: -8, duration: 0.22 }, 0.04)
+  if (!mobile.value) timeline.from(threadPanel.value, { y: 8, duration: 0.24 }, 0.08)
 
   if (conversationItems.length) {
-    timeline.from(conversationItems, { y: 10, opacity: 0, duration: 0.2, stagger: 0.035 }, 0.12)
+    timeline.from(conversationItems, { y: 5, duration: 0.18, stagger: 0.025 }, 0.12)
   }
 }
 
 function animateThreadSwitch() {
-  if (prefersReducedMotion() || !threadPanel.value) return
+  if (mobile.value || prefersReducedMotion() || !threadPanel.value) return
+  // The messages and editor may already be onscreen while the read receipt completes.
+  // Animate the heading only; never blank or move the conversation or focused editor.
   gsap.fromTo(
-    scopedElements('.thread-header, .message-scroll, .composer'),
-    { y: 10, opacity: 0 },
-    { y: 0, opacity: 1, duration: 0.24, stagger: 0.045, ease: 'power2.out', overwrite: 'auto' }
+    scopedElements('.thread-header'),
+    { y: 4 },
+    { y: 0, duration: 0.18, ease: 'power2.out', overwrite: 'auto' }
   )
 }
 
@@ -878,7 +958,7 @@ async function selectConversation(conversationId, options = {}) {
 
 async function markVisibleMessagesRead(context, current) {
   const el = messageScroller.value
-  if (!current() || contact.value || document.hidden || loadingMessages.value || readingThrough || !isNearBottom()) return false
+  if (!current() || contact.value || historyOpen.value || sparkOpen.value || document.hidden || loadingMessages.value || readingThrough || !isNearBottom()) return false
   const received = messages.value.findLast(item => item.messageId && !isMine(item))
   if (!received || Number(received.messageId) <= confirmedReadId || Number(received.messageId) > syncedThrough) return false
   const row = el.querySelector(`[data-message-id="${received.messageId}"]`)
@@ -1017,6 +1097,7 @@ async function sendOptimistic(content, existingMessage = null, file = existingMe
       : await api.sendPrivateMessage(context.id, replyToMessageId ? { content, replyToMessageId } : { content })
     if (!current()) return
     sentMessage = { ...(result?.message || result), clientId: clientKey, deliveryStatus: 'sent' }
+    if (sentMessage.messageId && spark.value?.todayState !== 'BOTH') void updateSpark()
     if (Number(sentMessage.messageId) <= pendingReceipt) sentMessage.readStatus = '1'
   } catch (error) {
     if (!current()) return
@@ -1076,6 +1157,7 @@ async function pollForUpdates(summary = true) {
     if (summary && !await refreshConversations({ guard: current })) return
     if (!current()) return
     if (context.id) {
+      if (Date.now() - lastSparkPollAt >= 60000) void updateSpark()
       const wasAtBottom = isNearBottom()
       const incoming = await pollMessages(context.id, current)
       if (!current() || !incoming || document.hidden) return
@@ -1218,6 +1300,7 @@ onBeforeUnmount(() => {
   window.removeEventListener(getAuthChangedEventName(), resetOnAccountChange)
   clearAttachment()
   disposed = true
+  ++sparkSequence
   ++threadEpoch
   ++conversationLoadSequence
   ++conversationRequestSequence
@@ -1241,9 +1324,11 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  padding: 2px 2px 18px;
+  gap: 12px;
+  padding: 0 0 10px;
 }
+
+.messages-header .icon-button { width: 44px; height: 44px; }
 
 .messages-header h1,
 .list-heading h2,
@@ -1256,14 +1341,6 @@ onBeforeUnmount(() => {
   font-size: 27px;
   line-height: 1.15;
   letter-spacing: -0.03em;
-}
-
-.eyebrow {
-  margin: 0 0 4px;
-  color: var(--accent);
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: .14em;
 }
 
 .messages-layout {
@@ -1296,14 +1373,13 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin: 10px 4px 8px;
+  margin: 8px 2px;
 }
 
 .list-heading h2 {
   font-size: 12px;
   font-weight: 800;
-  letter-spacing: .06em;
-  text-transform: uppercase;
+  letter-spacing: 0;
 }
 
 .list-heading span {
@@ -1319,8 +1395,8 @@ onBeforeUnmount(() => {
   height: 22px;
   padding: 0 6px;
   border-radius: 999px;
-  background: var(--accent);
-  color: #fff;
+  background: var(--lg-primary, var(--primary));
+  color: var(--lg-on-primary, var(--theme-on-primary, #fff));
   font-size: 11px;
   font-weight: 800;
 }
@@ -1544,6 +1620,7 @@ onBeforeUnmount(() => {
 
 .message-thread {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto auto;
   min-width: 0;
   min-height: 0;
@@ -1556,9 +1633,11 @@ onBeforeUnmount(() => {
   place-items: center;
   align-content: center;
   gap: 8px;
-  min-height: 420px;
+  min-height: 0;
+  padding: 24px;
   color: var(--text);
   text-align: center;
+  background: var(--lg-soft, var(--surface-muted));
 }
 
 .thread-empty-icon {
@@ -2015,16 +2094,18 @@ onBeforeUnmount(() => {
 
   .messages-layout {
     display: block;
-    height: calc(100vh - 156px);
-    min-height: 560px;
+    height: max(250px, calc(100dvh - 164px - env(safe-area-inset-bottom)));
+    min-height: 0;
     border-radius: 14px;
   }
 
   .conversation-list {
     height: 100%;
     border-right: 0;
-    padding: 18px 14px;
+    padding: 12px 14px;
   }
+
+  .search-box input { font-size: 16px; }
 
   .conversation-entry {
     width: calc(100% + 28px);
@@ -2134,5 +2215,29 @@ onBeforeUnmount(() => {
     padding-inline: 10px;
   }
 
+}
+
+.inbox-error p { margin: 0; }
+.inbox-error button { min-height: 44px; margin-top: 8px; }
+.messages-page .inbox-empty { display: grid; gap: 6px; justify-items: start; background: var(--lg-soft, var(--surface-muted)); border: 0; color: var(--lg-text, var(--text)); }
+.inbox-empty p { margin: 0; color: var(--lg-muted, var(--text-muted)); }
+.inbox-empty a { display: inline-flex; align-items: center; min-height: 44px; font-weight: 700; color: var(--lg-accent, var(--accent)); }
+.inbox-empty button { min-height: 44px; }
+.messages-page .message-bubble { border-radius: 16px; line-height: 24px; font-size: 15px; }
+.messages-page :is(.composer .btn-primary, .new-message-tip) { background: var(--lg-primary, var(--primary)); color: var(--lg-on-primary, var(--theme-on-primary, #fff)); }
+@media (min-width: 981px) {
+  .messages-page { max-width: 1272px; width: calc(100% - 48px); margin: 0 auto; padding-block: 0 20px; }
+  .messages-layout { grid-template-columns: clamp(300px, 26vw, 328px) minmax(0, 1fr); height: max(540px, calc(100dvh - 130px)); min-height: 0; border: 1px solid var(--lg-border, var(--line)); border-radius: 22px; background: var(--lg-surface, var(--surface)); }
+  .conversation-list { padding: 18px 16px; background: var(--lg-surface, var(--surface)); }
+  .message-thread { background: var(--lg-surface, var(--surface)); }
+}
+.conversation-draft { color: var(--lg-accent, var(--accent)); font-weight: 700; }
+.thread-history, .thread-spark { min-width: 44px; min-height: 44px; }
+.thread-spark { display: inline-flex; justify-content:center; gap: 3px; padding-inline: 6px; font-size: 12px; font-weight: 750; }
+.thread-spark .lit { color: var(--lg-accent, var(--accent)); }
+.spark-info p { color: var(--lg-muted, var(--text-muted)); line-height: 1.6; margin: 8px 0; }
+@media (max-width: 420px) {
+  .thread-header { gap: 5px; }
+  .thread-header :is(.thread-refresh,.thread-back) { min-width: 44px; min-height: 44px; }
 }
 </style>

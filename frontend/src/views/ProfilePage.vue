@@ -1,4 +1,4 @@
-﻿<script setup>
+<script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
@@ -8,6 +8,7 @@ import { ACTIVITY_STATUS, ACTIVITY_STATUS_LABEL, SIGN_STATUS_LABEL, normalizeAct
 import { getRole, getToken, getAuthChangedEventName } from '../utils/auth'
 import { prepareAppleAvatar } from '../utils/avatarFile'
 import { normalizeMediaUrl } from '../utils/url'
+import { postFromProfile } from '../utils/communityNavigation.mjs'
 
 const profile = reactive({
   username: '',
@@ -34,6 +35,10 @@ const profileTabs = [
   ['community', '社区关系'], ['growth', '成长中心'], ['notifications', '通知中心'],
   ['creation', '创作中心'], ['settings', '账号设置']
 ]
+const primaryProfileTabs = profileTabs.slice(0, 3)
+const secondaryProfileTabs = profileTabs.slice(3)
+const profileSectionsOpen = ref(false)
+const profileSectionsToggle = ref(null)
 const videos = ref([])
 const signedActivities = ref([])
 const role = getRole()
@@ -79,6 +84,7 @@ const videoUploading = ref(false)
 
 const myContentLoading = ref(false)
 const profileTab = ref(PROFILE_TAB_KEYS.has(String(route.query.tab || '')) ? String(route.query.tab) : 'overview')
+const activeSecondaryLabel = computed(() => secondaryProfileTabs.find(([key]) => key === profileTab.value)?.[1])
 const profileTabHost = ref(null)
 const profileTabSwitching = ref(false)
 const profileTabEntering = ref(false)
@@ -90,6 +96,15 @@ const myActivities = ref([])
 const currentUserId = ref(null)
 const notifications = ref([])
 const notificationLoading = ref(false)
+const notificationError = ref('')
+const notificationStatus = ref('')
+const markingAllRead = ref(false)
+const unreadNotificationCount = computed(() => typeof dashboard.value.unreadMsgCount === 'number' ? dashboard.value.unreadMsgCount : null)
+const notificationQueryActive = computed(() => readFilter.value !== 'all' || typeFilter.value !== 'ALL')
+const hasProfileChanges = computed(() => savedProfile.value && ['gender', 'skateStyle', 'phone', 'bio']
+  .some(field => String(profile[field] || '') !== String(savedProfile.value[field] || '')))
+const hasVideoDraft = computed(() => Object.values(videoForm).some(value => String(value).trim()) || !!selectedVideoFile.value || !!selectedCoverFile.value)
+let notificationSequence = 0
 const communityLoading = ref(false)
 const followersList = ref([])
 const followingList = ref([])
@@ -247,15 +262,17 @@ async function loadOthers() {
 }
 
 async function loadNotifications() {
+  const sequence = ++notificationSequence
   notificationLoading.value = true
+  notificationError.value = ''
   try {
-    const list = await api.notifications({
-      readStatus: readFilter.value,
-      msgType: typeFilter.value
-    })
-    notifications.value = list || []
+    const list = await api.notifications({ readStatus: readFilter.value, msgType: typeFilter.value })
+    if (sequence === notificationSequence && !disposed) notifications.value = list || []
+  } catch (e) {
+    if (sequence === notificationSequence && !disposed) notificationError.value = e?.message || '通知暂未加载成功。'
+    throw e
   } finally {
-    notificationLoading.value = false
+    if (sequence === notificationSequence && !disposed) notificationLoading.value = false
   }
 }
 
@@ -361,8 +378,26 @@ async function markRead(id) {
 }
 
 async function markAllRead() {
-  await api.readAllMessages()
-  await Promise.all([loadOthers(), loadNotifications()])
+  const before = unreadNotificationCount.value
+  if (!before || markingAllRead.value) return
+  markingAllRead.value = true
+  notificationStatus.value = ''
+  let submitted = false
+  try {
+    await api.readAllMessages()
+    submitted = true
+    await Promise.all([loadOthers(), loadNotifications()])
+    const confirmed = unreadNotificationCount.value
+    notificationStatus.value = confirmed === 0
+      ? `全部未读通知已标记为已读（操作前有 ${before} 条）。`
+      : `已处理全部未读；目前还有 ${confirmed ?? '未知数量的'} 条未读通知。`
+  } catch (e) {
+    notificationStatus.value = submitted
+      ? '已请求标为已读，通知列表刷新失败，请重试加载。'
+      : (e?.message || '未能标为已读，请重试。')
+  } finally {
+    markingAllRead.value = false
+  }
 }
 
 function triggerAvatarSelect() {
@@ -590,7 +625,8 @@ function formatDateTime(value) {
 }
 
 function goPostDetail(postId) {
-  router.push(`/community/post/${postId}`)
+  const to = postFromProfile(postId, profileTab.value, contentTab.value)
+  if (to) router.push(to)
 }
 
 function goVideoWatch(videoId) {
@@ -690,6 +726,17 @@ async function switchProfileTab(tab) {
   })
 }
 
+function closeProfileSections(restoreFocus = false) {
+  if (!profileSectionsOpen.value) return
+  profileSectionsOpen.value = false
+  if (restoreFocus) profileSectionsToggle.value?.focus({ preventScroll: true })
+}
+
+function chooseProfileSection(tab) {
+  closeProfileSections(true)
+  return switchProfileTab(tab)
+}
+
 function switchToTab(tab) {
   switchProfileTab(tab)
 }
@@ -718,7 +765,7 @@ async function loadProfileOverview() {
 
 
 async function applyNotificationFilter() {
-  await loadNotifications()
+  try { await loadNotifications() } catch (_) { /* visible via notificationError */ }
 }
 
 async function openNotification(item) {
@@ -765,27 +812,38 @@ onBeforeUnmount(() => {
         </button>
         <div class="identity-main">
           <p class="identity-kicker">个人中心</p>
-          <h1>{{ profile.username || (overviewLoading ? '正在载入资料…' : '我的滑板主页') }}</h1>
-          <button v-if="selectedAvatarFile && !processingAvatar" type="button" class="btn-soft" :disabled="savingProfile" @click="saveAvatar">重试头像上传</button>
-          <p v-if="profile.skateStyle" class="profile-style">{{ profile.skateStyle }}</p>
-          <p class="identity-bio">{{ profile.bio || (overviewLoading ? '' : '还没有简介，可以在个人资料里补一段。') }}</p>
-          <div class="identity-actions">
-            <button class="btn-primary" type="button" @click="switchToTab('settings')">编辑资料</button>
-            <RouterLink v-if="currentUserId" class="profile-quiet-link" :to="`/users/${currentUserId}`">查看公开主页 <span aria-hidden="true">↗</span></RouterLink>
+          <div class="identity-title">
+            <h1>{{ profile.username || (overviewLoading ? '正在载入资料…' : '我的滑板主页') }}</h1>
+            <p v-if="profile.skateStyle" class="profile-style">{{ profile.skateStyle }}</p>
           </div>
+          <p v-if="profile.bio" class="identity-bio">{{ profile.bio }}</p>
+          <button v-if="selectedAvatarFile && !processingAvatar" type="button" class="btn-soft" :disabled="savingProfile" @click="saveAvatar">重试头像上传</button>
         </div>
-        <div v-if="!overviewLoading && !overviewErrors.includes('个人资料')" class="identity-level">
-          <span>滑板等级</span>
+        <div class="identity-actions">
+          <button class="btn-primary" type="button" @click="switchToTab('settings')">编辑资料</button>
+          <RouterLink v-if="currentUserId" class="profile-quiet-link" :to="'/users/' + currentUserId">查看公开主页 <span aria-hidden="true">↗</span></RouterLink>
+        </div>
+        <div v-if="!overviewLoading && !overviewErrors.includes('个人资料')" class="identity-level" aria-label="滑板等级">
           <strong>Lv {{ profile.level }}</strong>
-          <p>当前 {{ profile.exp }} XP<span v-if="profile.remainToNextLevel > 0"> · 距下一级 {{ profile.remainToNextLevel }} XP</span></p>
+          <p>{{ profile.exp }} XP<span v-if="profile.remainToNextLevel > 0" class="remaining-xp"> · 距下一级 {{ profile.remainToNextLevel }} XP</span></p>
           <button class="profile-quiet-link" type="button" @click="switchToTab('growth')">查看成长记录 <span aria-hidden="true">↗</span></button>
         </div>
       </header>
 
-      <nav class="main-tabs-wrap" aria-label="个人中心栏目">
-        <div class="main-tabs">
-          <button v-for="[key, label] in profileTabs" :key="key" type="button" :class="{ active: profileTab === key }"
-            :aria-pressed="profileTab === key" @click="switchProfileTab(key)">{{ label }}</button>
+      <nav class="main-tabs-wrap" aria-label="个人中心栏目" @keydown.esc.stop="closeProfileSections(true)">
+        <div class="main-tabs primary-profile-tabs">
+          <button v-for="[key, label] in primaryProfileTabs" :key="key" type="button" :class="{ active: profileTab === key }"
+            :aria-pressed="profileTab === key" @click="chooseProfileSection(key)">{{ label }}</button>
+          <button ref="profileSectionsToggle" class="profile-sections-toggle" type="button"
+            :class="{ active: activeSecondaryLabel }" :aria-expanded="profileSectionsOpen"
+            :aria-label="activeSecondaryLabel ? '更多栏目，当前' + activeSecondaryLabel : '更多栏目'"
+            aria-controls="other-profile-sections" @click="profileSectionsOpen = !profileSectionsOpen">
+            {{ activeSecondaryLabel || '更多栏目' }} <span aria-hidden="true">⌄</span>
+          </button>
+        </div>
+        <div id="other-profile-sections" class="main-tabs secondary-profile-tabs" :class="{ 'is-open': profileSectionsOpen }">
+          <button v-for="[key, label] in secondaryProfileTabs" :key="key" type="button" :class="{ active: profileTab === key }"
+            :aria-pressed="profileTab === key" @click="chooseProfileSection(key)">{{ label }}</button>
         </div>
       </nav>
 
@@ -882,10 +940,10 @@ onBeforeUnmount(() => {
         <div class="card">
           <div class="section-head"><h3>我的内容</h3></div>
         <div class="tabs">
-          <button :class="{ active: contentTab === 'posts' }" @click="switchToContentTab('posts')">我的帖子</button>
-          <button :class="{ active: contentTab === 'collections' }" @click="switchToContentTab('collections')">我的收藏</button>
-          <button :class="{ active: contentTab === 'watchLater' }" @click="switchToContentTab('watchLater')">稍后再看</button>
-          <button :class="{ active: contentTab === 'activities' }" @click="switchToContentTab('activities')">我发布的活动</button>
+          <button :class="{ active: contentTab === 'posts' }" :aria-pressed="contentTab === 'posts'" @click="switchToContentTab('posts')">我的帖子</button>
+          <button :class="{ active: contentTab === 'collections' }" :aria-pressed="contentTab === 'collections'" @click="switchToContentTab('collections')">我的收藏</button>
+          <button :class="{ active: contentTab === 'watchLater' }" :aria-pressed="contentTab === 'watchLater'" @click="switchToContentTab('watchLater')">稍后再看</button>
+          <button :class="{ active: contentTab === 'activities' }" :aria-pressed="contentTab === 'activities'" @click="switchToContentTab('activities')">我发布的活动</button>
         </div>
 
         <p v-if="myContentLoading" class="muted">加载中...</p>
@@ -1046,27 +1104,33 @@ onBeforeUnmount(() => {
         <div class="card">
           <div class="section-head section-head-inline">
             <h3>通知中心</h3>
-            <span class="unread-badge">未读 {{ dashboard.unreadMsgCount || 0 }}</span>
+            <span class="unread-badge">未读 {{ unreadNotificationCount ?? '—' }}</span>
           </div>
           <p class="muted">这里集中处理你的评论、点赞、活动和系统通知。</p>
           <div class="notify-toolbar">
-            <select v-model="readFilter" @change="applyNotificationFilter">
+            <label>阅读状态<select v-model="readFilter" @change="applyNotificationFilter">
               <option value="all">全部</option>
               <option value="0">未读</option>
               <option value="1">已读</option>
-            </select>
-            <select v-model="typeFilter" @change="applyNotificationFilter">
+            </select></label>
+            <label>通知类型<select v-model="typeFilter" @change="applyNotificationFilter">
               <option value="ALL">全部类型</option>
               <option value="COMMENT">评论</option>
               <option value="LIKE">点赞</option>
               <option value="ACTIVITY">活动</option>
               <option value="SYSTEM">系统</option>
-            </select>
-            <button class="btn-soft" @click="markAllRead">全部已读</button>
+            </select></label>
+            <button class="btn-soft" :disabled="!unreadNotificationCount || markingAllRead || notificationLoading" @click="markAllRead">{{ unreadNotificationCount ? `全部 ${unreadNotificationCount} 条标为已读` : '全部标为已读' }}</button>
           </div>
-          <p v-if="notificationLoading" class="muted">加载中...</p>
-          <div v-if="!notificationLoading && !notifications.length" class="empty-tip">暂无通知消息。</div>
-          <div v-for="m in notifications" :key="m.msgId" class="list-item notification-item">
+          <p class="muted notify-help">「全部标为已读」处理所有通知，不限于当前筛选。</p>
+          <p v-if="notificationStatus" role="status">{{ notificationStatus }}</p>
+          <p v-if="notificationLoading" class="muted" role="status">正在加载通知…</p>
+          <p v-else-if="notificationError" role="alert">{{ notificationError }} <button type="button" @click="applyNotificationFilter">重试</button></p>
+          <div v-else-if="!notifications.length" class="empty-tip">
+            {{ notificationQueryActive ? '没有符合当前筛选的通知。' : '还没有通知，新的互动会显示在这里。' }}
+            <button v-if="notificationQueryActive" type="button" class="btn-soft" @click="readFilter = 'all'; typeFilter = 'ALL'; applyNotificationFilter()">清除筛选</button>
+          </div>
+          <div v-for="m in notificationLoading || notificationError ? [] : notifications" :key="m.msgId" class="list-item notification-item">
             <div class="item-title-row">
               <strong>{{ m.msgTypeLabel }}</strong>
               <span class="tag">{{ m.isRead === '0' ? '未读' : '已读' }}</span>
@@ -1084,9 +1148,10 @@ onBeforeUnmount(() => {
       <div v-if="profileTab === 'creation'" class="profile-tab-view tab-panel">
         <div class="card">
           <div class="section-head"><h3>上传教学视频</h3></div>
+          <p v-if="hasVideoDraft" class="muted" role="status">视频资料尚未提交，切换本页栏目会保留，离开个人中心会丢失。</p>
           <div class="form-grid">
-            <input v-model="videoForm.title" placeholder="视频标题（必填）" />
-            <input v-model="videoForm.url" placeholder="视频地址 URL（可选，不上传本地视频时填写）" />
+            <label class="profile-field">视频标题（必填）<input v-model="videoForm.title" placeholder="视频标题（必填）" /></label>
+            <label class="profile-field">视频链接（可选）<input v-model="videoForm.url" placeholder="不上传本地视频时填写" /></label>
           </div>
 
           <div class="upload-row">
@@ -1107,7 +1172,7 @@ onBeforeUnmount(() => {
           <p class="muted">支持本地视频上传（推荐 mp4），最大 300MB。</p>
 
           <div class="form-grid">
-            <input v-model="videoForm.cover" placeholder="封面 URL（可选）" />
+            <label class="profile-field">封面链接（可选）<input v-model="videoForm.cover" placeholder="封面 URL（可选）" /></label>
             <div class="upload-row">
               <input
                 ref="coverFileInputRef"
@@ -1125,10 +1190,10 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <textarea v-model="videoForm.intro" placeholder="视频简介" />
+          <label class="profile-field">视频简介（可选）<textarea v-model="videoForm.intro" placeholder="一句话说明视频会教什么" /></label>
           <div class="form-grid">
-            <input v-model="videoForm.creatorSeries" placeholder="系列名称（可选，如 Ollie 入门课）" />
-            <input v-model="videoForm.trickTags" placeholder="动作标签（可选，逗号分隔）" />
+            <label class="profile-field">系列名称（可选）<input v-model="videoForm.creatorSeries" placeholder="如 Ollie 入门课" /></label>
+            <label class="profile-field">动作标签（可选）<input v-model="videoForm.trickTags" placeholder="用逗号分隔" /></label>
           </div>
           <button class="btn-primary" :disabled="videoUploading" @click="createVideo">
             {{ videoUploading ? '上传并提交中...' : '提交视频' }}
@@ -1155,14 +1220,11 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <div class="card">
-          <div class="section-head"><h3>草稿箱（预留）</h3></div>
-          <div class="empty-tip">后续可在这里保存未完成的视频草稿、封面和简介。</div>
-        </div>
       </div>
       <div v-if="profileTab === 'settings'" class="profile-tab-view tab-panel">
         <div class="card">
           <div class="section-head"><h3>个人资料</h3></div>
+          <p v-if="hasProfileChanges" class="muted" role="status">有未保存的资料修改，切换本页栏目会保留。</p>
 
           <div class="avatar-upload-block">
             <div class="inline">
@@ -1188,16 +1250,13 @@ onBeforeUnmount(() => {
           </div>
 
           <div class="form-grid">
-            <input v-model="profile.skateStyle" placeholder="滑板风格（街式、碗池等）" />
-            <input
-              v-model="profile.phone"
-              maxlength="11"
-              inputmode="numeric"
-              placeholder="手机号（11位）"
-            />
+            <label class="profile-field">滑板风格<input v-model="profile.skateStyle" placeholder="如街式、碗池" /></label>
+            <label class="profile-field">手机号（不在公开主页显示）
+              <input v-model="profile.phone" maxlength="11" inputmode="numeric" autocomplete="tel" placeholder="11 位手机号" />
+            </label>
           </div>
 
-          <textarea v-model="profile.bio" placeholder="个人简介" />
+          <label class="profile-field">个人简介（公开）<textarea v-model="profile.bio" placeholder="写一句你想告诉滑友的话" /></label>
           <button class="btn-primary" :disabled="savingProfile || processingAvatar || !savedProfile" @click="saveProfile()">
             {{ savingProfile ? '保存中...' : '保存资料' }}
           </button>
@@ -1206,8 +1265,8 @@ onBeforeUnmount(() => {
         <div class="card">
           <div class="section-head"><h3>修改密码</h3></div>
           <div class="form-grid">
-            <input v-model="passwordForm.oldPassword" type="password" placeholder="旧密码" />
-            <input v-model="passwordForm.newPassword" type="password" placeholder="新密码" />
+            <label class="profile-field">旧密码<input v-model="passwordForm.oldPassword" type="password" autocomplete="current-password" placeholder="旧密码" /></label>
+            <label class="profile-field">新密码<input v-model="passwordForm.newPassword" type="password" autocomplete="new-password" placeholder="新密码" /></label>
           </div>
           <button :disabled="savingPassword" @click="savePassword">
             {{ savingPassword ? '更新中...' : '更新密码' }}
@@ -1541,9 +1600,9 @@ onBeforeUnmount(() => {
 }
 
 .tabs button.active {
-  background: var(--text);
-  border-color: var(--text);
-  color: #fff;
+  background: var(--lg-primary, var(--primary));
+  border-color: var(--lg-primary, var(--primary));
+  color: var(--lg-on-primary, #fff);
 }
 
 .unread-badge {
@@ -1573,9 +1632,9 @@ onBeforeUnmount(() => {
 }
 
 .activity-center-filters button.active {
-  background: var(--text);
-  border-color: var(--text);
-  color: #fff;
+  background: var(--lg-primary, var(--primary));
+  border-color: var(--lg-primary, var(--primary));
+  color: var(--lg-on-primary, #fff);
 }
 
 .my-content-item {
@@ -1898,5 +1957,141 @@ onBeforeUnmount(() => {
     flex-direction: column;
     align-items: stretch;
   }
+}
+
+/* One identity header, a single section switcher, then the actual content. */
+.profile-page { max-width: 1160px; margin-inline: auto; }
+.profile-workbench { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+.profile-workbench > .identity-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: "avatar identity actions" "level level level";
+  align-items: center;
+  gap: 12px 18px;
+  margin: 0;
+  padding: 18px;
+  border-radius: 20px;
+  background: var(--lg-surface, var(--surface));
+  box-shadow: none;
+}
+.profile-workbench .identity-avatar { grid-area: avatar; width: 62px; height: 62px; }
+.profile-workbench .identity-main { grid-area: identity; min-width: 0; }
+.identity-title { display: flex; align-items: baseline; gap: 4px 10px; flex-wrap: wrap; }
+.profile-workbench .identity-main h1 { font-size: clamp(23px, 3vw, 31px); line-height: 1.2; max-width: 100%; }
+.profile-workbench .profile-style { margin: 0; border: 0; padding: 2px 7px; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.profile-workbench .identity-kicker { margin: 0 0 3px; }
+.profile-workbench .identity-bio { margin: 3px 0 0; font-size: 14px; line-height: 1.45; }
+.profile-workbench .identity-actions { grid-area: actions; gap: 5px 12px; }
+.profile-workbench .identity-actions .btn-primary { padding: 6px 12px; }
+.profile-workbench .identity-actions .profile-quiet-link { padding: 6px 2px; min-height: 44px; }
+.profile-workbench .identity-level {
+  grid-area: level;
+  display: flex;
+  align-items: center;
+  gap: 0 9px;
+  min-height: 42px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--lg-soft, var(--surface-muted));
+}
+.profile-workbench .identity-level > strong { flex: none; color: var(--lg-accent, var(--accent)); font-size: 15px; font-weight: 750; }
+.profile-workbench .identity-level > p { margin: 0; font-size: 13px; }
+.remaining-xp { display: inline-block; white-space: nowrap; }
+.profile-workbench .identity-level > button { margin-left: auto; min-height: 44px; white-space: nowrap; }
+.main-tabs-wrap {
+  position: static;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin: 0;
+  padding: 4px;
+  border-radius: 14px;
+  background: var(--lg-surface, var(--surface));
+}
+.main-tabs { display: flex; gap: 3px; min-width: 0; padding: 0; overflow: visible; }
+.main-tabs button { flex: none; min-height: 44px; padding: 5px 12px; border: 0; border-radius: 10px; box-shadow: none; background: transparent; font-size: 14px; white-space: nowrap; }
+.secondary-profile-tabs { padding-inline-start: 8px; border-inline-start: 1px solid var(--lg-border, var(--line)); }
+.main-tabs button.profile-sections-toggle { display: none; }
+.main-tabs button:hover { transform: none; background: var(--lg-soft, var(--surface-muted)); }
+.main-tabs button.active { background: var(--lg-tone); color: var(--lg-text); font-weight: 750; }
+.main-tabs button:focus-visible, .tabs button:focus-visible, .activity-center-filters button:focus-visible { outline: 2px solid var(--lg-focus, var(--accent)); outline-offset: 2px; }
+.profile-workbench .profile-tab-view .card { padding: 18px; border-radius: 16px; background: var(--lg-surface, var(--surface)); box-shadow: none; }
+.profile-workbench .profile-tab-view .card h3 { font-size: 19px; line-height: 26px; }
+.profile-field, .notify-toolbar label { display: grid; gap: 6px; min-width: 0; font-size: 14px; font-weight: 700; }
+.profile-field input, .profile-field textarea, .notify-toolbar select, .notify-toolbar button { min-height: 44px; min-width: 0; }
+.profile-field input, .profile-field textarea { width: 100%; }
+.profile-field textarea { min-height: 90px; }
+.profile-workbench div:has(> .profile-field) { min-width: 0; }
+.notify-toolbar { align-items: end; }
+.notify-help { margin-top: 0; font-size: 13px; }
+.notification-item { min-height: 64px; }
+.profile-shortcuts { gap: 6px; }
+.overview-snapshot-grid {
+  gap: 0;
+  background: var(--lg-surface, var(--surface));
+  border: 1px solid var(--lg-border, var(--line));
+  border-radius: 16px;
+}
+.profile-workbench .overview-snapshot-grid > .card {
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  background: none;
+  border-radius: 0;
+}
+.profile-workbench .overview-snapshot-grid .compact-item {
+  padding: 8px 0 2px;
+  border: 0;
+  border-top: 1px solid var(--lg-border, var(--line));
+  border-radius: 0;
+  background: none;
+}
+.overview-snapshot-grid .item-title-row .tag { flex: none; white-space: nowrap; }
+.profile-workbench .overview-snapshot-grid > .card + .card { border-inline-start: 1px solid var(--lg-border, var(--line)); }
+@media (max-width: 840px) {
+  .profile-workbench { gap: 10px; }
+  .profile-workbench .overview-snapshot-grid { grid-template-columns: minmax(0, 1fr); }
+  .profile-workbench .overview-snapshot-grid > .card + .card { border-inline-start: 0; border-block-start: 1px solid var(--lg-border, var(--line)); }
+}
+@media (max-width: 640px) {
+  .profile-workbench > .identity-card {
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas: "avatar identity" "actions actions" "level level";
+    gap: 8px 10px;
+    padding: 12px;
+    border-radius: 16px;
+  }
+  .profile-workbench .identity-avatar { width: 52px; height: 52px; }
+  .profile-workbench .identity-bio {
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+  .profile-workbench .identity-level { gap: 0 7px; padding-inline: 8px; }
+  .profile-workbench .identity-level > p { flex: 1; font-size: 12px; line-height: 1.35; }
+  .profile-workbench .identity-level > button { padding: 4px 0; font-size: 12px; }
+  .main-tabs-wrap { gap: 0; display: grid; }
+  .primary-profile-tabs { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 2px; }
+  .main-tabs button { padding: 5px 4px; font-size: 13px; }
+  .main-tabs button.profile-sections-toggle { display: block; }
+  .profile-sections-toggle span { padding-inline-start: 2px; }
+  .secondary-profile-tabs { display: none; padding: 5px 0 0; border-inline-start: 0; }
+  .secondary-profile-tabs.is-open {
+    display: grid;
+    grid-template-columns: repeat(3,minmax(0,1fr));
+    border-top: 1px solid var(--lg-border, var(--line));
+    margin-top: 5px;
+  }
+  .overview-stat-grid { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px; }
+  .overview-stat-card { min-height: 60px; gap: 1px; justify-items: center; text-align: center; padding: 6px 2px; }
+  .overview-stat-card span { font-size: 12px; }
+  .profile-shortcuts :is(a,button) { padding: 4px 6px; gap: 2px; min-height: 44px; }
+  .profile-shortcuts svg { display: none; }
+}
+@media (max-width: 360px) {
+  .profile-workbench .identity-level > button span, .profile-sections-toggle span { display: none; }
 }
 </style>

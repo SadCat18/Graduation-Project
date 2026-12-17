@@ -1,16 +1,18 @@
-﻿<script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+<script setup>
+import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
-import SkateboardSketch from '../components/SkateboardSketch.vue'
 import { api } from '../api'
 import { categoryGroup, categoryMatches, usePublicCategories } from '../utils/publicCategories'
 import { getAuthChangedEventName, getRole, getToken } from '../utils/auth'
 import { loadCachedPublic } from '../utils/requestCache'
 import { parseImages } from '../utils/url'
+import { focusContent } from '../utils/pageFocus'
+import { absoluteDate } from '../utils/publicDisplay'
+import './editorial.css'
 import {
   communityPostLocation, communityQueryPage as queryPage, communityQuerySort as querySort,
-  communityQueryText as queryText, communityRefreshVersion, pickCommunityQuery
+  communityQueryText as queryText, communityKeyword as normalizeKeyword, communityRefreshVersion, pickCommunityQuery
 } from '../utils/communityNavigation.mjs'
 
 defineOptions({ name: 'CommunityPage' })
@@ -27,9 +29,10 @@ const total = ref(0)
 const notices = ref([])
 const newsList = ref([])
 const loading = ref(false)
+const authPresent = ref(Boolean(getToken()))
 const error = ref('')
 let postsSequence = 0, disposed = false
-function invalidatePostsRead() { postsSequence++; loading.value = false }
+function invalidatePostsRead() { postsSequence++; loading.value = false; authPresent.value = Boolean(getToken()) }
 window.addEventListener(getAuthChangedEventName(), invalidatePostsRead)
 onBeforeUnmount(() => {
   disposed = true
@@ -39,11 +42,31 @@ onBeforeUnmount(() => {
 const commentInputs = reactive({})
 const commentMap = reactive({})
 const postUiState = reactive({})
-const keyword = ref(queryText(route.query.keyword,200))
+const keyword = ref(normalizeKeyword(route.query.keyword))
+const keywordDraft = ref(keyword.value)
+const resultsHeading = ref(null)
+const enabledFilters = computed(() => Boolean(selectedCategory.value || keyword.value || selectedSort.value !== 'latest'))
 const selectedCategory = ref(queryText(route.query.category))
 const selectedSort = ref(querySort(route.query.sort))
 const { options: categoryOptions, metadata: categoryMetadata, legacyOptions, loading: categoriesLoading, error: categoriesError, load: fetchCategories } = usePublicCategories('filter')
-const categoryNotice=ref('')
+const categoryNotice = ref('')
+const visibleCategory = computed(() => categoryMetadata.value?.aliasMap?.[selectedCategory.value] || selectedCategory.value)
+const groupedCategory = item => item.categoryGroup || categoryGroup(item.category, categoryMetadata.value)
+let listReturn
+
+function rememberLink(event) {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+  listReturn = { path: route.fullPath, top: window.scrollY, link: event.currentTarget }
+}
+onActivated(async () => {
+  const saved = listReturn
+  listReturn = null
+  if (!saved) return
+  await nextTick()
+  if (route.fullPath !== saved.path || !saved.link.isConnected) return
+  saved.link.focus({ preventScroll: true })
+  window.scrollTo({ top: saved.top, behavior: 'instant' })
+})
 function knownCategory(value) { return !value || [...categoryOptions.value,...legacyOptions.value].some(c=>c.key===value) || Object.hasOwn(categoryMetadata.value?.aliasMap || {},value) }
 async function loadCategories() {
   await fetchCategories()
@@ -54,18 +77,18 @@ function syncUrl() {
   router.push({ path: '/community', query: listQuery() })
 }
 const sortOptions = [
-  { label: '最新', value: 'latest' },
+  { label: '最新发布', value: 'latest' },
   { label: '热门', value: 'hot' },
-  { label: '推荐', value: 'recommended' },
+  { label: '仅看推荐', value: 'recommended' },
   { label: '高赞', value: 'likes' },
   { label: '热评', value: 'comments' }
 ]
-const isLoggedIn = computed(() => !!getToken())
+const isLoggedIn = authPresent
 const totalPages = computed(() => Math.max(1, Math.ceil((total.value || 0) / pageSize)))
 const listSummary = computed(() => {
   const categoryText = selectedCategory.value === '' ? '全部分类' : knownCategory(selectedCategory.value) ? selectedCategory.value : '正在核对筛选标签'
-  const sortText = sortOptions.find(item => item.value === selectedSort.value)?.label || '最新'
-  return `${categoryText} · ${sortText}排序 · 共 ${total.value || 0} 条`
+  const sortText = selectedSort.value === 'latest' ? '最新' : sortOptions.find(item => item.value === selectedSort.value)?.label || '最新'
+  return `${categoryText} · ${sortText}${selectedSort.value === 'recommended' ? '' : '排序'} · 共 ${total.value || 0} 条`
 })
 
 function goLogin(message = '请先登录后再进行互动操作') {
@@ -87,20 +110,14 @@ function listQuery() {
   })
 }
 
-function goPostDetail(postId) {
-  const location = communityPostLocation(postId, route.query)
-  if (location) router.push(location)
+function postLocation(postId) {
+  return communityPostLocation(postId, listQuery()) || { path: '/community', query: listQuery() }
 }
 
 function goPublish() {
-  if (!getToken()) return router.push('/login')
-  router.push({ path: '/community/publish', query: pickCommunityQuery(route.query) })
+  router.push({ path: '/community/publish', query: listQuery() })
 }
 
-function goNewsDetail(newsId) {
-  if (!newsId) return
-  router.push(`/news/${newsId}`)
-}
 
 
 function postState(postId) {
@@ -112,10 +129,6 @@ function postImages(item) {
   return parseImages(item?.images).slice(0, 3)
 }
 
-async function selectCategory(category) {
-  if (selectedCategory.value === category) return
-  selectedCategory.value = category
-}
 
 function syncPostUiState(list) {
   ;(list || []).forEach((item) => {
@@ -177,6 +190,8 @@ async function loadPosts() {
 }
 
 async function applyKeywordSearch() {
+  keywordDraft.value = normalizeKeyword(keywordDraft.value)
+  keyword.value = keywordDraft.value
   page.value = 1
   syncUrl()
   await loadPosts()
@@ -184,9 +199,34 @@ async function applyKeywordSearch() {
 
 async function changePage(nextPage) {
   if (nextPage < 1 || nextPage > totalPages.value || nextPage === page.value) return
+  const context = listQuery()
   page.value = nextPage
   syncUrl()
+  const request = loadPosts()
+  const sequence = postsSequence
+  await request
+  await nextTick()
+  const current = listQuery()
+  const sameFilters = route.path === '/community' && ['category', 'sort', 'keyword'].every(key => current[key] === context[key])
+  if (!disposed && sameFilters && !loading.value &&
+      (postsSequence === sequence || (postsSequence === sequence + 1 && page.value === totalPages.value))) {
+    focusContent(resultsHeading.value, false)
+    resultsHeading.value?.scrollIntoView?.({ block: 'start', behavior: 'instant' })
+  }
+}
+
+async function clearFilters() {
+  syncingQuery = true
+  selectedCategory.value = ''
+  selectedSort.value = 'latest'
+  keywordDraft.value = keyword.value = ''
+  page.value = 1
+  syncingQuery = false
+  categoryNotice.value = ''
+  syncUrl()
   await loadPosts()
+  await nextTick()
+  if (route.path === '/community' && !enabledFilters.value) focusContent(resultsHeading.value, false)
 }
 
 async function loadSideData() {
@@ -219,7 +259,7 @@ async function toggleLike(postId) {
       likeCount: Number(result?.likeCount ?? item.likeCount ?? 0)
     }))
   } catch (e) {
-    showActionError(e, '收藏失败，请稍后重试')
+    showActionError(e, '点赞失败，请稍后重试')
   }
 }
 
@@ -287,11 +327,11 @@ watch([selectedCategory, selectedSort], async () => {
 }, { flush: 'sync' })
 watch(() => [route.path,route.query], () => {
   if (route.path !== '/community') return
-  const requested=queryText(route.query.category),category=categoryMetadata.value && !knownCategory(requested) ? '' : requested,sort=querySort(route.query.sort),nextPage=queryPage(route.query.page),kw=queryText(route.query.keyword,200)
+  const requested=queryText(route.query.category),category=categoryMetadata.value && !knownCategory(requested) ? '' : requested,sort=querySort(route.query.sort),nextPage=queryPage(route.query.page),kw=normalizeKeyword(route.query.keyword)
   const refreshNeeded = seenRefresh !== communityRefreshVersion()
   seenRefresh = communityRefreshVersion()
-  if (!refreshNeeded && category===selectedCategory.value && sort===selectedSort.value && nextPage===page.value && kw===keyword.value.trim()) return
-  syncingQuery=true;selectedCategory.value=category;selectedSort.value=sort;page.value=nextPage;keyword.value=kw;syncingQuery=false
+  if (!refreshNeeded && category===selectedCategory.value && sort===selectedSort.value && nextPage===page.value && kw===keyword.value) return
+  syncingQuery=true;selectedCategory.value=category;selectedSort.value=sort;page.value=nextPage;keyword.value=kw;keywordDraft.value=kw;syncingQuery=false
   loadPosts()
 })
 
@@ -305,642 +345,232 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="page-grid community-page">
-    <section>
-      <div class="card">
-        <div class="section-head community-heading">
-          <div>
-            <h1>帖子广场</h1>
-            <p class="muted">{{ listSummary }}</p>
+  <div class="editorial community-page" :class="{ 'no-side-content': !notices.length && !newsList.length }">
+    <header class="ed-page-head community-heading">
+      <h1>帖子广场</h1>
+      <button type="button" class="ed-btn ed-primary" @click="goPublish">
+        <AppIcon name="plus" :size="16" />发布新帖子
+      </button>
+    </header>
+
+    <div class="feed-toolbar" aria-label="筛选帖子">
+      <form class="search-line" role="search" @submit.prevent="applyKeywordSearch">
+        <input v-model="keywordDraft" class="ed-field" aria-label="搜索帖子" maxlength="50" placeholder="搜标题或正文" />
+        <button class="ed-btn" type="submit" aria-label="搜索"><AppIcon name="search" :size="17" />搜索</button>
+      </form>
+      <select class="ed-field" aria-label="帖子分类" :value="visibleCategory" @change="selectedCategory = $event.target.value">
+        <option value="">全部分类</option>
+        <option v-if="visibleCategory && !knownCategory(visibleCategory)" :value="visibleCategory">{{ visibleCategory }}</option>
+        <option v-for="item in categoryOptions" :key="item.key" :value="item.key">{{ item.label }}</option>
+        <optgroup v-if="legacyOptions.length" label="历史标签">
+          <option v-for="item in legacyOptions" :key="item.key" :value="item.key">{{ item.label }}</option>
+        </optgroup>
+      </select>
+      <select v-model="selectedSort" class="ed-field" aria-label="排序方式">
+        <option v-for="item in sortOptions" :key="item.value" :value="item.value">{{ item.label }}</option>
+      </select>
+      <p v-if="categoriesLoading" class="ed-meta" role="status">分类加载中…</p>
+      <p v-if="categoryNotice" class="ed-meta" role="status">{{ categoryNotice }}</p>
+      <p v-if="categoriesError" class="ed-error" role="alert">
+        分类加载失败：{{ categoriesError }} <button type="button" class="ed-btn" @click="loadCategories">重试分类</button>
+      </p>
+    </div>
+
+    <div class="community-columns">
+      <section class="ed-surface community-scene" aria-labelledby="community-results">
+        <header class="results-bar">
+          <!-- After pagination, focus moves to the heading and the next Tab enters the new posts. -->
+          <div class="result-actions">
+            <button v-if="enabledFilters" type="button" class="ed-btn ed-quiet" @click="clearFilters">清除筛选</button>
+            <button type="button" class="ed-btn ed-quiet" :disabled="loading" @click="loadPosts">{{ error ? '重试' : '刷新' }}</button>
           </div>
-          <div class="community-heading-actions">
-            <button class="btn-soft" @click="loadPosts">刷新</button>
-            <button class="btn-primary" @click="goPublish()">
-              <AppIcon name="plus" :size="15" />
-              发布新帖子
-            </button>
+          <div class="result-title">
+            <h2 id="community-results" ref="resultsHeading" class="results-heading" tabindex="-1">帖子结果</h2>
+            <span v-if="!loading && !error" class="ed-meta result-count" aria-hidden="true">{{ total }} 条</span>
           </div>
+          <p class="visually-hidden" role="status">{{ loading ? '正在加载结果…' : error ? '未能加载帖子' : listSummary }}<template v-if="keyword && !loading && !error"> · 「{{ keyword }}」</template></p>
+        </header>
+        <p v-if="keyword && keywordDraft !== keyword" class="ed-meta recommend-note">当前搜索：「{{ keyword }}」</p>
+        <p v-if="selectedSort === 'recommended' && !isLoggedIn" class="ed-meta recommend-note">登录后可看个性化推荐，当前显示热门帖子。</p>
+        <p v-if="loading" class="ed-hint loading-results">正在滑向最新帖子…</p>
+        <p v-else-if="error" class="ed-error loading-results" role="alert">{{ error }}</p>
+        <div v-else-if="!posts.length" class="empty-state">
+          <p>{{ enabledFilters ? '没有符合条件的帖子。' : '还没有帖子，分享你的第一条练板记录。' }}</p>
         </div>
 
-        <div class="feed-toolbar">
-          <div class="search-line">
-            <input
-              v-model="keyword"
-              placeholder="搜索标题、正文、路线或装备..."
-              @keyup.enter="applyKeywordSearch"
-            />
-            <button class="btn-primary" @click="applyKeywordSearch">
-              <AppIcon name="search" :size="15" />
-              搜索
-            </button>
-          </div>
-          <p v-if="categoriesLoading" role="status">分类加载中…</p>
-          <p v-if="categoryNotice" role="status">{{ categoryNotice }}</p>
-          <p v-if="categoriesError" role="alert">分类加载失败：{{ categoriesError }} <button type="button" @click="loadCategories">重试分类</button></p>
-          <div class="chip-row" aria-label="帖子分类">
-            <button type="button" :class="['filter-chip', { active: selectedCategory === '' }]" @click="selectCategory('')">全部</button>
-            <button
-              v-for="c in categoryOptions"
-              :key="c.key"
-              type="button"
-              :class="['filter-chip', { active: (categoryMetadata?.aliasMap?.[selectedCategory] || selectedCategory) === c.key }]"
-              @click="selectCategory(c.key)"
-            >
-              {{ c.label }}
-            </button>
-          </div>
-          <details v-if="legacyOptions.length"><summary>更多标签{{ legacyOptions.some(c=>c.key===selectedCategory) ? ` · ${selectedCategory}` : '' }}</summary><div class="chip-row"><button v-for="c in legacyOptions" :key="c.key" type="button" :aria-pressed="selectedCategory === c.key" @click="selectCategory(c.key)">{{ c.label }}</button></div></details>
-          <div class="sort-row" aria-label="排序方式">
-            <button
-              v-for="s in sortOptions"
-              :key="s.value"
-              type="button"
-              :class="['sort-chip', { active: selectedSort === s.value }]"
-              @click="selectedSort = s.value"
-            >
-              {{ s.label }}
-            </button>
-          </div>
-        </div>
-
-        <div v-if="loading" class="skate-loading-state">
-          <div class="skate-loading-board"><SkateboardSketch class="skate-loading-sketch" /></div>
-          <p>正在滑向最新帖子...</p>
-        </div>
-        <p v-if="error" class="error">{{ error }}</p>
-        <div v-if="!loading && !error && !posts.length" class="empty-state">
-          <p>暂无帖子，换个筛选条件或发布第一条滑板动态。</p>
-        </div>
-
-        <div v-if="!loading && posts.length" class="motion-list post-motion-list">
-          <div
-            v-for="(item, index) in posts"
-            :key="item.postId"
-            :class="['post-item', 'post-card-item', 'motion-card', { 'has-images': postImages(item).length }]"
-            :style="{ '--motion-index': index }"
-          >
-            <div v-if="postImages(item).length" class="post-cover-strip" @click="goPostDetail(item.postId)">
-              <img
-                v-for="img in postImages(item)"
-                :key="img"
-                :src="img"
-                alt="帖子图片"
-                class="clickable-image"
-                loading="lazy"
-                decoding="async"
-              />
+        <div v-if="!loading && posts.length" class="post-motion-list">
+          <article v-for="item in posts" :key="item.postId" :class="['post-item', 'post-card-item', { 'has-images': postImages(item).length }]">
+            <h3 class="clickable-title"><RouterLink :to="postLocation(item.postId)" @click="rememberLink">{{ item.title }}</RouterLink></h3>
+            <div v-if="postImages(item).length" class="post-cover-strip">
+              <img :src="postImages(item)[0]" alt="" loading="lazy" decoding="async" />
+              <span v-if="postImages(item).length > 1" class="image-count">{{ postImages(item).length }} 张</span>
             </div>
-            <div class="post-main">
-              <div class="post-body">
-                <div class="post-header">
-                  <div class="post-title-block">
-                    <div class="post-tags">
-                      <span v-if="item.isTop === '1'" class="tag hot-tag">置顶</span>
-                      <span class="tag">主题：{{ item.categoryGroup || categoryGroup(item.category,categoryMetadata) }}</span><span v-if="item.category && item.category !== (item.categoryGroup || categoryGroup(item.category,categoryMetadata))" class="tag">原标签：{{ item.category }}</span>
-                    </div>
-                    <h4 class="clickable-title" @click="goPostDetail(item.postId)">{{ item.title }}</h4>
-                  </div>
-                  <button class="btn-soft detail-btn" @click="goPostDetail(item.postId)">查看详情</button>
-                </div>
-                <p class="post-meta">
-                  {{ item.authorName || '匿名滑手' }} · Lv{{ item.authorLevel || 1 }} · {{ item.createTime?.replace('T', ' ') }}
-                </p>
-                <p class="post-content">{{ item.content }}</p>
-              </div>
-
-              <div class="post-engagement">
-                <div class="post-stats-row">
-                  <span>赞 {{ item.likeCount || 0 }}</span>
-                  <span>收藏 {{ item.collectCount || 0 }}</span>
-                  <span>评论 {{ item.commentCount || 0 }}</span>
-                </div>
-
-                <div class="inline actions-row">
-                  <button class="btn-soft" :class="{ 'success-action': postState(item.postId).liked }" @click="toggleLike(item.postId)">
-                    <AppIcon name="like" :size="14" />
-                    {{ postState(item.postId).liked ? '已赞' : '点赞' }}
-                  </button>
-                  <button class="btn-soft" :class="{ 'success-action': postState(item.postId).collected }" @click="toggleCollect(item.postId)">
-                    <AppIcon name="collect" :size="14" />
-                    {{ postState(item.postId).collected ? '已收藏' : '收藏' }}
-                  </button>
-                  <button class="btn-soft" :class="{ 'success-action': postState(item.postId).watchedLater }" @click="toggleWatchLater(item.postId)">
-                    {{ postState(item.postId).watchedLater ? '已稍后看' : '稍后再看' }}
-                  </button>
-                  <button class="btn-soft" @click="toggleComments(item.postId)">
-                    <AppIcon name="comment" :size="14" />
-                    {{ commentMap[item.postId] ? '收起评论' : '评论' }}
-                  </button>
-                </div>
-              </div>
-
-              <div v-if="commentMap[item.postId]" class="comment-panel">
-                <div class="comment-block">
-                  <div v-if="!commentMap[item.postId].length" class="comment-empty">还没有评论，来抢第一条。</div>
-                  <div v-for="c in commentMap[item.postId]" :key="c.commentId" class="comment-item">
-                    <strong>{{ c.username }}：</strong>{{ c.content }}
-                  </div>
-                </div>
-
-                <div v-if="isLoggedIn" class="inline comment-input-row">
-                  <input v-model="commentInputs[item.postId]" placeholder="写评论..." />
-                  <button class="btn-primary" @click="sendComment(item.postId)">发送</button>
-                </div>
-                <div v-else class="login-comment-row">
-                  <button @click="$router.push('/login')">登录后评论</button>
-                </div>
-              </div>
+            <div class="post-copy">
+              <p class="post-meta">
+                <span v-if="item.isTop === '1'" class="pinned">置顶 · 不按排序</span>
+                <span>{{ groupedCategory(item) }}<span v-if="item.category && item.category !== groupedCategory(item)"> / {{ item.category }}</span></span>
+                <span>{{ item.authorName || '匿名滑手' }} · Lv{{ item.authorLevel || 1 }}</span>
+                <time v-if="item.createTime" :datetime="item.createTime" :title="item.createTime.replace('T', ' ').slice(0, 16)">{{ absoluteDate(item.createTime) }}</time>
+              </p>
+              <p class="post-content">{{ item.content }}</p>
             </div>
-          </div>
+
+            <div class="actions-row" :aria-label="item.title + '互动'" role="group">
+              <button class="ed-btn ed-quiet" :aria-pressed="postState(item.postId).liked" @click="toggleLike(item.postId)">
+                <AppIcon name="like" :size="15" />{{ postState(item.postId).liked ? '已赞' : '点赞' }} {{ item.likeCount || 0 }}
+              </button>
+              <button class="ed-btn ed-quiet" :aria-pressed="postState(item.postId).collected" @click="toggleCollect(item.postId)">
+                <AppIcon name="collect" :size="15" />{{ postState(item.postId).collected ? '已收藏' : '收藏' }} {{ item.collectCount || 0 }}
+              </button>
+              <button class="ed-btn ed-quiet" :aria-pressed="postState(item.postId).watchedLater" @click="toggleWatchLater(item.postId)">
+                {{ postState(item.postId).watchedLater ? '已稍后看' : '稍后再看' }}
+              </button>
+              <button class="ed-btn ed-quiet" :aria-expanded="Boolean(commentMap[item.postId])" @click="toggleComments(item.postId)">
+                <AppIcon name="comment" :size="15" />{{ commentMap[item.postId] ? '收起评论' : '评论' }} {{ item.commentCount || 0 }}
+              </button>
+            </div>
+
+            <div v-if="commentMap[item.postId]" class="comment-panel">
+              <div class="comment-block">
+                <div v-if="!commentMap[item.postId].length" class="ed-meta">还没有评论，来写第一条。</div>
+                <div v-for="c in commentMap[item.postId]" :key="c.commentId" class="comment-item">
+                  <strong>{{ c.username }}：</strong>{{ c.content }}
+                </div>
+              </div>
+              <form v-if="isLoggedIn" class="comment-input-row" @submit.prevent="sendComment(item.postId)">
+                <input v-model="commentInputs[item.postId]" class="ed-field" aria-label="写评论" placeholder="写评论…" />
+                <button type="submit" class="ed-btn ed-primary">发送</button>
+              </form>
+              <RouterLink v-else class="ed-link" to="/login">登录后评论</RouterLink>
+            </div>
+          </article>
         </div>
 
-        <div class="pagination-bar">
-          <button class="btn-soft" :disabled="page <= 1 || loading" @click="changePage(page - 1)">上一页</button>
-          <span class="muted">第 {{ page }} / {{ totalPages }} 页（共 {{ total }} 条）</span>
-          <button class="btn-soft" :disabled="page >= totalPages || loading" @click="changePage(page + 1)">下一页</button>
-        </div>
-      </div>
-    </section>
+        <nav class="pagination-bar" aria-label="帖子结果页码" :class="{ 'single-page': !loading && totalPages <= 1 }">
+          <button type="button" class="ed-btn" :disabled="page <= 1 || loading" @click="changePage(page - 1)">上一页</button>
+          <span class="ed-meta">第 {{ page }} / {{ totalPages }} 页</span>
+          <button type="button" class="ed-btn" :disabled="page >= totalPages || loading" @click="changePage(page + 1)">下一页</button>
+        </nav>
+      </section>
 
-    <aside>
-      <div class="card">
-        <div class="section-head"><h3>平台公告</h3></div>
-        <p v-if="!notices.length" class="muted side-empty">暂无公告</p>
-        <div class="motion-list side-motion-list">
-          <div
-            v-for="(n, index) in notices.slice(0, 6)"
-            :key="n.noticeId"
-            class="list-item motion-card"
-            :style="{ '--motion-index': index }"
-          >
-            <strong>{{ n.title }}</strong>
-            <p class="muted">{{ n.content }}</p>
-          </div>
-        </div>
-      </div>
-      <div class="card">
-        <div class="section-head"><h3>滑板资讯</h3></div>
-        <p v-if="!newsList.length" class="muted side-empty">暂无资讯</p>
-        <div class="motion-list side-motion-list">
-          <div
-            v-for="(n, index) in newsList.slice(0, 8)"
-            :key="n.newsId"
-            class="list-item clickable-news-item motion-card"
-            :style="{ '--motion-index': index }"
-            @click="goNewsDetail(n.newsId)"
-          >
-            <strong>{{ n.title }}</strong>
-            <p class="muted">{{ n.category || '未分类' }}</p>
-          </div>
-        </div>
-      </div>
-    </aside>
+      <aside v-if="notices.length || newsList.length" class="ed-surface community-rail" aria-label="社区动态">
+        <section v-if="notices.length">
+          <div class="rail-head"><h2>平台公告</h2><RouterLink class="ed-link" to="/#site-notices">全部</RouterLink></div>
+          <template v-for="notice in notices.slice(0, 6)" :key="notice.noticeId">
+            <details v-if="notice.content?.length > 130 || notice.content?.split('\n').length > 3" class="rail-item">
+              <summary>{{ notice.title }}</summary>
+              <p class="ed-hint notice-copy">{{ notice.content }}</p>
+            </details>
+            <div v-else class="rail-item">
+              <strong>{{ notice.title }}</strong>
+              <p class="ed-hint notice-copy">{{ notice.content }}</p>
+            </div>
+          </template>
+        </section>
+        <section v-if="newsList.length">
+          <div class="rail-head"><h2>滑板资讯</h2><RouterLink class="ed-link" to="/#skate-news">全部</RouterLink></div>
+          <RouterLink v-for="item in newsList.slice(0, 6)" :key="item.newsId"
+            :to="{ path: '/news/' + item.newsId, query: { ...listQuery(), source: 'community' } }"
+            class="rail-item rail-link" @click="rememberLink">
+            <strong>{{ item.title }}</strong>
+            <time v-if="item.createTime" class="ed-meta" :datetime="item.createTime">{{ absoluteDate(item.createTime) }}</time>
+          </RouterLink>
+        </section>
+      </aside>
+    </div>
   </div>
 </template>
 
 <style scoped>
-.community-page {
-  align-items: start;
-}
-
-.community-hero {
-  display: flex;
-  justify-content: space-between;
-  gap: 14px;
-  align-items: center;
-}
-
-.hero-sub {
-  margin: 0;
-  font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--text-muted);
-}
-
-.community-hero h2 {
-  margin: 6px 0;
-}
-
-.post-card-item {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 16px;
-  align-items: start;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  padding: 16px;
-  background: var(--night-surface, #fff);
-  box-shadow: var(--shadow-sm);
-  overflow: hidden;
-}
-
-.post-card-item.has-images {
-  grid-template-columns: minmax(240px, 320px) minmax(0, 1fr);
-}
-
-.post-main {
-  min-width: 0;
-  display: grid;
-  gap: 12px;
-  align-self: stretch;
-}
-
-.post-cover-strip {
-  align-self: start;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-  cursor: pointer;
-}
-
-.post-cover-strip img {
-  width: 100%;
-  height: 88px;
-  object-fit: cover;
-  border-radius: 10px;
-  border: 1px solid var(--line);
-  background: var(--surface-muted);
-}
-
-.post-cover-strip img:first-child {
-  grid-column: 1 / -1;
-  height: 190px;
-}
-
-.post-body {
-  min-width: 0;
-  display: grid;
-  gap: 9px;
-}
-
-.post-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 12px;
-}
-
-.post-header h4 {
-  margin: 0;
-}
-
-.post-title-block {
-  min-width: 0;
-  display: grid;
-  gap: 8px;
-}
-
-.post-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.hot-tag {
-  background: #111827;
-  color: #fff;
-  border-color: #111827;
-}
-
-.clickable-title {
-  cursor: pointer;
-  font-size: 20px;
-  line-height: 1.32;
-  word-break: break-word;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.clickable-title:hover {
-  text-decoration: underline;
-}
-
-.clickable-news-item {
-  cursor: pointer;
-}
-
-.clickable-news-item:hover strong {
-  text-decoration: underline;
-}
-
-.post-content {
-  margin: 0;
-  white-space: pre-wrap;
-  color: var(--night-text, #1f2937);
-  line-height: 1.65;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.post-meta {
-  margin: 0;
-  color: var(--text-muted);
+.community-page { max-width: 1280px; margin-inline: auto; }
+.community-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(230px, 23%); align-items: start; gap: 20px; }
+.no-side-content .community-columns { grid-template-columns: minmax(0, 1fr); }
+.feed-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) minmax(144px, 16%) minmax(144px, 16%); gap: 8px; margin-bottom: 14px; }
+.feed-toolbar p { grid-column: 1 / -1; }
+.feed-toolbar select { padding-right: 8px; }
+.search-line, .comment-input-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 7px; }
+.search-line button { border-radius: 12px; }
+.community-scene { padding-block: 4px; }
+.results-bar, .result-title, .result-actions { display: flex; align-items: center; min-width: 0; gap: 6px 10px; }
+.results-bar { justify-content: space-between; flex-wrap: wrap; min-height: 52px; border-bottom: 1px solid var(--ed-line); }
+.results-heading, .rail-head h2 { font-size: 16px; line-height: 24px; }
+.result-title { order: -1; }
+.result-count { white-space: nowrap; }
+.result-actions { gap: 2px; }
+.editorial .ed-quiet {
+  color: var(--ed-accent);
+  background: transparent;
+  border-color: transparent;
+  border-radius: 9px;
   font-size: 13px;
+  padding-inline: 8px;
 }
-
-.clickable-image {
-  cursor: pointer;
-}
-
-.post-engagement {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-  padding-top: 2px;
-}
-
-.post-stats-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.post-stats-row span {
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  padding: 4px 9px;
-  background: var(--night-surface-muted, #f8fafc);
-  color: var(--text-soft);
-  font-size: 12px;
-}
-
-.actions-row {
-  gap: 8px;
-  margin-left: auto;
-}
-
-.actions-row button {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 38px;
-}
-
-.detail-btn {
-  flex: 0 0 auto;
-  min-height: 40px;
-  padding-inline: 14px;
-}
-
-.comment-panel {
+.editorial .ed-quiet:hover:not(:disabled) { background: var(--ed-soft); }
+.recommend-note, .loading-results { padding-block: 9px; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.community-page .post-card-item {
   display: grid;
-  gap: 10px;
-  padding-top: 12px;
-  border-top: 1px solid var(--line);
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: 'title' 'copy' 'actions' 'comments';
+  align-items: start;
+  gap: 4px 16px;
+  margin: 0;
+  padding: 15px 0 8px;
+  border: 0;
+  border-bottom: 1px solid var(--ed-line);
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
 }
-
-.comment-block {
-  border: 1px solid var(--line);
-  background: var(--surface-muted);
-  border-radius: var(--radius-sm);
-  padding: 10px 12px;
+.community-page .post-card-item.has-images {
+  grid-template-columns: minmax(0, 1fr) minmax(100px, 15%);
+  grid-template-areas: 'title cover' 'copy cover' 'actions actions' 'comments comments';
 }
-
-.comment-empty {
-  color: var(--text-muted);
-  font-size: 14px;
+.clickable-title { grid-area: title; font-size: 19px; line-height: 27px; letter-spacing: -.02em; }
+.clickable-title a { display: inline; color: inherit; text-decoration: none; }
+.clickable-title a:hover, .rail-link:hover strong { text-decoration: underline; text-underline-offset: 3px; }
+.post-copy { grid-area: copy; min-width: 0; }
+.post-cover-strip { grid-area: cover; position: relative; min-width: 0; }
+.post-cover-strip img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 10px; background: var(--ed-soft); }
+.image-count { position: absolute; right: 5px; bottom: 5px; border-radius: 6px; padding: 2px 5px; font-size: 11px; color: white; background: #172420; }
+.post-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 9px; font-size: 13px; line-height: 20px; color: var(--ed-muted); }
+.post-meta time { white-space: nowrap; }
+.pinned { color: var(--ed-accent); font-weight: 740; }
+.post-content { margin-top: 5px; color: var(--ed-muted); font-size: 15px; line-height: 23px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.actions-row { grid-area: actions; display: flex; align-items: center; flex-wrap: wrap; gap: 2px; }
+.actions-row button[aria-pressed=true] { background: var(--lg-primary, #cce785); color: var(--lg-on-primary, #142319); }
+.actions-row button[aria-pressed=true]:hover:not(:disabled) { background: var(--lg-primary, #cce785); }
+.editorial .actions-row button { padding-inline: 6px; gap: 4px; }
+.comment-panel { grid-area: comments; display: grid; gap: 8px; padding-block: 6px; }
+.comment-block { background: var(--ed-soft); border-radius: 12px; padding: 10px 12px; font-size: 14px; }
+.comment-item { padding-block: 5px; }
+.pagination-bar { display: flex; justify-content: center; align-items: center; gap: 12px; padding-block: 12px; }
+.pagination-bar.single-page { display: none; }
+.community-scene .empty-state { padding: 15px; margin-top: 12px; margin-bottom: 12px; background: var(--ed-soft); border-color: var(--ed-line); }
+.community-rail { display: grid; gap: 15px; }
+.community-rail section + section { border-top: 1px solid var(--ed-line); padding-top: 10px; }
+.rail-head { display: flex; justify-content: space-between; align-items: center; gap: 9px; min-height: 44px; }
+.rail-head a { font-size: 13px; line-height: 20px; padding: 9px 0; }
+.rail-item { display: grid; gap: 2px; padding: 9px 0; border-top: 1px solid var(--ed-line); font-size: 14px; line-height: 21px; }
+.rail-item summary { cursor: pointer; font-weight: 680; }
+.rail-item:not([open]) .notice-copy { white-space: pre-wrap; }
+.rail-item[open] .notice-copy { margin-top: 5px; white-space: pre-wrap; }
+@media (max-width: 360px) {
+  .editorial .actions-row button { padding-inline: 5px; }
+  .actions-row svg { display: none; }
 }
-
-.comment-item {
-  border-bottom: 1px dashed #d1d5db;
-  padding: 7px 0;
-  font-size: 14px;
+@media (max-width: 950px) {
+  .community-columns { grid-template-columns: minmax(0, 1fr); }
 }
-
-.comment-item:last-child {
-  border-bottom: 0;
-  padding-bottom: 0;
-}
-
-.comment-input-row {
-  align-items: stretch;
-  flex-wrap: nowrap;
-}
-
-.comment-input-row input {
-  flex: 1;
-}
-
-.login-comment-row {
-  display: flex;
-  justify-content: flex-start;
-}
-
-.pagination-bar {
-  margin-top: 14px;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-}
-
-.community-heading h1 { font-size: clamp(22px, 3vw, 30px); margin: 0; line-height: 1.18; }
-.community-heading .muted { margin: 5px 0 0; }
-.community-heading-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-@media (min-width: 1024px) {
-  .chip-row .filter-chip, .sort-row .sort-chip { padding: 5px 8px; min-height: 32px; font-size: 13px; }
-}
-.feed-toolbar {
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 12px;
-  background: var(--night-surface-muted, #f8fafc);
-  display: grid;
-  gap: 10px;
-  margin-bottom: 12px;
-}
-
-.search-line {
-  display: grid;
-  grid-template-columns: minmax(220px, 1fr) auto;
-  gap: 8px;
-}
-
-.chip-row,
-.sort-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.filter-chip,
-.sort-chip {
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--night-surface, #fff);
-  color: var(--text-soft);
-  padding: 7px 11px;
-  min-height: 34px;
-}
-
-.filter-chip.active,
-.sort-chip.active {
-  background: #111827;
-  color: #fff;
-  border-color: #111827;
-}
-
-.detail-btn {
-  white-space: nowrap;
-}
-
-@media (max-width: 768px) {
-  .community-hero {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 12px;
-    padding: 16px;
-  }
-
-  .community-hero h2 {
-    font-size: 24px;
-    line-height: 1.18;
-  }
-
-  .community-hero .btn-primary {
-    width: 100%;
-    min-height: 42px;
-  }
-
-  .pagination-bar {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-
-  .feed-toolbar,
-  .search-line {
-    grid-template-columns: 1fr;
-  }
-
-  .feed-toolbar {
-    padding: 10px;
-    gap: 9px;
-    border-radius: 14px;
-  }
-
-  .chip-row,
-  .sort-row {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    padding-bottom: 4px;
-    scrollbar-width: none;
-  }
-
-  .chip-row::-webkit-scrollbar,
-  .sort-row::-webkit-scrollbar {
-    display: none;
-  }
-
-  .filter-chip,
-  .sort-chip {
-    flex: 0 0 auto;
-    white-space: nowrap;
-  }
-
-  .post-card-item,
-  .post-card-item.has-images {
-    grid-template-columns: 1fr;
-    padding: 12px;
-    border-radius: 16px;
-  }
-
-  .post-cover-strip img:first-child {
-    height: 190px;
-  }
-
-  .post-engagement {
-    align-items: flex-start;
-  }
-
-  .post-header {
-    flex-wrap: wrap;
-    gap: 10px;
-  }
-
-  .clickable-title {
-    font-size: 18px;
-    word-break: break-word;
-  }
-
-  .post-content {
-    -webkit-line-clamp: 3;
-  }
-
-  .detail-btn {
-    width: 100%;
-  }
-
-  .actions-row {
-    flex-wrap: wrap;
-    margin-left: 0;
-  }
-
-  .search-line input,
-  .search-line button,
-  .filter-chip,
-  .sort-chip,
-  .actions-row button,
-  .comment-input-row button,
-  .comment-input-row input {
-    min-height: 42px;
-  }
-
-  .actions-row > * {
-    flex: 1 1 calc(50% - 6px);
-  }
-}
-
-@media (max-width: 480px) {
-  .post-cover-strip {
-    grid-template-columns: 1fr 1fr;
-  }
-
-  .post-cover-strip img,
-  .post-cover-strip img:first-child {
-    height: 112px;
-  }
-
-  .post-card-item,
-  .post-card-item.has-images {
-    padding: 10px;
-  }
-
-  .post-tags {
-    gap: 5px;
-  }
-
-  .post-stats-row {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    width: 100%;
-  }
-
-  .post-stats-row span {
-    text-align: center;
-  }
-
-  .comment-input-row {
-    flex-wrap: wrap;
-  }
-
-  .comment-input-row input,
-  .comment-input-row button {
-    flex: 1 1 100%;
-  }
-
-  .actions-row > * {
-    flex: 1 1 100%;
-  }
-
-  .pagination-bar span {
-    word-break: break-word;
-  }
+@media (max-width: 640px) {
+  .feed-toolbar { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 10px; }
+  .search-line { grid-column: 1 / -1; }
+  .community-scene, .community-rail { padding-inline: 12px; }
+  .community-page .post-card-item { gap: 3px 10px; padding-top: 12px; }
+  .community-page .post-card-item.has-images { grid-template-columns: minmax(0, 1fr) 74px; }
+  .clickable-title { font-size: 17px; line-height: 23px; }
+  .post-content { font-size: 14px; line-height: 21px; }
+  .results-bar { gap: 4px; }
+  .result-title { flex-wrap: wrap; gap: 0 6px; }
 }
 </style>

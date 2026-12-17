@@ -12,6 +12,7 @@ const props = defineProps({
   stats: { type: Object, default: () => ({}) },
   analytics: { type: Object, default: () => ({}) },
   reviewActivities: { type: Array, default: () => [] },
+  pendingActivityCount: { type: Number, default: null },
   reviewBulletins: { type: Array, default: () => [] },
   reports: { type: Array, default: () => [] },
   pendingPlaces: { type: Array, default: () => [] },
@@ -27,6 +28,7 @@ const emit = defineEmits(['navigate', 'refresh'])
 
 const rangeDays = ref(7)
 const pendingActivities = computed(() => props.reviewActivities.filter(item => String(item?.reviewStatus || '0') === '0'))
+const confirmedActivityCount = computed(() => props.pendingActivityCount ?? pendingActivities.value.length)
 const pendingBulletins = computed(() => props.reviewBulletins.filter(item => String(item?.status || '0') === '0'))
 const currentTrend = computed(() => props.analytics?.[`trend${rangeDays.value}d`] || [])
 const previousTrend = computed(() => props.analytics?.[`previousTrend${rangeDays.value}d`] || [])
@@ -41,9 +43,9 @@ const priorityItems = computed(() => {
   const items = [
     queueItem({
       key: 'review', label: '审核待办', icon: 'notice',
-      count: pendingActivities.value.length + pendingBulletins.value.length,
+      count: confirmedActivityCount.value + pendingBulletins.value.length,
       source: [...pendingActivities.value, ...pendingBulletins.value],
-      detail: `活动 ${pendingActivities.value.length} · 快讯 ${pendingBulletins.value.length}`,
+      detail: `活动 ${confirmedActivityCount.value} · 快讯 ${pendingBulletins.value.length}`,
       action: { tab: 'reviewCenter', reviewTab: 'all', statusFilter: 'pending' }
     }),
     queueItem({
@@ -67,10 +69,14 @@ const priorityItems = computed(() => {
   return items.sort((a, b) => weight[a.tone] - weight[b.tone] || b.waitMinutes - a.waitMinutes)
 })
 
-const pendingTotal = computed(() => priorityItems.value.reduce((sum, item) => sum + item.count, 0))
+const hasSnapshot = computed(() => Boolean(props.updatedAt))
+const pendingTotal = computed(() => priorityItems.value.reduce((sum, item) => sum + item.count, 0) + props.newsPendingCount)
 const trendComparisons = computed(() => ['newUsers', 'newPosts', 'newActivities', 'newSigns'].map(key => compareValue(currentSummary.value[key], previousSummary.value[key], rangeDays.value)))
 const anomalyCount = computed(() => trendComparisons.value.filter(item => item.rate <= -20).length)
 const health = computed(() => {
+  if (props.loading) return { label: hasSnapshot.value ? '正在刷新' : '正在加载工作台', tone: 'neutral', icon: 'refresh' }
+  if (props.error) return { label: hasSnapshot.value ? '刷新失败 · 上次快照' : '数据暂不可用', tone: 'warning', icon: 'notice' }
+  if (!hasSnapshot.value) return { label: '尚未加载', tone: 'neutral', icon: 'notice' }
   if (priorityItems.value.some(item => item.tone === 'danger')) return { label: '需要立即处置', tone: 'danger', icon: 'notice' }
   if (pendingTotal.value > 0 || anomalyCount.value > 0) return { label: '存在待处理事项', tone: 'warning', icon: 'admin' }
   return { label: '运营正常', tone: 'success', icon: 'admin' }
@@ -85,12 +91,10 @@ const kpiItems = computed(() => [
 
 const quickItems = computed(() => props.quickActions.map(item => ({
   ...item,
-  shortDesc: {
-    review: '集中处理风险队列', posts: '筛选、AI 建议与批量操作', comments: '结合帖子上下文处理', news: '核对 AI 结果后发布'
-  }[item.key],
+  shortDesc: item.desc,
   badge: {
-    review: pendingTotal.value,
-    news: props.newsPendingCount
+    review: hasSnapshot.value ? pendingTotal.value - props.newsPendingCount : 0,
+    news: hasSnapshot.value ? props.newsPendingCount : 0
   }[item.key] || ''
 })))
 
@@ -112,11 +116,11 @@ const updatedAtLabel = computed(() => formatTime(props.updatedAt))
 function buildKpi(key, label, value, icon, trendKey, action) {
   const comparison = compareValue(currentSummary.value[trendKey], previousSummary.value[trendKey], rangeDays.value)
   return {
-    key, label, value, icon, action,
-    deltaDisplay: comparison.display,
+    key, label, value: hasSnapshot.value ? value : '—', icon, action, disabled: !hasSnapshot.value,
+    deltaDisplay: hasSnapshot.value ? comparison.display : '—',
     tone: comparison.tone,
     series: currentTrend.value.map(item => Number(item?.[trendKey] || 0)),
-    summary: comparison.summary
+    summary: hasSnapshot.value ? comparison.summary : '尚无已核实数据'
   }
 }
 
@@ -132,7 +136,7 @@ function queueItem({ key, label, icon, count, source, detail, action, forceDange
   return {
     key, label, icon, count, detail, action, waitMinutes, tone,
     riskLabel: tone === 'danger' ? '高风险' : tone === 'warning' ? '待处理' : '已清理',
-    waitLabel: count ? `最久等待 ${formatWait(waitMinutes)}` : '当前无待办'
+    waitLabel: count ? `${count > source.length ? '已读取记录最久等待' : '最久等待'} ${formatWait(waitMinutes)}` : '当前无待办'
   }
 }
 
@@ -200,16 +204,16 @@ function formatTime(value) {
 
 <template>
   <div class="admin-dashboard">
-    <AdminHealthStrip class="dashboard-health" :health="health" :pending-total="pendingTotal" :anomaly-count="anomalyCount" :updated-at="updatedAtLabel" :range-days="rangeDays" :loading="loading" @update:range-days="rangeDays = $event" @refresh="$emit('refresh')" />
-    <AdminPriorityQueue class="dashboard-priority" :items="priorityItems" :loading="loading" @select="navigate" @refresh="$emit('refresh')" />
+    <AdminHealthStrip class="dashboard-health" :health="health" :pending-total="pendingTotal" :anomaly-count="anomalyCount" :ready="hasSnapshot" :error="error" :updated-at="updatedAtLabel" :range-days="rangeDays" :loading="loading" @update:range-days="rangeDays = $event" @refresh="$emit('refresh')" />
+    <AdminPriorityQueue class="dashboard-priority" :items="hasSnapshot ? priorityItems : []" :loading="loading" :error="error" @select="navigate" @refresh="$emit('refresh')" />
     <AdminQuickActions class="dashboard-quick" :items="quickItems" @select="navigate" />
     <section class="dashboard-kpis" aria-label="核心运营指标">
       <AdminKpiCard v-for="item in kpiItems" :key="item.key" :item="item" @select="navigate" />
     </section>
     <AdminTrendChart class="dashboard-trend" :rows="currentTrend" :range-days="rangeDays" :loading="loading" :error="error" @refresh="$emit('refresh')" />
     <AdminFunnelChart class="dashboard-funnel" :conversion="currentConversion" :loading="loading" :error="error" @refresh="$emit('refresh')" />
-    <AdminRankList class="dashboard-hot" title="热门内容排行" kicker="内容排行" icon="posts" :items="hotContentItems" empty-title="暂无热门内容" @refresh="$emit('refresh')" @select="navigate" />
-    <AdminRankList class="dashboard-risk" title="举报热点排行" kicker="风险对象" icon="notice" tone="danger" :items="riskItems" empty-title="暂无举报热点" @refresh="$emit('refresh')" @select="navigate" />
+    <AdminRankList class="dashboard-hot" title="热门内容排行" kicker="内容排行" icon="posts" :items="hotContentItems" :loading="loading" :error="error" empty-title="暂无热门内容" @refresh="$emit('refresh')" @select="navigate" />
+    <AdminRankList class="dashboard-risk" title="举报热点排行" kicker="风险对象" icon="notice" tone="danger" :items="riskItems" :loading="loading" :error="error" empty-title="暂无举报热点" @refresh="$emit('refresh')" @select="navigate" />
   </div>
 </template>
 
@@ -224,17 +228,17 @@ function formatTime(value) {
 @media (max-width: 980px) {
   .admin-dashboard > * { grid-column: 1 / -1; }
   .dashboard-health { order: 0; }
-  .dashboard-priority { order: 1; }
-  .dashboard-kpis { order: 2; }
-  .dashboard-trend { order: 3; }
-  .dashboard-funnel { order: 4; }
-  .dashboard-quick { order: 5; }
+  .dashboard-quick { order: 1; }
+  .dashboard-priority { order: 2; }
+  .dashboard-kpis { order: 3; }
+  .dashboard-trend { order: 4; }
+  .dashboard-funnel { order: 5; }
   .dashboard-hot { order: 6; }
   .dashboard-risk { order: 7; }
 }
 
 @media (max-width: 760px) {
   .admin-dashboard { grid-template-columns: 1fr; gap: 12px; }
-  .dashboard-kpis { grid-template-columns: 1fr; }
+  .dashboard-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 </style>

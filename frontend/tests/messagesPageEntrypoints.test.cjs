@@ -1,3 +1,4 @@
+const assert = require('assert')
 const fs = require('fs')
 const path = require('path')
 
@@ -19,13 +20,15 @@ assertIncludes(router, "path: '/messages'", 'router must expose /messages')
 assertIncludes(router, "path: '/messages/:conversationId'", 'router must expose /messages/:conversationId')
 
 const app = read('src/App.vue')
-assertIncludes(app, "to: '/messages'", 'signed-in navigation must include messages')
-assertIncludes(app, "label: '私信'", 'messages navigation label must be private messages')
-assertIncludes(app, "icon: 'message'", 'messages navigation must use message icon')
-assertIncludes(app, "base.push({ to: '/messages', label: '私信', icon: 'message', badge: privateUnreadCount.value })", 'messages navigation must include private unread badge')
+const accountControls = app.match(/<template v-if="hasToken">([\s\S]*?)<\/template>/)?.[1] || ''
+const messagesLink = accountControls.match(/<RouterLink\b[^>]*\bto="\/messages"[^>]*>[\s\S]*?<\/RouterLink>/)?.[0] || ''
+assert.match(messagesLink, /title="私信"/, 'signed-in header must expose a direct, discoverable messages link')
+assert.match(messagesLink, /:aria-label="[^"]*privateUnreadCount[^"]*私信[^"]*未读[^"]*"/, 'messages link should announce unread count')
+assert.match(messagesLink, /<AppIcon name="message"/, 'messages navigation must use message icon')
+assert.match(messagesLink, /<span v-if="privateUnreadCount"[^>]*>\{\{[^}]*privateUnreadCount[^}]*\}\}/, 'messages navigation must show the unread badge')
 assertIncludes(app, 'api.privateUnreadCount', 'top navigation must fetch private message unread count')
-assertIncludes(app, "base.push({ to: '/profile', label: '个人中心', icon: 'user' })", 'personal center must remain after messages')
-assertExcludes(app, 'base.splice(2', 'messages navigation must not be inserted in the middle of the nav')
+assert.match(accountControls, /to="\/messages"[\s\S]*to="\/profile"[^>]*aria-label="个人中心"/,
+  'personal center must remain available after messages')
 
 const profile = read('src/views/ProfilePage.vue')
 assertExcludes(profile, 'api.privateMessages', 'ProfilePage must not fetch private message thread content')

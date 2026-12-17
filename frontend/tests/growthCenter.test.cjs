@@ -23,7 +23,14 @@ assert.ok(compactApi.includes("levelRoadmap:()=>http.get('/api/user/level-roadma
 
 assert.match(profile, /import\s+GrowthCenterPanel\s+from\s+['"]\.\.\/components\/growth\/GrowthCenterPanel\.vue['"]/, 'profile imports panel')
 assert.match(profile, /const\s+profileTabs\s*=\s*\[[^;]*?\[\s*['"]growth['"],\s*['"]成长中心['"]\s*\]/, 'profile defines the growth tab')
-assert.match(profile, /<button\s+v-for="\[key, label\] in profileTabs"[^>]*@click="switchProfileTab\(key\)"[^>]*>\s*{{\s*label\s*}}/, 'profile renders clickable tab labels')
+for (const group of ['primaryProfileTabs', 'secondaryProfileTabs']) {
+  const start = profile.indexOf('v-for="[key, label] in ' + group + '"')
+  const button = profile.slice(start, profile.indexOf('</button>', start))
+  assert.ok(start >= 0 && button.includes('@click="chooseProfileSection(key)"') && button.includes('aria-pressed'),
+    group + ' renders named clickable destinations with active state')
+}
+assert.match(profile, /primaryProfileTabs\s*=\s*profileTabs\.slice\(0,\s*3\)/, 'primary tabs use the shared destinations')
+assert.match(profile, /secondaryProfileTabs\s*=\s*profileTabs\.slice\(3\)/, 'overflow navigation retains all shared destinations')
 assert.match(profile, /profileTab\s*===\s*['"]growth['"]/, 'profile mounts panel only on growth tab')
 assert.match(profile, /<GrowthCenterPanel[^>]*:profile="profile"[^>]*@experience-changed="loadProfile"/s, 'profile passes profile and reload handler')
 assert.ok(compact(profile).includes('profile.nextLevelNeedExp=Number(user?.nextLevelNeedExp??100)'), 'profile preserves a zero next-level sentinel')

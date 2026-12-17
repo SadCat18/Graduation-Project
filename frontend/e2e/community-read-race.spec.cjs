@@ -23,14 +23,14 @@ test('new exact category completes before initial all; old 6 rows never replace 
  const old=deferred();let count=0
  const observed=await setup(page,async u=>{count++;if(count===1){await old.promise;return {list:rows('OLD',6,'技巧交流'),total:25}}expect(u.searchParams.get('category')).toBe('装备讨论');return {list:rows('CURRENT',2,'装备讨论'),total:2}})
  try{
-  await page.goto('/community');await page.getByRole('button',{name:'装备讨论',exact:true}).click();await expect(page.locator('.post-card-item')).toHaveCount(2);await expect(page.getByText('装备讨论 · 最新排序 · 共 2 条')).toBeVisible();expect(observed.completed).toEqual([{category:'装备讨论',status:200}]);old.resolve();await expect.poll(()=>observed.completed.length).toBe(2)
-  await expect(page.locator('.post-card-item')).toHaveCount(2);await expect(page.locator('.post-card-item').first()).toContainText('CURRENT0');await expect(page.getByText('装备讨论 · 最新排序 · 共 2 条')).toBeVisible();expect(observed.sent.map(x=>x.category)).toEqual(['','装备讨论']);expect(observed.errors).toEqual([])
+  await page.goto('/community');await page.getByLabel('帖子分类').selectOption('装备讨论');await expect(page.locator('.post-card-item')).toHaveCount(2);await expect(page.locator('.results-bar').getByRole('status')).toHaveText('装备讨论 · 最新排序 · 共 2 条');expect(observed.completed).toEqual([{category:'装备讨论',status:200}]);old.resolve();await expect.poll(()=>observed.completed.length).toBe(2)
+  await expect(page.locator('.post-card-item')).toHaveCount(2);await expect(page.locator('.post-card-item').first()).toContainText('CURRENT0');await expect(page.locator('.results-bar').getByRole('status')).toHaveText('装备讨论 · 最新排序 · 共 2 条');expect(observed.sent.map(x=>x.category)).toEqual(['','装备讨论']);expect(observed.errors).toEqual([])
  }finally{old.resolve()}
 })
 test('A to B to A still rejects old same-query A in actual browser',async({page})=>{
  const old=deferred();let count=0
  const observed=await setup(page,async u=>{count++;if(count===1){await old.promise;return {list:rows('FIRST-A',6,'技巧交流'),total:25}}return u.searchParams.get('category')?{list:rows('B',2,'装备讨论'),total:2}:{list:rows('LATEST-A',1,'技巧交流'),total:1}})
  try{
-  await page.goto('/community');await page.getByRole('button',{name:'装备讨论',exact:true}).click();await expect(page.locator('.post-card-item')).toHaveCount(2);await page.getByRole('button',{name:'全部',exact:true}).click();await expect(page.locator('.post-card-item')).toHaveCount(1);await expect(page.locator('.post-card-item')).toContainText('LATEST-A0');old.resolve();await expect.poll(()=>observed.completed.length).toBe(3);await expect(page.locator('.post-card-item')).toHaveCount(1);await expect(page.locator('.post-card-item')).toContainText('LATEST-A0');await expect(page.getByText('全部分类 · 最新排序 · 共 1 条')).toBeVisible();expect(observed.errors).toEqual([])
+  await page.goto('/community');await page.getByLabel('帖子分类').selectOption('装备讨论');await expect(page.locator('.post-card-item')).toHaveCount(2);await page.getByLabel('帖子分类').selectOption('');await expect(page.locator('.post-card-item')).toHaveCount(1);await expect(page.locator('.post-card-item')).toContainText('LATEST-A0');old.resolve();await expect.poll(()=>observed.completed.length).toBe(3);await expect(page.locator('.post-card-item')).toHaveCount(1);await expect(page.locator('.post-card-item')).toContainText('LATEST-A0');await expect(page.locator('.results-bar').getByRole('status')).toHaveText('全部分类 · 最新排序 · 共 1 条');expect(observed.errors).toEqual([])
  }finally{old.resolve()}
 })

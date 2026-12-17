@@ -58,13 +58,17 @@ public class ModerationRuleService {
     }
 
     public void assertPublishable(String contentType, String title, String content) {
+        assertPublishable(contentType, title, content, false);
+    }
+
+    void assertPublishable(String contentType, String title, String content, boolean keepExistingShortBody) {
         AiModerationSuggestRequest request = new AiModerationSuggestRequest();
         request.setContentType(contentType == null ? "CONTENT" : contentType);
         request.setTitle(title == null ? contentType == null ? "CONTENT" : contentType : title);
         request.setContent(content == null ? "" : content);
         AiModerationSuggestResponse result = evaluate(request);
         List<String> points = result.getRiskPoints() == null ? List.of() : result.getRiskPoints();
-        if (points.contains("TOO_SHORT")) {
+        if (points.contains("TOO_SHORT") && !keepExistingShortBody) {
             throw new BizException("内容过短，请补充更具体的信息");
         }
         if (points.contains("REPEATED_TEXT")) {

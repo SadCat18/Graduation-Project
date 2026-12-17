@@ -1,5 +1,5 @@
-﻿<script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+<script setup>
+import { computed, nextTick, readonly, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
 import { localImageFallback } from './utils/imageFallback'
 import AppIcon from './components/AppIcon.vue'
@@ -7,8 +7,8 @@ import SiteNavigation from './components/SiteNavigation.vue'
 import AppToast from './components/AppToast.vue'
 import { api } from './api'
 import { clearAuth, getAuthChangedEventName, getName, getRole, getToken } from './utils/auth'
-import { warmRouteChunk } from './utils/routePrefetch'
-import { COLOR_MODE_KEY, readColorMode, writeColorMode } from './utils/colorMode'
+import AppSearch from './components/AppSearch.vue'
+import { COLOR_MODE_KEY, readColorMode, writeColorMode, SOLID_MODE_KEY, readSolidMode, writeSolidMode } from './utils/colorMode'
 import { focusContent } from './utils/pageFocus'
 import { installToastAlertBridge, restoreToastAlertBridge } from './utils/toast'
 
@@ -17,13 +17,34 @@ const router = useRouter()
 
 const isAuthPage = computed(() => ['/login', '/register'].includes(route.path))
 const useWideLayout = computed(() => route.meta.wideLayout === true)
-const streetTheme = computed(() => !isAuthPage.value && !route.path.startsWith('/admin'))
 const colorMode = ref(readColorMode())
+const solidMode = ref(readSolidMode())
+const appSearch = ref(null)
+const accountMenu = ref(null)
+const accountButton = ref(null)
+const accountOpen = ref(false)
+const openSearch = run => appSearch.value.open(run)
+provide('searchKeyword', ref(''))
+provide('openSearch', openSearch)
+provide('appColorMode', readonly(colorMode))
+
+function toggleSolidMode() {
+  solidMode.value = !solidMode.value
+  writeSolidMode(solidMode.value)
+}
+function closeAccount(event) {
+  if (event?.type === 'pointerdown' && accountMenu.value?.contains(event.target)) return
+  if (event?.type === 'focusout' && (!event.relatedTarget || accountMenu.value?.contains(event.relatedTarget))) return
+  accountOpen.value = false
+  if (event?.key === 'Escape') accountButton.value?.focus()
+}
+
 function toggleColorMode() {
   colorMode.value = colorMode.value === 'dark' ? 'light' : 'dark'
   writeColorMode(colorMode.value)
 }
 function syncColorMode(event) {
+  if (event.key === SOLID_MODE_KEY || event.key === null) solidMode.value = readSolidMode()
   if (event.key === COLOR_MODE_KEY || event.key === null) colorMode.value = readColorMode()
 }
 const isMessagesPage = computed(() => route.path.startsWith('/messages'))
@@ -47,19 +68,10 @@ const hasToken = computed(() => !!authState.value.token)
 const role = computed(() => authState.value.role)
 const username = computed(() => authState.value.name)
 
-const navItems = computed(() => {
-  const base = []
-  if (hasToken.value) {
-    base.push({ to: '/messages', label: '私信', icon: 'message', badge: privateUnreadCount.value })
-    base.push({ to: '/profile', label: '个人中心', icon: 'user' })
-  }
-  if (role.value === 'ADMIN') base.push({ to: '/admin', label: '后台管理', icon: 'admin' })
-  return base
-})
-
 async function goHome(event) {
   if (event && (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)) return
   event?.preventDefault()
+  appSearch.value?.resetSearch()
   if (route.fullPath !== '/') await router.push('/')
   if (route.fullPath !== '/') return
   await nextTick()
@@ -68,6 +80,7 @@ async function goHome(event) {
 }
 
 function logout() {
+  closeAccount()
   clearAuth()
   syncAuthState()
   privateUnreadCount.value = 0
@@ -77,10 +90,6 @@ function logout() {
 function handleAuthChange() {
   syncAuthState()
   loadPrivateUnreadCount()
-}
-
-function prefetchRoute(path) {
-  warmRouteChunk(path)
 }
 
 async function loadPrivateUnreadCount() {
@@ -111,6 +120,7 @@ function stopUnreadPolling() {
 onMounted(() => {
   syncAuthState()
   installToastAlertBridge()
+  document.addEventListener('pointerdown', closeAccount)
   window.addEventListener('storage', handleAuthChange)
   window.addEventListener('storage', syncColorMode)
   window.addEventListener(getAuthChangedEventName(), handleAuthChange)
@@ -123,63 +133,85 @@ onBeforeUnmount(() => {
   window.removeEventListener('storage', syncColorMode)
   window.removeEventListener(getAuthChangedEventName(), handleAuthChange)
   stopUnreadPolling()
+  document.removeEventListener('pointerdown', closeAccount)
   restoreToastAlertBridge()
 })
 
+watch(() => route.fullPath, () => closeAccount())
 watch(() => route.path, () => {
   loadPrivateUnreadCount()
 })
 </script>
 
 <template>
-  <div class="app-shell" :class="{ 'street-shell': streetTheme }" :data-color-mode="streetTheme ? colorMode : undefined">
-    <header v-if="!isAuthPage" class="topbar">
+  <div class="app-shell street-shell" :data-color-mode="colorMode" :data-solid="solidMode ? 'on' : 'off'">
+    <header class="topbar" :class="{ 'auth-topbar': isAuthPage, 'compact-account-topbar': hasToken && !isAuthPage }">
       <RouterLink to="/" custom v-slot="{ href }">
-        <a class="brand" :href="href" aria-label="滑板知识网站首页" @click="goHome">
-          <span class="brand-icon"><AppIcon name="skateboard" :size="20" /></span>
-          <span class="brand-name">滑板知识网站</span>
+        <a class="brand lg-glass" :href="href" aria-label="滑板知识网站首页" @click="goHome">
+          <svg aria-hidden="true" class="brand-icon" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M3 12q3.5 2.7 9 2.7 5.5 0 9-2.7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+            <circle cx="8" cy="17" r="1.4" /><circle cx="16" cy="17" r="1.4" />
+          </svg>
+          <span class="brand-name">SkateHub</span>
         </a>
       </RouterLink>
 
-      <SiteNavigation :personal="navItems" @home="goHome" />
+      <SiteNavigation v-if="!isAuthPage" @home="goHome" />
 
-      <div class="nav-right">
-        <button v-if="streetTheme" type="button" class="theme-switch" aria-label="深色模式"
-          :aria-pressed="colorMode === 'dark'" :title="colorMode === 'dark' ? '切换到浅色模式' : '切换到深色模式'"
-          @click="toggleColorMode">
-          <AppIcon :name="colorMode === 'dark' ? 'moon' : 'sun'" :size="18" />
-          <span aria-hidden="true">{{ colorMode === 'dark' ? '深色' : '浅色' }}</span>
-        </button>
-        <template v-if="hasToken">
-          <span class="user-name">{{ username }}</span>
-          <button type="button" class="btn-soft" @click="logout">
-            <AppIcon name="logout" :size="15" />
-            退出
+      <div class="nav-right lg-glass">
+          <button v-if="!isAuthPage" class="icon-action" type="button" aria-label="打开全站搜索"
+            aria-haspopup="dialog" title="全站搜索" @click="openSearch()"><AppIcon name="search" :size="19" /></button>
+          <button type="button" class="icon-action theme-switch" aria-label="深色模式"
+            :aria-pressed="colorMode === 'dark'" :title="colorMode === 'dark' ? '切换到浅色模式' : '切换到深色模式'"
+            @click="toggleColorMode"><AppIcon :name="colorMode === 'dark' ? 'sun' : 'moon'" :size="19" /></button>
+          <button type="button" class="icon-action transparency-switch" aria-label="降低透明度" :aria-pressed="solidMode"
+            :title="solidMode ? '恢复透明效果' : '降低透明度'" @click="toggleSolidMode">
+            <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24">
+              <circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.35" />
+              <path d="M12 3.5a8.5 8.5 0 0 0 0 17Z" fill="currentColor" />
+            </svg>
           </button>
+        <template v-if="hasToken">
+          <RouterLink class="icon-action inbox" to="/messages" :aria-label="privateUnreadCount ? '私信，' + privateUnreadCount + ' 条未读' : '私信'" title="私信">
+            <AppIcon name="message" :size="20" />
+            <span v-if="privateUnreadCount" aria-hidden="true">{{ privateUnreadCount > 99 ? '99+' : privateUnreadCount }}</span>
+          </RouterLink>
+          <RouterLink to="/profile" class="icon-action account-link" aria-label="个人中心" :title="username + ' · 个人中心'">
+            <span class="user-name" :data-initial="Array.from(username || '我')[0]">{{ username }}</span>
+          </RouterLink>
+          <div ref="accountMenu" class="account" @focusout="closeAccount" @keydown.esc.prevent.stop="closeAccount">
+            <button ref="accountButton" type="button" class="icon-action" aria-label="账户选项" aria-controls="account-menu"
+              :aria-expanded="accountOpen" title="账户选项" @click="accountOpen = !accountOpen">
+              <AppIcon class="account-more-icon" name="more" :size="18" />
+              <span class="account-mobile-avatar" aria-hidden="true">{{ Array.from(username || '我')[0] }}</span>
+            </button>
+            <div v-if="accountOpen" id="account-menu" class="account-menu">
+              <strong v-if="username">{{ username }}</strong>
+              <RouterLink class="mobile-account-option" to="/profile"><AppIcon name="user" />个人中心</RouterLink>
+              <button class="mobile-account-option" type="button" :aria-pressed="solidMode"
+                @click="toggleSolidMode"><AppIcon name="circle" />降低透明度</button>
+              <RouterLink v-if="role === 'ADMIN'" to="/admin"><AppIcon name="admin" />后台管理</RouterLink>
+              <button type="button" @click="logout"><AppIcon name="logout" />退出登录</button>
+            </div>
+          </div>
         </template>
-        <template v-else>
-          <router-link class="auth-btn" to="/login">
-            <AppIcon name="login" :size="15" />
-            登录
-          </router-link>
-          <router-link class="auth-btn auth-btn-primary" to="/register">
-            注册
-          </router-link>
+        <template v-else-if="!isAuthPage">
+          <RouterLink class="auth-btn" to="/login">登录</RouterLink>
+          <RouterLink class="auth-btn auth-btn-primary" to="/register">注册</RouterLink>
         </template>
       </div>
     </header>
 
     <main :class="['main-container', { 'main-container-wide': useWideLayout, 'main-container-messages': isMessagesPage }]">
       <RouterView v-slot="{ Component, route: viewRoute }">
-        <Transition name="route-glide" mode="out-in">
-          <KeepAlive include="HomePage,CommunityPage,ActivitiesPage,BulletinListPage">
-            <component :is="Component" :key="viewRoute.path" :data-route-path="viewRoute.path" />
-          </KeepAlive>
-        </Transition>
+        <KeepAlive include="HomePage,CommunityPage,ActivitiesPage,BulletinListPage">
+          <component :is="Component" :key="isAuthPage ? 'auth' : isMessagesPage ? 'messages' : viewRoute.path" :data-route-path="viewRoute.path" />
+        </KeepAlive>
       </RouterView>
     </main>
 
-    <SiteNavigation v-if="!isAuthPage" mobile :personal="navItems" />
+    <SiteNavigation v-if="!isAuthPage" class="mobile-bottom-nav" mobile @home="goHome" />
+    <AppSearch ref="appSearch" />
 
     <footer class="site-footer">
       <a
@@ -220,140 +252,6 @@ watch(() => route.path, () => {
   flex-direction: column;
 }
 
-.topbar {
-  position: sticky;
-  top: 0;
-  z-index: 20;
-  background: rgba(243, 244, 246, 0.98);
-  border-bottom: 1px solid rgba(148, 163, 184, 0.34);
-  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.08);
-  padding: 12px 18px;
-  display: grid;
-  grid-template-columns: auto 1fr auto;
-  align-items: center;
-  gap: 16px;
-}
-
-.brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-weight: 600;
-  color: var(--text);
-  cursor: pointer;
-}
-
-.brand-icon {
-  display: inline-grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
-  background: #111827;
-  color: #fff;
-}
-
-.nav-links {
-  display: flex;
-  justify-content: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.nav-link {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 7px 12px;
-  border-radius: 11px;
-  color: var(--text-soft);
-  border: 1px solid rgba(148, 163, 184, 0.32);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.86), rgba(241, 245, 249, 0.62));
-  font-size: 14px;
-  box-shadow: 0 6px 14px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.82);
-  transition:
-    transform 0.24s var(--motion-ease),
-    box-shadow 0.24s ease,
-    border-color 0.24s ease,
-    background-color 0.24s ease,
-    color 0.24s ease;
-}
-
-.nav-badge,
-.mobile-nav-badge {
-  display: inline-grid;
-  place-items: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: 999px;
-  background: #ef4444;
-  color: #fff;
-  font-size: 11px;
-  font-weight: 800;
-  line-height: 1;
-}
-
-.nav-link:hover {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.92), rgba(241, 245, 249, 0.72));
-  border-color: rgba(100, 116, 139, 0.4);
-  color: var(--text);
-  transform: translateY(-1px);
-  box-shadow: 0 10px 18px rgba(15, 23, 42, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.9);
-}
-
-.nav-link.router-link-active {
-  background: linear-gradient(180deg, rgba(45, 62, 92, 0.94), rgba(31, 41, 55, 0.92));
-  border-color: rgba(45, 62, 92, 0.6);
-  color: #f8fafc;
-  box-shadow: 0 10px 20px rgba(15, 23, 42, 0.2);
-}
-
-.nav-right {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.user-name {
-  color: var(--text-soft);
-  font-size: 14px;
-}
-
-.auth-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 7px 11px;
-  border-radius: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.62);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.76), rgba(255, 255, 255, 0.5));
-  color: var(--text);
-  font-size: 14px;
-  box-shadow: 0 4px 10px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.75);
-}
-
-.auth-btn-primary {
-  background: linear-gradient(180deg, rgba(45, 62, 92, 0.94), rgba(31, 41, 55, 0.92));
-  border-color: rgba(45, 62, 92, 0.56);
-  color: #fff;
-}
-
-.main-container {
-  flex: 1;
-}
-
-.main-container-wide {
-  max-width: 1680px;
-  width: 100%;
-}
-
-.main-container-messages {
-  max-width: none;
-  padding: 0;
-}
-
 .site-footer {
   display: flex;
   align-items: center;
@@ -364,8 +262,8 @@ watch(() => route.path, () => {
   color: var(--text-muted);
   font-size: 13px;
   line-height: 1.4;
-  border-top: 1px solid rgba(209, 213, 219, 0.62);
-  background: rgba(248, 250, 252, 0.72);
+  border-top: 1px solid var(--lg-border);
+  background: var(--lg-bg);
 }
 
 .beian-link {
@@ -387,119 +285,153 @@ watch(() => route.path, () => {
 }
 
 .footer-divider {
-  color: #cbd5e1;
+  color: var(--lg-border);
 }
 
-.route-glide-enter-active,
-.route-glide-leave-active {
-  transition: opacity 0.16s var(--motion-ease), transform 0.16s var(--motion-ease);
+.topbar {
+  position: sticky;
+  top: 12px;
+  z-index: 30;
+  width: var(--lg-width);
+  margin: 12px auto 23px;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 12px;
+  pointer-events: none;
 }
-
-.route-glide-enter-from {
-  opacity: 0;
-  transform: translateY(8px);
+/* Keep the existing dashboard’s first KPI row above the fold. */
+.app-shell:not(.street-shell) .topbar { margin-bottom: 7px; }
+.topbar > * { pointer-events: auto; }
+.brand, .nav-right {
+  display: inline-flex;
+  gap: 3px;
+  align-items: center;
+  padding: 4px;
+  min-height: 52px;
+  border-radius: 999px;
+  color: var(--lg-text);
 }
-
-.route-glide-leave-to {
-  opacity: 0;
-  transform: translateY(-4px);
+.brand {
+  justify-self: start;
+  padding-right: 16px;
+  gap: 10px;
+  font-size: 19px;
+  font-weight: 750;
+  letter-spacing: -.045em;
 }
-
-.mobile-bottom-nav {
-  display: none;
+.brand-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--lg-coal);
+  color: #d8ed9c;
+  padding: 9px;
 }
-
+.nav-right { justify-self: end; grid-column: -2; }
+.icon-action, .auth-btn, .account-menu :is(a,button) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border-radius: 999px;
+  background: none;
+  border: 0;
+  box-shadow: none;
+  font-size: 14px;
+  color: var(--lg-text);
+  font-weight: 650;
+  white-space: nowrap;
+}
+.topbar button::before { display: none; }
+.nav-right :is(button, a):is(:hover, [aria-expanded="true"], [aria-current="page"]),
+.transparency-switch[aria-pressed="true"] { background: var(--lg-tone); color: var(--lg-text); }
+.topbar :focus-visible { outline: 3px solid var(--lg-focus); outline-offset: 1px; }
+.inbox, .account { position: relative; }
+.inbox span {
+  position: absolute;
+  top: 0;
+  right: 0;
+  padding: 0 4px;
+  min-width: 18px;
+  line-height: 18px;
+  border-radius: 99px;
+  font-size: 11px;
+  text-align: center;
+  color: #fff;
+  background: #b22e28;
+}
+.user-name {
+  width: 34px;
+  line-height: 34px;
+  border-radius: 50%;
+  background: var(--lg-primary);
+  color: var(--lg-on-primary);
+  text-align: center;
+  overflow: hidden;
+  font-size: 0;
+}
+.user-name::before {
+  content: attr(data-initial);
+  font-size: 14px;
+}
+.account { display: flex; }
+.account .account-mobile-avatar, .account-menu .mobile-account-option { display: none; }
+.account-mobile-avatar { width: 30px; height: 30px; border-radius: 50%; place-items: center; background: var(--lg-primary); color: var(--lg-on-primary); font-weight: 750; }
+.account-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 12px);
+  min-width: 188px;
+  padding: 10px;
+  border-radius: 20px;
+  background: var(--lg-surface);
+  border: 1px solid var(--lg-border);
+  box-shadow: var(--shadow-md);
+}
+.account-menu strong {
+  display: block;
+  padding: 8px 12px 12px;
+  border-bottom: 1px solid var(--lg-border);
+  color: var(--lg-muted);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.account-menu :is(a,button) { width: 100%; gap: 8px; justify-content: start; padding: 8px 12px; border-radius: 12px; }
+.auth-btn { padding: 8px 13px; }
+.auth-btn-primary { background: var(--lg-primary); color: var(--lg-on-primary); }
+.main-container { flex: 1; }
+.main-container-wide { max-width: 1680px; width: 100%; }
+.main-container-messages { max-width: none; padding: 0; }
 @media (max-width: 980px) {
-  .topbar {
-    grid-template-columns: 1fr auto;
-    gap: 10px;
-    padding: 10px 12px;
-  }
-
-  .nav-links {
-    display: none;
-  }
-
-  .nav-right {
-    justify-content: flex-end;
-  }
-
-  .main-container {
-    padding-bottom: 92px;
-  }
-
-  .main-container-messages {
-    padding: 0;
-  }
-
-  .mobile-bottom-nav {
-    position: fixed;
-    left: 12px;
-    right: 12px;
-    bottom: max(10px, env(safe-area-inset-bottom));
-    z-index: 40;
-    display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-    gap: 4px;
-    padding: 7px;
-    border: 1px solid rgba(255, 255, 255, 0.72);
-    border-radius: 18px;
-    background: rgba(255, 255, 255, 0.98);
-    box-shadow: 0 18px 38px rgba(18, 21, 19, 0.18);
-  }
-
-  .mobile-bottom-link {
-    position: relative;
-    display: grid;
-    place-items: center;
-    gap: 3px;
-    min-width: 0;
-    min-height: 50px;
-    border-radius: 13px;
-    color: var(--text-muted);
-    font-size: 11px;
-    font-weight: 700;
-    transition: background-color 0.2s ease, color 0.2s ease, transform 0.2s var(--motion-ease);
-  }
-
-  .mobile-bottom-link span {
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .mobile-bottom-link.router-link-active {
-    background: #151917;
-    color: #fff;
-    transform: translateY(-1px);
-  }
-
-  .mobile-nav-badge {
-    position: absolute;
-    top: 5px;
-    right: 10px;
-    min-width: 17px;
-    height: 17px;
-    font-size: 10px;
-  }
-
-  .site-footer {
-    padding: 14px 12px 96px;
-    gap: 6px 8px;
-    font-size: 12px;
-  }
-
-  .footer-divider {
-    display: none;
-  }
+  .topbar { grid-template-columns: auto 1fr; gap: 8px; }
+  .app-shell:not(:has(.auth-topbar)) .site-footer { padding: 14px 14px calc(86px + env(safe-area-inset-bottom)); }
+  .site-footer { font-size: 12px; gap: 6px; }
+  .footer-divider { display: none; }
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .route-glide-enter-active,
-  .route-glide-leave-active {
-    transition-duration: 0.01ms;
-  }
+@media (max-width: 755px) {
+  .topbar { margin-top: 8px; margin-bottom: 12px; top: 8px; }
+  .topbar .brand, .topbar .nav-right { box-shadow: none; }
+  .topbar .brand { gap: 5px; padding: 0 2px 0 0; min-height: 44px; background: none; border: 0; backdrop-filter: none; -webkit-backdrop-filter: none; }
+  .topbar .brand-icon { width: 32px; height: 32px; }
+  .topbar .brand-name { font-size: 17px; }
+  .topbar .nav-right { gap: 0; }
+  .compact-account-topbar .nav-right > :is(.account-link, .transparency-switch),
+  .compact-account-topbar .account-more-icon { display: none; }
+  .compact-account-topbar .account .account-mobile-avatar { display: grid; }
+  .compact-account-topbar .account-menu .mobile-account-option { display: inline-flex; }
+}
+@media (max-width: 510px) {
+  .topbar:not(.auth-topbar, .compact-account-topbar) .brand-name { display: none; }
+  .topbar:not(.auth-topbar) .brand { padding-right: 4px; }
+  .nav-right { gap: 0; }
+  .auth-btn { padding-inline: 9px; }
+}
+@media (max-width: 365px) {
+  .icon-action { min-width: 44px; }
+  .topbar { width: calc(100% - 16px); gap: 4px; }
+  .topbar .brand-name { font-size: 16px; }
 }
 </style>
-

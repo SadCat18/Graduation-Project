@@ -1,33 +1,20 @@
-﻿<script setup>
-import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+<script setup>
+import { computed, inject, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
-import SkateboardSketch from '../components/SkateboardSketch.vue'
 import { api } from '../api'
 import { ACTIVITY_STATUS_LABEL, normalizeActivityStatus } from '../constants/activity'
-import { normalizeMediaUrl, parseImages, firstImage } from '../utils/url'
-import { getToken } from '../utils/auth'
+import { isActivityExpired } from '../utils/activityExpiry'
+import { isHistoricalBulletin, bulletinStatus } from '../utils/bulletinDisplay'
+import { absoluteDate } from '../utils/publicDisplay'
+import { normalizeMediaUrl, firstImage } from '../utils/url'
+import { getToken, getAuthChangedEventName } from '../utils/auth'
 import { localImageFallback } from '../utils/imageFallback'
 import { loadCachedPublic } from '../utils/requestCache'
 
 defineOptions({ name: 'HomePage' })
 
-const router = useRouter()
-
-const loading = ref(false)
-const bannerList = ref([])
-const posts = ref([])
-const activities = ref([])
-const notices = ref([])
-const bulletins = ref([])
-const newsList = ref([])
-const newsState = ref('loading'), newsError = ref('')
-const recommendPosts = ref([])
-const recommendActivities = ref([])
-const searchKeyword = ref('')
-const searchResults = ref([])
-const searchLoading = ref(false)
-const searchError = ref('')
+const openSearch = inject('openSearch')
+const searchKeyword = inject('searchKeyword')
 const currentSlide = ref(0)
 const autoplayPaused = ref(false)
 const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')
@@ -36,10 +23,10 @@ const carouselHovered = ref(false)
 const carouselFocused = ref(false)
 const localCover = '/brand/skate-street-cover.svg'
 let timerId = null
-let deferredHomeDataId = null
-let deferredHomeDataMode = ''
+let visible = false
 let bannerPreloadId = 0
 const loadedBannerImages = new Set()
+const bannerList = ref([])
 
 const fallbackBanners = [
   {
@@ -82,100 +69,14 @@ const fallbackBanners = [
 
 const activeBanners = computed(() => (bannerList.value.length ? bannerList.value : fallbackBanners))
 const currentBanner = computed(() => activeBanners.value[currentSlide.value] || activeBanners.value[0])
-const entryCards = [
-  { key: 'community', title: '看社区帖子', desc: '动作经验、装备和练习路线', icon: 'posts', path: '/community', action: '进入社区' },
-  { key: 'activities', title: '找同城约板', desc: '浏览附近活动，报名一起练板', icon: 'activities', path: '/activities', action: '查看活动' },
-  { key: 'news', title: '看滑板资讯', desc: '赛事、品牌、装备和社区动态', icon: 'news', path: '/#skate-news', action: '浏览资讯' },
-  { key: 'coach', title: '问 AI 滑板老师', desc: '动作要点、训练计划和安全提醒', icon: 'skateboard', path: '/ai-coach', action: '开始提问' }
-]
-const homeStats = computed(() => [
-  { label: '精选帖子', value: posts.value.length },
-  { label: '同城活动', value: activities.value.length },
-  { label: '资讯更新', value: newsList.value.length }
-])
 const autoplayIntervalMs = computed(() => {
   const raw = Number(currentBanner.value?.intervalSeconds || activeBanners.value?.[0]?.intervalSeconds || 5)
-  const seconds = Number.isFinite(raw) ? Math.min(Math.max(raw, 2), 60) : 5
-  return seconds * 1000
+  return (Number.isFinite(raw) ? Math.min(Math.max(raw, 2), 60) : 5) * 1000
 })
-
-
-
-function activityStatusText(item) {
-  const status = normalizeActivityStatus(item.activityStatus ?? item.status)
-  return ACTIVITY_STATUS_LABEL[status] || '未知状态'
-}
-
-function goPostDetail(postId) {
-  if (!postId) return
-  router.push(`/community/post/${postId}`)
-}
-
-function goNewsDetail(newsId) {
-  if (!newsId) return
-  router.push(`/news/${newsId}`)
-}
-
-async function runUnifiedSearch() {
-  const keyword = searchKeyword.value.trim()
-  if (!keyword) {
-    searchResults.value = []
-    searchError.value = ''
-    return
-  }
-  searchLoading.value = true
-  searchError.value = ''
-  try {
-    searchResults.value = await api.publicSearch({ keyword, limit: 12 })
-  } catch (error) {
-    searchError.value = error?.message || '搜索失败，请稍后重试'
-    searchResults.value = []
-  } finally {
-    searchLoading.value = false
-  }
-}
-
-function goSearchResult(item) {
-  if (!item?.routePath) return
-  if (item.type === 'VIDEO') {
-    router.push({ path: item.routePath, query: { from: 'home' } })
-    return
-  }
-  router.push(item.routePath)
-}
-
-function searchTypeLabel(type) {
-  const labels = {
-    POST: '帖子',
-    ACTIVITY: '活动',
-    PLACE: '场地',
-    VIDEO: '视频',
-    TRICK: '动作',
-    NEWS: '资讯'
-  }
-  return labels[type] || type || '内容'
-}
-
-function goBannerTarget() {
-  if (!currentBanner.value?.linkUrl) return
-  const target = currentBanner.value.linkUrl.trim()
-  if (target.startsWith('http://') || target.startsWith('https://')) {
-    window.open(target, '_blank', 'noopener,noreferrer')
-    return
-  }
-  router.push(target)
-}
-
-function bannerLinkText(linkUrl) {
-  const target = String(linkUrl || '').trim()
-  if (!target) return ''
-  if (target.startsWith('/activities')) return '同城约板'
-  if (target.startsWith('/community')) return '社区帖子'
-  if (target.startsWith('/profile')) return '个人中心'
-  if (target.startsWith('/')) return '站内页面'
-  if (target.startsWith('http://') || target.startsWith('https://')) return '外部链接'
-  return '页面详情'
-}
+const bannerLink = computed(() => {
+  const target = String(currentBanner.value?.linkUrl || '').trim()
+  return /^(?:https?:\/\/|\/(?!\/))/.test(target) && !target.includes('\\') ? target : ''
+})
 
 function prevBanner() {
   const count = activeBanners.value.length
@@ -230,19 +131,20 @@ async function setCurrentSlide(index) {
   if (requestId !== bannerPreloadId) return
   currentSlide.value = normalizedIndex
   preloadNearbyBanner(normalizedIndex)
+  startAutoplay()
 }
 
 function startAutoplay() {
   stopAutoplay()
-  if (activeBanners.value.length <= 1 || autoplayPaused.value || carouselHovered.value || carouselFocused.value || prefersStill.value) return
-  timerId = setInterval(() => {
+  if (activeBanners.value.length <= 1 || autoplayPaused.value || carouselHovered.value || carouselFocused.value || prefersStill.value || !visible || document.hidden) return
+  timerId = setTimeout(() => {
     nextBanner()
   }, autoplayIntervalMs.value)
 }
 
 function stopAutoplay() {
   if (timerId) {
-    clearInterval(timerId)
+    clearTimeout(timerId)
     timerId = null
   }
 }
@@ -267,368 +169,283 @@ function toggleAutoplay() {
   startAutoplay()
 }
 
-async function loadHomePrimaryData() {
-  loading.value = true
+const feeds = reactive({
+  posts: { rows: [], state: 'loading' },
+  activities: { rows: [], state: 'loading' },
+  notices: { rows: [], state: 'loading' },
+  bulletins: { rows: [], state: 'loading' },
+  news: { rows: [], state: 'loading' }
+})
+const loaders = {
+  posts: () => loadCachedPublic('home:posts', () => api.posts({ page: 1, size: 6 })),
+  activities: () => loadCachedPublic('home:activities', () => api.publicActivities({ page: 1, size: 6 })),
+  notices: () => loadCachedPublic('public:notices', () => api.notices()),
+  bulletins: () => loadCachedPublic('public:bulletins:home', () => api.bulletins({ limit: 5 })),
+  news: () => loadCachedPublic('public:news', () => api.news())
+}
+const anchorsReady = computed(() => Object.values(feeds).every(feed => feed.state !== 'loading'))
+const reading = [
+  { key: 'news', title: '滑板资讯', anchor: 'skate-news', id: 'newsId' },
+  { key: 'bulletins', title: '社区快讯', anchor: 'home-bulletins', id: 'bulletinId' }
+]
+const recommendations = ref({ posts: [], activities: [] })
+const featured = computed(() => feeds.posts.rows.slice(0, 3))
+const freshPosts = computed(() => recommendations.value.posts.filter(
+  post => !featured.value.some(item => item.postId === post.postId)).slice(0, 3))
+const activities = computed(() => feeds.activities.rows.slice(0, 5))
+const freshActivities = computed(() => recommendations.value.activities.filter(
+  activity => !activities.value.some(item => item.activityId === activity.activityId)).slice(0, 2))
+const venueUrl = '/activities?panel=map#city-places'
+
+function activityLabel(item) {
+  if (isActivityExpired(item)) return '已过期'
+  const status = normalizeActivityStatus(item.activityStatus ?? item.status)
+  return ACTIVITY_STATUS_LABEL[status] || '查看活动'
+}
+
+async function loadFeed(key) {
+  const feed = feeds[key]
+  feed.state = 'loading'
   try {
-    const [bannerData, postData, activityData] = await Promise.all([
-      loadCachedPublic('home:banners', () => api.publicBanners()),
-      loadCachedPublic('home:posts', () => api.posts({ page: 1, size: 6 })),
-      loadCachedPublic('home:activities', () => api.publicActivities({ page: 1, size: 6 }))
-    ])
-    bannerList.value = (bannerData || []).filter(item => item.status !== '1')
-    posts.value = postData?.list || []
-    activities.value = activityData?.list || []
+    const data = await loaders[key]()
+    const rows = ['posts', 'activities'].includes(key) ? data?.list : data
+    if (!Array.isArray(rows)) throw new Error('内容暂不可用')
+    feed.rows = rows
+    feed.state = 'ready'
+  } catch {
+    feed.state = 'error'
+  }
+}
+
+async function loadBanners() {
+  try {
+    const data = await loadCachedPublic('home:banners', () => api.publicBanners())
+    if (!Array.isArray(data)) return
+    bannerList.value = data.filter(item => String(item.status) !== '1' && item.imageUrl)
+      .map(item => ({ ...item, imageUrl: normalizeMediaUrl(item.imageUrl) }))
+    bannerPreloadId++
     currentSlide.value = 0
     preloadNearbyBanner(0)
     startAutoplay()
-  } finally {
-    loading.value = false
+  } catch {
+    // The bundled cover and default carousel do not depend on the banner API.
   }
 }
 
-async function loadNews() {
-  newsState.value = 'loading'; newsError.value = ''
-  try { const data=await loadCachedPublic('public:news', () => api.news()); if (!Array.isArray(data)) throw new Error('资讯格式不可用'); newsList.value=data; newsState.value='ready' }
-  catch { newsState.value='error'; newsError.value='资讯暂时加载失败，请重试。' }
-}
-async function loadHomeSecondaryData() {
-  const [noticeResult, bulletinResult, newsResult] = await Promise.allSettled([
-    loadCachedPublic('public:notices', () => api.notices()),
-    loadCachedPublic('public:bulletins:home', () => api.bulletins({ limit: 5 })),
-    loadNews()
-  ])
-
-  if (noticeResult.status === 'fulfilled') {
-    notices.value = noticeResult.value || []
-  }
-  if (bulletinResult.status === 'fulfilled') {
-    bulletins.value = bulletinResult.value || []
-  }
-
-}
-
+let recommendationVersion = 0
+let lastToken = ''
 async function loadRecommendations() {
-  if (!getToken()) {
-    recommendPosts.value = []
-    recommendActivities.value = []
-    return
-  }
+  const token = getToken()
+  if (token === lastToken) return
+  lastToken = token
+  const version = ++recommendationVersion
+  recommendations.value = { posts: [], activities: [] }
+  if (!token) return
   try {
-    const rec = await api.recommendations()
-    recommendPosts.value = rec?.posts || []
-    recommendActivities.value = rec?.activities || []
-  } catch (_) {
-    recommendPosts.value = []
-    recommendActivities.value = []
-  }
-}
-
-function cancelDeferredHomeData() {
-  if (!deferredHomeDataId) return
-  if (deferredHomeDataMode === 'idle' && 'cancelIdleCallback' in window) {
-    window.cancelIdleCallback(deferredHomeDataId)
-  } else {
-    clearTimeout(deferredHomeDataId)
-  }
-  deferredHomeDataId = null
-  deferredHomeDataMode = ''
-}
-
-function scheduleDeferredHomeData() {
-  cancelDeferredHomeData()
-  const run = () => {
-    deferredHomeDataId = null
-    deferredHomeDataMode = ''
-    loadHomeSecondaryData()
-    loadRecommendations()
-  }
-  if ('requestIdleCallback' in window) {
-    deferredHomeDataMode = 'idle'
-    deferredHomeDataId = window.requestIdleCallback(run, { timeout: 1800 })
-  } else {
-    deferredHomeDataMode = 'timeout'
-    deferredHomeDataId = window.setTimeout(run, 700)
+    const data = await api.recommendations()
+    if (version !== recommendationVersion || token !== getToken()) return
+    recommendations.value = {
+      posts: Array.isArray(data?.posts) ? data.posts : [],
+      activities: Array.isArray(data?.activities) ? data.activities : []
+    }
+  } catch {
+    if (version === recommendationVersion) lastToken = ''
   }
 }
 
 onMounted(async () => {
+  visible = true
   reducedMotion?.addEventListener?.('change', syncMotionPreference)
-  await loadHomePrimaryData()
-  scheduleDeferredHomeData()
-})
-onBeforeUnmount(() => {
-  reducedMotion?.removeEventListener?.('change', syncMotionPreference)
-  cancelDeferredHomeData()
-  stopAutoplay()
+  document.addEventListener('visibilitychange', startAutoplay)
+  window.addEventListener(getAuthChangedEventName(), loadRecommendations)
+  loadBanners()
+  // The initial rows settle before lower-priority sections. Each request can
+  // fail independently, so a slow banner cannot block a deep link to notices.
+  await Promise.all([loadFeed('posts'), loadFeed('activities')])
+  for (const key of ['news', 'notices', 'bulletins']) loadFeed(key)
 })
 onActivated(() => {
+  visible = true
+  loadRecommendations()
   startAutoplay()
 })
 onDeactivated(() => {
+  visible = false
+  stopAutoplay()
+})
+onBeforeUnmount(() => {
+  visible = false
+  bannerPreloadId++
+  recommendationVersion++
+  reducedMotion?.removeEventListener?.('change', syncMotionPreference)
+  document.removeEventListener('visibilitychange', startAutoplay)
+  window.removeEventListener(getAuthChangedEventName(), loadRecommendations)
   stopAutoplay()
 })
 </script>
 
 <template>
-  <div class="home-wrap">
-    <section class="hero-stage" aria-labelledby="home-title">
-      <div class="home-intro">
-        <p class="home-kicker"><span></span> 滑板交流社区</p>
-        <h1 id="home-title" class="home-title" tabindex="-1">从第一次上板，<br />到找到一起练的人</h1>
-        <p class="home-intro-copy">查一个动作、记一次练习，或者约上附近的板友出门。</p>
-        <div class="home-intro-actions">
-          <RouterLink class="home-action-primary" to="/skate?tab=tricks">看看怎么练 <span aria-hidden="true">↗</span></RouterLink>
-          <RouterLink class="home-action-secondary" to="/activities">找同城板友</RouterLink>
+  <div class="home-wrap" :data-anchors-ready="anchorsReady">
+    <div class="home-lead">
+      <section class="hero-stage" aria-labelledby="home-title"
+        @mouseenter="syncCarouselHover(true)" @mouseleave="syncCarouselHover(false)"
+        @focusin="syncCarouselFocus" @focusout="syncCarouselFocus">
+        <div class="home-intro">
+          <p class="home-kicker"><span></span>滑板交流社区</p>
+          <h1 id="home-title" tabindex="-1">第一脚，<br />滑出自己的路。</h1>
+          <p class="home-intro-copy">先练会停下，再去找同城板友。<span class="hero-desktop-copy"><br />动作、训练与装备，都从下一步开始。</span></p>
+          <div class="home-intro-actions">
+            <RouterLink class="home-pill primary" to="/skate?tab=tricks">开始第一次练习 <span aria-hidden="true">↗</span></RouterLink>
+            <RouterLink class="home-pill" :to="venueUrl">看同城场地</RouterLink>
+          </div>
         </div>
-      </div>
-      <div class="carousel-main" role="group" aria-label="推荐内容" @mouseenter="syncCarouselHover(true)" @mouseleave="syncCarouselHover(false)" @focusin="syncCarouselFocus" @focusout="syncCarouselFocus">
-        <div class="carousel-image-frame">
-          <transition name="carousel-fade">
-            <img
-              :key="currentSlide"
-              :src="currentBanner.imageUrl"
-              alt=""
-              fetchpriority="high"
-              decoding="async"
+        <div class="carousel-main" role="group" aria-label="推荐内容">
+          <Transition name="carousel-fade">
+            <img :key="currentBanner.imageUrl" :src="currentBanner.imageUrl" alt="" fetchpriority="high" decoding="async"
               @load="markBannerImageLoaded(currentBanner.imageUrl); preloadNearbyBanner(currentSlide)"
-              @error="localImageFallback($event, localCover)"
-            />
-          </transition>
-        </div>
-        <div class="hero-shade"></div>
-        <button v-if="activeBanners.length > 1" class="carousel-nav nav-prev" type="button" aria-label="上一张" @click.stop="prevBanner">
-          <AppIcon name="arrow-left" :size="18" />
-        </button>
-        <button v-if="activeBanners.length > 1" class="carousel-nav nav-next" type="button" aria-label="下一张" @click.stop="nextBanner">
-          <AppIcon name="arrow-right" :size="18" />
-        </button>
-        <div class="hero-caption">
-          <transition name="hero-caption-copy" mode="out-in">
-            <div :key="currentSlide" class="hero-caption-copy">
-              <span>今日推荐</span>
-              <strong>{{ currentBanner.title }}</strong>
-              <button v-if="currentBanner.linkUrl" class="hero-open" type="button" @click="goBannerTarget">{{ bannerLinkText(currentBanner.linkUrl) }} <span aria-hidden="true">↗</span></button>
+              @error="localImageFallback($event, localCover)" />
+          </Transition>
+          <div v-if="activeBanners.length > 1" class="carousel-tools lg-glass">
+            <button type="button" aria-label="上一张" @click="prevBanner"><AppIcon name="arrow-left" /></button>
+            <span class="carousel-count" aria-hidden="true">{{ String(currentSlide + 1).padStart(2, '0') }} / {{ activeBanners.length }}</span>
+            <button type="button" aria-label="下一张" @click="nextBanner"><AppIcon name="arrow-right" /></button>
+            <button v-if="!prefersStill" type="button" :aria-label="autoplayPaused ? '继续轮播' : '暂停轮播'" @click="toggleAutoplay">
+              <span aria-hidden="true">{{ autoplayPaused ? '▶' : 'Ⅱ' }}</span>
+            </button>
+          </div>
+          <div class="hero-caption">
+            <a v-if="bannerLink.startsWith('http')" :href="bannerLink" target="_blank" rel="noopener noreferrer">
+              {{ currentBanner.title || '查看推荐' }} <span aria-hidden="true">↗</span>
+            </a>
+            <RouterLink v-else-if="bannerLink" :to="bannerLink">{{ currentBanner.title || '查看推荐' }} <span aria-hidden="true">↗</span></RouterLink>
+            <span v-else>{{ currentBanner.title }}</span>
+            <div v-if="activeBanners.length > 1" class="dots">
+              <button v-for="(banner, index) in activeBanners" :key="banner.bannerId ?? index"
+                type="button" :aria-label="'切换到第' + (index + 1) + '张：' + (banner.title || '轮播内容')"
+                :aria-current="index === currentSlide ? 'true' : undefined" @click="setCurrentSlide(index)" />
             </div>
-          </transition>
+          </div>
         </div>
-        <div v-if="activeBanners.length > 1" class="dots">
-          <button
-            v-for="(banner, index) in activeBanners"
-            :key="banner.bannerId ?? index"
-            type="button"
-            :class="['dot', { active: index === currentSlide }]"
-            :aria-label="`切换到第${index + 1}张：${banner.title || '轮播内容'}`"
-            :aria-current="index === currentSlide ? 'true' : undefined"
-            @click.stop="setCurrentSlide(index)"
-          />
-          <button v-if="!prefersStill" class="carousel-pause" type="button" :aria-label="autoplayPaused ? '继续轮播' : '暂停轮播'" @click="toggleAutoplay">
-            <span aria-hidden="true">{{ autoplayPaused ? '▶' : 'Ⅱ' }}</span>
-          </button>
+      </section>
+      <form role="search" aria-label="全站搜索" class="unified-search-box" @submit.prevent="openSearch(true)">
+        <input v-model="searchKeyword" aria-label="搜索帖子、活动、场地、视频和动作" maxlength="50"
+          placeholder="试试搜索：脚刹、护具、场地" autocomplete="off" />
+        <button type="submit" aria-label="搜索" aria-haspopup="dialog"><AppIcon name="search" :size="19" /></button>
+      </form>
+    </div>
+
+    <section class="home-practice" aria-labelledby="home-practice-title">
+      <div class="home-heading">
+        <div>
+          <p class="eyebrow">从一件小事开始</p>
+          <h2 id="home-practice-title">今天，想练什么？</h2>
         </div>
+        <RouterLink class="home-pill" to="/community">去社区看看</RouterLink>
+      </div>
+      <div class="practice-grid">
+        <div class="surface digest">
+          <p v-if="feeds.posts.state === 'loading'" role="status">正在加载社区帖子…</p>
+          <p v-else-if="feeds.posts.state === 'error'" role="alert">暂时无法加载帖子。<button @click="loadFeed('posts')">重试</button></p>
+          <div v-else-if="!featured.length" class="home-compact-empty">
+            <p>还没有帖子。</p><RouterLink to="/community/publish">分享一次练习 ↗</RouterLink>
+          </div>
+          <RouterLink v-for="post in featured" :key="post.postId" class="digest-row" :to="'/community/post/' + post.postId + '?source=home'">
+            <div><span class="meta">{{ post.category || '社区' }}</span><strong>{{ post.title }}</strong></div>
+            <span aria-hidden="true">↗</span>
+          </RouterLink>
+        </div>
+        <aside class="surface first-ride">
+          <p class="eyebrow">01 / 初学路线</p>
+          <h3>低速脚刹练习</h3>
+          <p>学会低速停下，比第一次跳板更重要。</p>
+          <RouterLink class="home-pill" to="/skate?tab=tricks&stage=braking">查看练习步骤</RouterLink>
+        </aside>
+      </div>
+      <div class="shortcuts">
+        <RouterLink to="/board-assistant">选板与护具 <span aria-hidden="true">↗</span></RouterLink>
+        <RouterLink to="/ai-coach">问 AI 滑板老师 <span aria-hidden="true">↗</span></RouterLink>
+        <RouterLink to="/activities">找同城板友 <span aria-hidden="true">↗</span></RouterLink>
       </div>
     </section>
 
-    <section class="mobile-event-strip" aria-label="移动端滑板资讯">
-      <div class="mobile-event-head">
-        <span>NEWS</span>
-        <button type="button" class="event-more-btn" @click="$router.push('/#skate-news')">更多资讯</button>
-      </div>
-      <div class="mobile-event-list">
-        <button
-          v-for="item in newsList.slice(0, 3)"
-          :key="`mobile-news-${item.newsId}`"
-          type="button"
-          class="mobile-event-item"
-          @click="goNewsDetail(item.newsId)"
-        >
-          <strong>{{ item.title }}</strong>
-          <small>{{ item.createTime?.replace('T', ' ').slice(0, 10) }}</small>
-        </button>
-        <p v-if="newsState === 'loading'" role="status">滑板资讯加载中…</p><p v-if="newsState === 'error'" role="alert">{{ newsError }} <button type="button" @click="loadNews">重试资讯</button></p><p v-if="newsState === 'ready' && !newsList.length" class="event-empty">暂无滑板资讯，稍后将同步最新动态。</p>
-      </div>
-    </section>
+    <div class="home-feed-grid">
+      <section v-for="section in reading" :key="section.id" :class="section.key + '-stage'" :aria-labelledby="section.anchor">
+        <div class="home-heading">
+          <h2 :id="section.anchor" tabindex="-1">{{ section.title }}</h2>
+          <RouterLink v-if="section.key === 'bulletins'" class="more-link" to="/bulletins">全部快讯 ↗</RouterLink>
+        </div>
+        <div class="reading-list">
+          <p v-if="feeds[section.key].state === 'loading'" role="status">{{ section.title }}加载中…</p>
+          <p v-else-if="feeds[section.key].state === 'error'" role="alert">
+            {{ section.key === 'news' ? '资讯' : '快讯' }}暂时加载失败，请重试。
+            <button type="button" @click="loadFeed(section.key)">重试{{ section.key === 'news' ? '资讯' : '快讯' }}</button>
+          </p>
+          <p v-else-if="!feeds[section.key].rows.length" class="muted">暂无{{ section.title }}数据。</p>
+          <RouterLink v-for="item in feeds[section.key].rows.slice(0, 6)" :key="item[section.id]" class="reading-row"
+            :to="'/' + section.key + '/' + item[section.id] + '?source=home'">
+            <span class="meta">
+              <time>{{ absoluteDate(item.createTime) }}</time>
+              <span v-if="section.key === 'bulletins'" :class="{ archived: isHistoricalBulletin(item) }">
+                {{ bulletinStatus(item) }}{{ isHistoricalBulletin(item) ? ' · 时效待确认' : '' }}
+              </span>
+              <span v-else-if="item.sourceName">{{ item.sourceName }}</span>
+            </span>
+            <strong>{{ item.title }}</strong>
+          </RouterLink>
+        </div>
+      </section>
+    </div>
 
-    <section class="entry-grid" aria-label="主要入口">
-      <button
-        v-for="item in entryCards"
-        :key="item.key"
-        type="button"
-        class="entry-card"
-        @click="$router.push(item.path)"
-      >
-        <span class="entry-icon"><AppIcon :name="item.icon" :size="20" /></span>
-        <span class="entry-copy">
-          <strong>{{ item.title }}</strong>
-          <small>{{ item.desc }}</small>
+    <section class="home-events" aria-labelledby="home-events-title">
+      <div class="home-heading">
+        <h2 id="home-events-title">同城约板</h2>
+        <RouterLink class="more-link" to="/activities">查看活动 ↗</RouterLink>
+      </div>
+      <p v-if="feeds.activities.state === 'loading'" role="status">正在加载活动…</p>
+      <p v-else-if="feeds.activities.state === 'error'" role="alert">暂时无法加载活动。<button @click="loadFeed('activities')">重试</button></p>
+      <div v-else-if="!activities.length" class="home-compact-empty">
+        <p>还没有约板活动。</p><RouterLink to="/activities/publish">发起约板 ↗</RouterLink>
+      </div>
+      <RouterLink v-for="item in activities" :key="item.activityId" :to="'/activities/' + item.activityId" class="event-row">
+        <span><strong>{{ item.title }}</strong>
+          <span class="meta">{{ [item.city, item.district, item.publisherName].filter(Boolean).join(' · ') }}</span>
         </span>
-        <em>{{ item.action }} <span aria-hidden="true">↗</span></em>
-      </button>
+        <span class="event-time" v-if="item.activityTime">{{ absoluteDate(item.activityTime) }}</span>
+        <span class="event-state">{{ activityLabel(item) }}</span>
+      </RouterLink>
     </section>
 
-    <section class="card unified-search-panel" aria-label="全站搜索">
-      <div class="section-head">
-        <div>
-          <p class="section-eyebrow">全站搜索</p>
-          <h3>想找什么？</h3>
-        </div>
-      </div>
-      <div class="unified-search-box">
-        <input v-model="searchKeyword" aria-label="搜索帖子、活动、场地、视频和动作" placeholder="试试搜索 Ollie、新手、成都、护具..." @keyup.enter="runUnifiedSearch" />
-        <button class="btn-primary" :disabled="searchLoading" @click="runUnifiedSearch">
-          <AppIcon name="search" :size="15" />
-          {{ searchLoading ? '搜索中...' : '搜索' }}
-        </button>
-      </div>
-      <p v-if="searchError" class="error">{{ searchError }}</p>
-      <div v-if="searchResults.length" class="unified-search-results">
-        <button
-          v-for="item in searchResults"
-          :key="`${item.type}-${item.id}`"
-          type="button"
-          class="search-result-card"
-          @click="goSearchResult(item)"
-        >
-          <span>{{ searchTypeLabel(item.type) }}</span>
-          <strong>{{ item.title }}</strong>
-          <small>{{ item.summary || '暂无摘要' }}</small>
-        </button>
-      </div>
-      <p v-else-if="searchKeyword && !searchLoading && !searchError" class="muted">没有匹配结果，换个关键词试试。</p>
-    </section>
-
-    <section class="card info-stage">
-      <div class="section-head info-head">
-        <div>
-          <p class="section-eyebrow">社区精选</p>
-          <h3>先看大家最近在聊什么</h3>
-        </div>
-        <button class="btn-soft" @click="$router.push('/community')">更多</button>
-      </div>
-      <div class="info-grid">
-        <div class="featured-panel">
-          <div
-            v-for="item in posts.slice(0, 1)"
-            :key="item.postId"
-            class="featured-card"
-            @click="goPostDetail(item.postId)"
-          >
-            <img v-if="firstImage(item.images)" :src="firstImage(item.images)" alt="帖子封面" loading="lazy" decoding="async" />
-            <div class="featured-text">
-              <h4>{{ item.title }}</h4>
-              <p class="line-clamp">{{ item.content }}</p>
-            </div>
-          </div>
-        </div>
-        <div class="bulletin-panel">
-          <h4 class="bulletin-title">社区快讯</h4>
-          <div v-for="item in bulletins.slice(0, 6)" :key="item.bulletinId" class="bulletin-row">
-            <p class="link" @click="$router.push(`/bulletins/${item.bulletinId}`)">◈ {{ item.title }}</p>
-            <span>{{ item.createTime?.replace('T', ' ').slice(0, 10) }}</span>
-          </div>
-
-        </div>
+    <section aria-labelledby="site-notices">
+      <div class="home-heading"><h2 id="site-notices" tabindex="-1">平台公告</h2></div>
+      <div class="surface notice-list">
+        <p v-if="feeds.notices.state === 'loading'" role="status">平台公告加载中…</p>
+        <p v-else-if="feeds.notices.state === 'error'" role="alert">公告加载失败。<button @click="loadFeed('notices')">重试</button></p>
+        <p v-else-if="!feeds.notices.rows.length" class="muted">暂无平台公告。</p>
+        <article v-for="n in feeds.notices.rows" :key="n.noticeId" class="notice-item">
+          <h3>{{ n.title }}</h3>
+          <time v-if="n.createTime" class="meta">{{ absoluteDate(n.createTime) }}</time>
+          <details v-if="n.content?.length > 180">
+            <summary>展开或收起完整公告</summary>
+            <p>{{ n.content }}</p>
+          </details>
+          <p v-else>{{ n.content }}</p>
+        </article>
       </div>
     </section>
 
-    <section class="card news-stage">
-      <div class="section-head">
-        <div>
-          <p class="section-eyebrow">资讯动态</p>
-          <h2 id="skate-news" tabindex="-1">滑板资讯</h2>
-        </div>
-      </div>
-        <div class="news-list">
-          <div v-for="item in newsList.slice(0, 6)" :key="item.newsId" class="news-row">
-            <p class="link" @click="goNewsDetail(item.newsId)">• {{ item.title }}</p>
-            <span>{{ item.createTime?.replace('T', ' ').slice(0, 10) }}</span>
-          </div>
-          <p v-if="newsState === 'loading'" role="status">滑板资讯加载中…</p><p v-if="newsState === 'error'" role="alert">{{ newsError }} <button type="button" @click="loadNews">重试资讯</button></p><p v-if="newsState === 'ready' && !newsList.length" class="muted">暂无滑板资讯数据。</p>
-      </div>
-    </section>
-
-    <section class="grid-2 home-feed-grid">
-      <div class="card" v-if="recommendPosts.length || recommendActivities.length">
-        <div class="section-head">
-          <h3>为你推荐</h3>
-        </div>
-        <div
-          v-for="item in recommendPosts.slice(0, 3)"
-          :key="`rp-${item.postId}`"
-          :class="['feed-item', 'clickable-feed-item', { 'feed-item-no-cover': !firstImage(item.images) }]"
-          @click="goPostDetail(item.postId)"
-        >
-          <img v-if="firstImage(item.images)" :src="firstImage(item.images)" alt="推荐帖子封面" loading="lazy" decoding="async" />
-          <div>
-            <h4>{{ item.title }}</h4>
-            <p class="muted">{{ item.authorName }} · {{ item.category || '未分类' }}</p>
-          </div>
-        </div>
-        <div v-for="item in recommendActivities.slice(0, 2)" :key="`ra-${item.activityId}`" class="activity-item">
-          <h4>{{ item.title }}</h4>
-          <p class="muted">{{ item.city || '未设置城市' }} {{ item.district || '' }} · {{ activityStatusText(item) }}</p>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="section-head">
-          <h3>社区精选帖子</h3>
-          <button class="btn-soft" @click="$router.push('/community')">更多</button>
-        </div>
-        <div v-if="loading" class="skate-loading-state">
-          <div class="skate-loading-board"><SkateboardSketch class="skate-loading-sketch" /></div>
-          <p>正在加载社区精选...</p>
-        </div>
-        <div
-          v-for="item in posts.slice(0, 4)"
-          :key="item.postId"
-          :class="['feed-item', 'clickable-feed-item', { 'feed-item-no-cover': !firstImage(item.images) }]"
-          @click="goPostDetail(item.postId)"
-        >
-          <img v-if="firstImage(item.images)" :src="firstImage(item.images)" alt="帖子封面" loading="lazy" decoding="async" />
-          <div>
-            <h4>{{ item.title }}</h4>
-            <p class="muted">{{ item.authorName }} · {{ item.category || '未分类' }}</p>
-            <p class="line-clamp">{{ item.content }}</p>
-          </div>
-        </div>
-        <div v-if="!loading && !posts.length" class="home-compact-empty">
-          <strong>还没有精选帖子</strong>
-          <p>去社区发布第一条滑板动态。</p>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="section-head">
-          <h3>同城约板活动</h3>
-          <button class="btn-soft" @click="$router.push('/activities')">更多</button>
-        </div>
-        <div v-if="loading" class="skate-loading-state">
-          <div class="skate-loading-board"><SkateboardSketch class="skate-loading-sketch" /></div>
-          <p>正在加载同城活动...</p>
-        </div>
-        <div v-for="item in activities.slice(0, 5)" :key="item.activityId" class="activity-item">
-          <h4>{{ item.title }}</h4>
-          <p class="muted">{{ item.city || '未设置城市' }} {{ item.district || '' }} · {{ item.publisherName }}</p>
-          <p class="muted">状态：{{ activityStatusText(item) }}</p>
-          <p class="muted">报名：{{ item.signNum || 0 }}{{ item.maxNum ? `/${item.maxNum}` : '' }}</p>
-        </div>
-        <div v-if="!loading && !activities.length" class="home-compact-empty">
-          <strong>暂无同城活动</strong>
-          <p>发布约板活动后，这里会展示最近的报名信息。</p>
-        </div>
-      </div>
-
-    </section>
-
-    <section class="card">
-      <div class="section-head">
-        <h3 id="site-notices" tabindex="-1">平台公告</h3>
-      </div>
-      <div class="notice-grid">
-        <div v-for="n in notices.slice(0, 3)" :key="n.noticeId" class="notice-item">
-          <h4>{{ n.title }}</h4>
-          <p class="line-clamp">{{ n.content }}</p>
-        </div>
+    <section v-if="freshPosts.length || freshActivities.length" aria-labelledby="recommended">
+      <div class="home-heading"><h2 id="recommended">为你推荐</h2></div>
+      <div class="home-feed-grid">
+        <RouterLink v-for="item in freshPosts" :key="'post' + item.postId" :to="'/community/post/' + item.postId + '?source=home'"
+          class="recommended-post" :class="{ 'feed-item-no-cover': !firstImage(item.images) }">
+          <img v-if="firstImage(item.images)" :src="firstImage(item.images)" alt="" width="88" height="68"
+            loading="lazy" decoding="async" @error="localImageFallback($event, localCover)" />
+          <span><strong>{{ item.title }}</strong><span class="meta">{{ [item.category, item.authorName].filter(Boolean).join(' · ') }}</span></span>
+        </RouterLink>
+        <RouterLink v-for="item in freshActivities" :key="'activity' + item.activityId"
+          class="recommended-post feed-item-no-cover" :to="'/activities/' + item.activityId">
+          <span><strong>{{ item.title }}</strong><span class="meta">{{ item.city }} · {{ activityLabel(item) }}</span></span>
+        </RouterLink>
       </div>
     </section>
   </div>
@@ -637,765 +454,297 @@ onDeactivated(() => {
 <style scoped>
 .home-wrap {
   display: grid;
-  gap: 18px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 40px;
+  overflow-wrap: anywhere;
 }
-
-.home-title { margin: 0; font-size: clamp(24px, 3vw, 36px); line-height: 1.24; }
-.home-title:focus { outline: none; }
+.home-wrap :is(h1, h2, h3, p) { margin: 0; }
+.home-wrap h2, .first-ride h3 {
+  font-size: clamp(22px, 2vw, 25px);
+  line-height: 1.3;
+  letter-spacing: -.03em;
+  font-weight: 740;
+}
+.home-wrap h2:focus-visible { outline: 3px solid var(--lg-focus); outline-offset: 4px; border-radius: 6px; }
+.home-lead { position: relative; display: grid; min-width: 0; }
 .hero-stage {
   position: relative;
-  min-height: 520px;
-  border-radius: var(--radius-lg);
+  isolation: isolate;
+  min-height: 414px;
+  border-radius: 32px;
+  background: #102b24;
+  color: #f2f8ef;
   overflow: hidden;
-  background: var(--surface);
-  border: 1px solid var(--line);
 }
-
-.carousel-main {
+.home-intro {
   position: relative;
-  border-radius: var(--radius-lg);
-  overflow: hidden;
-  cursor: pointer;
-  min-height: 520px;
-  background: #111827;
-}
-
-.carousel-image-frame {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  overflow: hidden;
-  background: #111827;
-}
-
-.carousel-image-frame img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 520px;
-  object-fit: cover;
-  display: block;
-  transform: scale(1);
-  transition: transform 5.8s ease;
-}
-
-.carousel-main:hover .carousel-image-frame img {
-  transform: scale(1.018);
-}
-
-.hero-shade {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(180deg, rgba(15, 23, 42, 0) 65%, rgba(15, 23, 42, 0.18) 100%);
   z-index: 1;
+  width: 48%;
+  min-width: 440px;
+  padding: 35px 0 26px clamp(28px, 3.5vw, 47px);
   pointer-events: none;
 }
-
-.hero-caption {
-  position: absolute;
-  left: 26px;
-  bottom: 24px;
-  z-index: 4;
-  max-width: min(420px, calc(100% - 460px));
-  color: #fff;
-  text-shadow: 0 1px 8px rgba(15, 23, 42, 0.42);
+.home-intro :is(a, form, h1, p) { pointer-events: auto; }
+.home-intro h1 {
+  margin: 14px 0 12px;
+  color: #f2f8ef;
+  font-size: clamp(38px, 4.05vw, 56px);
+  line-height: 1.13;
+  letter-spacing: -.05em;
+  font-weight: 780;
 }
-
-.hero-caption-copy {
-  display: grid;
-  gap: 4px;
-}
-
-.hero-caption span,
-.hero-caption small {
-  color: rgba(255, 255, 255, 0.82);
-  font-size: 12px;
-  line-height: 1.2;
-}
-
-.hero-caption strong {
-  font-size: 18px;
-  line-height: 1.3;
-  font-weight: 700;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.carousel-fade-enter-active,
-.carousel-fade-leave-active {
-  transition: opacity 0.28s ease, transform 0.36s ease;
-}
-
-.carousel-fade-enter-from {
-  opacity: 0;
-  transform: scale(1.01);
-}
-
-.carousel-fade-leave-to {
-  opacity: 0;
-  transform: scale(1);
-}
-
-.hero-caption-copy-enter-active,
-.hero-caption-copy-leave-active {
-  transition: opacity 0.38s cubic-bezier(0.16, 1, 0.3, 1), transform 0.38s cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.hero-caption-copy-enter-from {
-  opacity: 0;
-  transform: translateY(10px);
-}
-
-.hero-caption-copy-leave-to {
-  opacity: 0;
-  transform: translateY(-8px);
-}
-
-.carousel-nav {
-  position: absolute;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 38px;
-  height: 38px;
-  border: none;
-  border-radius: 999px;
-  background: rgba(15, 23, 42, 0.5);
-  color: #fff;
-  font-size: 20px;
-  line-height: 1;
-  display: grid;
-  place-items: center;
-  box-shadow: none;
-  text-shadow: none;
-  opacity: 0;
-  transition: opacity 0.25s ease, background 0.25s ease, transform 0.25s ease;
-  z-index: 3;
-}
-
-.carousel-main:hover .carousel-nav {
-  opacity: 0.35;
-}
-
-.carousel-nav:hover {
-  opacity: 0.7 !important;
-  background: rgba(15, 23, 42, 0.64);
-  transform: translateY(-50%) scale(1.04);
-}
-
-.nav-prev {
-  left: 12px;
-}
-
-.nav-next {
-  right: 12px;
-}
-
-.entry-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.entry-card {
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--night-surface, #fff);
-  padding: 14px;
-  min-height: 142px;
-  display: grid;
-  grid-template-rows: auto 1fr auto;
-  align-items: start;
-  gap: 12px;
-  text-align: left;
-  color: var(--text);
-  box-shadow: var(--shadow-sm);
-}
-
-.entry-card:hover {
-  border-color: #94a3b8;
-  transform: translateY(-2px);
-}
-
-.entry-icon {
-  width: 38px;
-  height: 38px;
-  border-radius: 10px;
-  display: grid;
-  place-items: center;
-  background: #111827;
-  color: #fff;
-}
-
-.entry-copy {
-  display: grid;
+.home-kicker, .eyebrow { font-size: 13px; line-height: 20px; font-weight: 730; letter-spacing: .09em; }
+.home-kicker { display: flex; gap: 8px; align-items: center; color: #d4eaa3; }
+.home-kicker span { width: 7px; height: 7px; background: var(--lg-primary); border-radius: 50%; }
+.home-intro-copy { color: #d6e3d7; font-size: 16px; line-height: 1.65; max-width: 21em; }
+.home-intro-actions { display: flex; gap: 12px; flex-wrap: wrap; margin: 18px 0 16px; }
+.home-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   gap: 6px;
-  min-width: 0;
-}
-
-.entry-copy strong {
-  font-size: 17px;
-  color: var(--night-text, #111827);
-}
-
-.entry-copy small {
-  color: var(--text-muted);
-  line-height: 1.45;
-}
-
-.entry-card em {
-  color: var(--night-text, #111827);
-  font-style: normal;
-  font-weight: 700;
-  font-size: 13px;
-}
-
-.unified-search-panel {
-  display: grid;
-  gap: 14px;
-  border-radius: 16px;
-}
-
-.unified-search-box {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 10px;
-}
-
-.unified-search-box input,
-.unified-search-box button {
   min-height: 44px;
-}
-
-.unified-search-results {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.search-result-card {
-  display: grid;
-  gap: 6px;
-  min-height: 118px;
-  padding: 12px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--night-surface, #fff);
-  text-align: left;
-}
-
-.search-result-card span {
-  width: fit-content;
-  padding: 3px 8px;
+  padding: 9px 18px;
   border-radius: 999px;
-  background: var(--night-theme-info-surface, #eef2ff);
-  color: var(--night-theme-info-text, #3730a3);
-  font-size: 12px;
-  font-weight: 800;
-}
-
-.search-result-card strong {
-  color: var(--night-text, #111827);
+  font-size: 14px;
+  font-weight: 690;
   line-height: 1.35;
-}
-
-.search-result-card small {
-  color: var(--text-muted);
-  line-height: 1.45;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.section-eyebrow {
-  margin: 0 0 4px;
-  color: var(--text-muted);
-  font-size: 12px;
-  letter-spacing: 0.08em;
-}
-
-
-.mobile-event-strip {
-  display: none;
-}
-
-
-
-
-.event-more-btn {
-  min-height: 30px;
-  padding: 4px 9px;
-  border-radius: 999px;
-  color: var(--text-soft);
-  font-size: 12px;
-  box-shadow: none;
-}
-
-.event-empty {
-  margin: 12px 4px 2px;
-  color: var(--text-soft);
-  font-size: 13px;
-}
-
-.dots {
-  position: absolute;
-  left: 50%;
-  bottom: 16px;
-  transform: translateX(-50%);
-  display: flex;
-  gap: 8px;
-  z-index: 6;
-}
-
-.dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 999px;
-  border: 1px solid rgba(226, 232, 240, 0.95);
-  background: rgba(var(--night-paper-rgb, 255, 255, 255), 0.78);
-  transition: transform 0.25s var(--motion-ease), background-color 0.25s ease, border-color 0.25s ease;
-}
-
-.dot.active {
-  transform: scale(1.12);
-}
-
-.info-stage {
-  padding: 20px 22px;
-}
-
-.info-head h3 {
-  font-size: 30px;
-  margin: 0;
-}
-
-.info-grid {
-  display: grid;
-  grid-template-columns: 1.2fr 1fr;
-  gap: 18px;
-}
-
-.featured-card {
-  cursor: pointer;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  overflow: hidden;
-}
-
-.featured-card img {
-  width: 100%;
-  height: 260px;
-  object-fit: cover;
-}
-
-.featured-text {
-  padding: 14px 16px;
-}
-
-.featured-text h4 {
-  margin: 0 0 10px;
-  font-size: 32px;
-}
-
-.bulletin-panel {
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 14px 16px;
-}
-
-.bulletin-title {
-  margin: 0 0 10px;
-  font-size: 26px;
-}
-
-.bulletin-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  border-top: 1px solid var(--line);
-  padding: 10px 0;
-}
-
-.bulletin-row span {
-  color: var(--text-soft);
-  font-size: 13px;
-}
-
-.panel-actions {
-  margin-top: 10px;
-}
-
-.news-stage {
-  padding-top: 14px;
-}
-
-.news-list {
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  overflow: hidden;
-}
-
-.news-row {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 10px 12px;
-  border-top: 1px solid var(--line);
-}
-
-.news-row:first-child {
-  border-top: 0;
-}
-
-.news-row p {
-  margin: 0;
-  word-break: break-word;
-}
-
-.news-row span {
-  color: var(--text-soft);
-  font-size: 13px;
   white-space: nowrap;
+  background: var(--lg-surface);
+  color: var(--lg-text);
+  border: 1px solid var(--lg-border);
+  transition: color .18s, background-color .18s;
 }
-
-.grid-2 {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+.home-pill:hover { background: var(--lg-tone); }
+.home-intro-actions .home-pill { background: #ffffff0e; color: #fff; border-color: #ffffff75; }
+.home-intro-actions .home-pill:hover { background: #ffffff26; }
+.home-intro-actions .primary { background: var(--lg-primary); color: var(--lg-on-primary); border-color: transparent; }
+.home-intro-actions .primary:hover { background: #dff3ae; }
+.hero-stage :is(a, button, h1):focus-visible { outline: 3px solid #ebffbf; outline-offset: 3px; }
+.unified-search-box {
+  position: absolute;
+  z-index: 2;
+  bottom: 26px;
+  left: clamp(28px, 3.5vw, 47px);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: min(420px, 100%);
+  background: #10261f;
+  border: 1px solid #81a197;
+  border-radius: 14px;
+  padding: 3px 5px 3px 13px;
 }
-
-.home-feed-grid {
-  align-items: start;
+.unified-search-box:focus-within { outline: 3px solid #ebffbf; outline-offset: 3px; }
+.home-lead .unified-search-box input {
+  flex: 1;
+  width: 0;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  color: #fff;
+  line-height: 22px;
+  height: 44px;
+  padding: 0;
+  box-shadow: none;
+  outline: none;
 }
-
-.feed-item {
-  display: grid;
-  grid-template-columns: 110px 1fr;
-  gap: 12px;
-  border-bottom: 1px solid var(--line);
-  padding: 12px 0;
-}
-
-.feed-item-no-cover {
-  grid-template-columns: 1fr;
-}
-
-.clickable-feed-item {
-  cursor: pointer;
-}
-
-.feed-item:last-child,
-.activity-item:last-child {
-  border-bottom: 0;
-  padding-bottom: 0;
-}
-
-.feed-item img {
-  width: 100%;
-  height: 78px;
+.home-lead .unified-search-box input::placeholder { color: #c8dbcd; }
+.unified-search-box button {
+  background: #e2edda;
+  color: #1e352a;
+  border: 0;
   border-radius: 10px;
-  object-fit: cover;
+  min-width: 46px;
+  min-height: 44px;
+  font-weight: 720;
 }
-
-.feed-item h4,
-.activity-item h4,
-.notice-item h4 {
-  margin: 0 0 4px;
+.unified-search-box button:hover { background: var(--lg-primary); }
+.carousel-main {
+  position: absolute;
+  inset: 0 0 0 31%;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  align-items: end;
+  justify-content: space-between;
+  padding: 18px 20px;
 }
-
-.feed-item p,
-.activity-item p,
-.notice-item p {
-  margin: 0;
+.carousel-main img, .carousel-main::after {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
 }
-
-.activity-item {
-  border-bottom: 1px solid var(--line);
-  padding: 12px 0;
+.carousel-main img { object-fit: cover; object-position: center; z-index: -2; }
+.carousel-main::after {
+  content: "";
+  z-index: -1;
+  background:
+    linear-gradient(90deg, #102b24 0%, #102b24d9 16%, #102b2455 34%, transparent 52%),
+    linear-gradient(180deg, transparent 46%, #071711c4 100%);
 }
-
-.home-compact-empty {
-  margin-top: 14px;
-  border: 1px dashed var(--line);
-  border-radius: 12px;
-  background: rgba(17, 24, 39, 0.03);
-  padding: 16px;
-  color: var(--muted);
+.carousel-fade-enter-active, .carousel-fade-leave-active { transition: opacity .4s ease; }
+.carousel-fade-enter-from, .carousel-fade-leave-to { opacity: 0; }
+.carousel-main .carousel-tools {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  border-radius: 99px;
+  background: #0c231ecc;
+  color: white;
+  border-color: #ffffff70;
+  font-size: 13px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
 }
-
-.home-compact-empty strong {
-  display: block;
-  color: var(--text);
-  margin-bottom: 4px;
-}
-
-.home-compact-empty p {
-  margin: 0;
-}
-
-.link { cursor: pointer; }
-.link:hover { text-decoration: underline; }
-
-.notice-grid {
+[data-solid="on"] .carousel-main .carousel-tools { background: #102c27; }
+.carousel-main button {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 50%;
+  background: none;
+  border: 0;
+  color: white;
+  box-shadow: none;
+  font-size: 15px;
+}
+.carousel-main button:hover { background: #ffffff2e; }
+.hero-caption {
+  display: grid;
+  justify-items: end;
+  margin-top: auto;
+  width: min(68%, 480px);
+  color: #fff;
+  text-align: right;
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 650;
+  letter-spacing: .05em;
+  text-shadow: 0 1px 6px #091c13;
+}
+.hero-caption a { min-height: 44px; padding: 11px 4px; }
+.hero-caption a:hover { text-decoration: underline; text-underline-offset: 4px; }
+.dots { display: flex; flex-wrap: wrap; justify-content: end; }
+.dots button { width: 26px; height: 26px; }
+.dots button::after { content: ''; background: #fff; width: 7px; height: 7px; border-radius: 99px; }
+.dots button[aria-current]::after { width: 18px; background: var(--lg-primary); }
+.home-heading {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
   gap: 12px;
+  margin-bottom: 18px;
 }
-
-.notice-item {
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  padding: 12px;
-  background: var(--night-surface, #fcfcfc);
+.eyebrow { color: var(--lg-muted); }
+.home-heading .eyebrow { margin-bottom: 7px; }
+.more-link { min-height: 44px; display: flex; align-items: center; color: var(--lg-accent); font-size: 14px; font-weight: 670; }
+.practice-grid { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr); gap: 20px; }
+.surface { background: var(--lg-surface); border: 1px solid var(--lg-border); border-radius: 24px; padding: 23px; min-width: 0; }
+.digest { padding-block: 26px; }
+.digest-row, .event-row, .shortcuts a {
+  display: flex;
+  gap: 14px;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 60px;
 }
-
-.line-clamp {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
+.digest-row { padding: 14px 0; min-height: 78px; }
+.digest-row + .digest-row, .notice-item + .notice-item { border-top: 1px solid var(--lg-border); }
+.digest-row strong { font-size: 16px; font-weight: 700; }
+.meta { color: var(--lg-muted); font-size: 13px; line-height: 20px; display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.digest-row .meta { margin-bottom: 3px; }
+.first-ride { background: var(--lg-tone); border-color: transparent; padding-block: 30px; }
+.first-ride h3 { margin: 18px 0 8px; }
+.first-ride p { color: var(--lg-muted); }
+.first-ride .home-pill { margin-top: 18px; }
+.first-ride .home-pill:hover { background: var(--lg-soft); }
+.shortcuts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 14px; }
+.shortcuts a { min-height: 61px; border-top: 1px solid var(--lg-border); font-size: 16px; font-weight: 650; }
+.home-feed-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px; align-items: start; }
+.home-feed-grid .home-heading { min-height: 44px; align-items: center; }
+.reading-row { display: grid; gap: 6px; padding: 16px 0; min-height: 68px; border-top: 1px solid var(--lg-border); }
+.reading-row strong, .notice-item h3 { font-size: 18px; line-height: 26px; font-weight: 680; }
+.archived { font-weight: 660; }
+.event-row { padding-block: 14px; border-top: 1px solid var(--lg-border); }
+.event-row > span:first-child { flex: 1; }
+.event-state { color: var(--lg-accent); font-size: 14px; font-weight: 650; }
+.event-time { color: var(--lg-muted); font-size: 14px; font-variant-numeric: tabular-nums; }
+.notice-item + .notice-item { margin-top: 20px; padding-top: 20px; }
+.notice-item p { margin-top: 8px; color: var(--lg-muted); line-height: 1.75; max-width: 46em; white-space: pre-line; }
+.notice-item summary { cursor: pointer; padding-block: 10px; color: var(--lg-accent); }
+.home-compact-empty { display: grid; gap: 8px; color: var(--lg-muted); }
+.home-compact-empty a { color: var(--lg-accent); font-weight: 680; padding-block: 10px; }
+.recommended-post { display: grid; grid-template-columns: 88px 1fr; align-items: center; gap: 16px; min-height: 56px; }
+.recommended-post img { width: 88px; height: 68px; object-fit: cover; border-radius: 12px; }
+.feed-item-no-cover { grid-template-columns: 1fr; }
+.home-wrap :is(.more-link, .shortcuts a, .reading-row strong, .digest-row strong, .event-row strong, .recommended-post strong, .home-compact-empty a) { text-underline-offset: 4px; }
+.home-wrap :is(.more-link, .shortcuts a, .home-compact-empty a):hover,
+.home-wrap :is(.reading-row, .digest-row, .event-row, .recommended-post):hover strong { color: var(--lg-accent); text-decoration: underline; }
 @media (max-width: 980px) {
-  .carousel-main,
-  .carousel-image-frame img,
-  .hero-stage {
-    min-height: 420px;
-    height: 420px;
+  .home-wrap { gap: 32px; }
+  .hero-stage { min-height: auto; }
+  .home-intro { min-width: 396px; padding: 30px 0 86px 24px; }
+  .unified-search-box { bottom: 24px; left: 24px; }
+  .carousel-main { left: 40%; }
+  .hero-caption { width: 60%; }
+  .practice-grid { grid-template-columns: 1.45fr 1fr; }
+}
+@media (max-width: 755px) {
+  .home-wrap { gap: 24px; }
+  .home-lead { gap: 10px; }
+  .hero-stage { border-radius: 20px; }
+  .home-intro { width: auto; min-width: 0; padding: 20px 16px 68px; }
+  .home-intro h1 { margin: 8px 0 6px; font-size: clamp(30px, 8vw, 40px); line-height: 1.1; }
+  .home-intro-copy { font-size: 14px; line-height: 1.5; }
+  .hero-desktop-copy { display: none; }
+  .home-kicker, .eyebrow { font-size: 12px; }
+  .home-intro-actions { gap: 8px; margin: 12px 0 0; }
+  .home-pill { padding-inline: 11px; font-size: 13px; }
+  .carousel-main { inset: 0; padding: 0 10px 9px 16px; display: grid; grid-template-columns: minmax(0,1fr) auto; align-content: end; align-items: end; gap: 8px; }
+  .carousel-main img { object-position: 67% center; }
+  .carousel-main::after {
+    background:
+      linear-gradient(90deg,#0b221cf7 4%,#0b221cc9 47%,#0b221c61 100%),
+      linear-gradient(0deg,#0b221ce6 0%,transparent 40%);
   }
-
-  .info-grid,
-  .grid-2 {
-    grid-template-columns: 1fr;
-  }
-
-
-  .hero-caption {
-    max-width: calc(100% - 52px);
-  }
-
-  .mobile-event-strip {
-    display: grid;
-    gap: 10px;
-    padding: 12px;
-    border: 1px solid rgba(18, 21, 19, 0.08);
-    border-radius: 16px;
-    background: linear-gradient(90deg, rgba(21, 25, 23, 0.96), rgba(8, 122, 109, 0.88)),
-      #151917;
-    color: #fff;
-    box-shadow: 0 12px 28px rgba(18, 21, 19, 0.14);
-  }
-
-  .mobile-event-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-  }
-
-  .mobile-event-head span {
-    font-size: 11px;
-    font-weight: 900;
-    letter-spacing: 0.16em;
-  }
-
-  .mobile-event-head .event-more-btn {
-    background: rgba(var(--night-paper-rgb, 255, 255, 255), 0.14);
-    border-color: rgba(255, 255, 255, 0.18);
-    color: #fff;
-  }
-
-  .mobile-event-list {
-    display: grid;
-    grid-auto-flow: column;
-    grid-auto-columns: minmax(210px, 78%);
-    gap: 9px;
-    overflow-x: auto;
-    padding-bottom: 2px;
-    scrollbar-width: none;
-  }
-
-  .mobile-event-list::-webkit-scrollbar {
-    display: none;
-  }
-
-  .mobile-event-item {
-    display: grid;
-    gap: 5px;
-    min-height: 76px;
-    padding: 11px 12px;
-    border-color: rgba(255, 255, 255, 0.16);
-    border-radius: 13px;
-    background: rgba(var(--night-paper-rgb, 255, 255, 255), 0.12);
-    color: #fff;
-    text-align: left;
-    box-shadow: none;
-  }
-
-  .mobile-event-item strong {
-    line-height: 1.38;
+  .carousel-main .carousel-tools { grid-column: 2; grid-row: 1; border: 0; box-shadow: none; backdrop-filter: none; }
+  .hero-caption { grid-column: 1; grid-row: 1; width: 100%; min-width: 0; align-self: end; text-align: left; justify-items: start; font-size: 12px; letter-spacing: 0; }
+  .hero-caption :is(a,span:not([aria-hidden])) {
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
+    max-width: 100%;
     overflow: hidden;
+    line-height: 16px;
   }
-
-  .mobile-event-item small {
-    color: rgba(255, 255, 255, 0.72);
+  .hero-caption a { padding: 5px 0; }
+  .hero-caption .dots { display: none; }
+  .hero-stage:has(.carousel-tools) .hero-caption { justify-self: start; }
+  .unified-search-box {
+    position: static;
+    width: 100%;
+    background: var(--lg-surface);
+    border-color: var(--lg-input-border);
+    border-radius: 14px;
   }
-
-  .notice-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .entry-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+  .home-lead .unified-search-box input { color: var(--lg-text); }
+  .home-lead .unified-search-box input::placeholder { color: var(--lg-muted); }
+  .unified-search-box button { background: var(--lg-soft); color: var(--lg-text); }
+  .unified-search-box:focus-within { outline-color: var(--lg-focus); }
+  .home-feed-grid, .practice-grid, .shortcuts { grid-template-columns: minmax(0, 1fr); }
+  .home-heading { gap: 8px; }
+  .home-wrap h2, .first-ride h3 { font-size: 21px; }
+  .surface { padding: 14px; border-radius: 16px; }
+  .digest.surface { padding: 4px 12px; }
+  .digest-row { min-height: 62px; }
+  .shortcuts { gap: 0; }
+  .event-row { display: grid; grid-template-columns: 1fr auto; row-gap: 4px; }
+  .event-state { grid-column: 2; grid-row: 1; }
+  .event-time { grid-row: 2; }
 }
-
-@media (max-width: 768px) {
-  .feed-item {
-    grid-template-columns: 1fr;
-  }
-
-  .carousel-main,
-  .carousel-image-frame img,
-  .hero-stage {
-    min-height: 340px;
-    height: 340px;
-  }
-
-  .hero-caption {
-    left: 18px;
-    bottom: 20px;
-  }
-
-  .hero-caption strong {
-    font-size: 16px;
-  }
-
-  .entry-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
-  }
-
-  .entry-card {
-    min-height: 116px;
-    padding: 12px;
-    gap: 9px;
-  }
-
-  .entry-icon {
-    width: 34px;
-    height: 34px;
-  }
-
-  .entry-copy strong {
-    font-size: 15px;
-  }
-
-  .entry-copy small,
-  .entry-card em {
-    font-size: 12px;
-  }
-
-  .unified-search-results {
-    grid-template-columns: 1fr 1fr;
-  }
-}
-
-@media (max-width: 480px) {
-  .home-wrap {
-    gap: 12px;
-  }
-
-  .carousel-main,
-  .carousel-image-frame img,
-  .hero-stage {
-    min-height: 270px;
-    height: 270px;
-  }
-
-  .hero-caption {
-    left: 14px;
-    right: 14px;
-    bottom: 18px;
-    max-width: none;
-  }
-
-  .hero-caption span,
-  .hero-caption small {
-    font-size: 11px;
-  }
-
-  .dots {
-    bottom: 12px;
-    gap: 6px;
-  }
-
-  .dot {
-    width: 8px;
-    height: 8px;
-  }
-
-  .info-head h3 {
-    font-size: 22px;
-  }
-
-  .featured-text h4 {
-    font-size: 22px;
-  }
-
-  .featured-card img {
-    height: 190px;
-  }
-
-  .bulletin-title {
-    font-size: 22px;
-  }
-
-  .news-row,
-  .bulletin-row {
-    display: grid;
-    gap: 4px;
-  }
-
-  .news-row span,
-  .bulletin-row span {
-    white-space: normal;
-  }
-
-  .unified-search-box,
-  .unified-search-results {
-    grid-template-columns: 1fr;
-  }
-}
-
-@media (min-width: 1024px) {
-  .hero-stage, .carousel-main { min-height: 350px; }
-  .carousel-nav { opacity: 0.75; }
-  .entry-card { min-height: 84px; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .carousel-image-frame img,
-  .carousel-fade-enter-active,
-  .carousel-fade-leave-active,
-  .hero-caption-copy-enter-active,
-  .hero-caption-copy-leave-active {
-    transition-duration: 0.01ms;
-  }
-
-  .carousel-main:hover .carousel-image-frame img,
-  .carousel-fade-enter-from,
-  .carousel-fade-leave-to,
-  .hero-caption-copy-enter-from,
-  .hero-caption-copy-leave-to {
-    transform: none;
-    filter: none;
-  }
-}
-
 </style>
