@@ -348,6 +348,8 @@ onBeforeUnmount(() => {
   }
   .site-navigation-mobile .site-nav-group:is(.has-current, .is-open) > button { color: var(--lg-text); }
   .site-navigation-mobile .site-nav-group.is-open > button { background: var(--lg-primary); color: var(--lg-on-primary); }
+  [data-color-mode="dark"] .site-navigation-mobile .site-nav-group:is(.has-current,:not(.is-open):hover) > button svg,
+  [data-color-mode="dark"] .site-navigation-mobile > .site-personal[aria-current] svg { color: var(--lg-accent); }
   .site-navigation-mobile .site-nav-group { position: static; }
   .site-navigation-mobile .site-nav-group::after { display: none; }
   .site-navigation-mobile .site-subnav {

@@ -38,11 +38,11 @@ describe('chart DOM lifecycle with mocked ECharts and ResizeObserver, not actual
     const dark = chart.setOption.mock.calls.at(-1)[0]
     expect(instances).toHaveLength(1)
     expect(chart.dispose).not.toHaveBeenCalled()
-    expect(dark.xAxis.axisLabel.color).toBe('#b3c6b6')
-    expect(dark.yAxis.splitLine.lineStyle.color).toBe('#496354')
-    expect(dark.tooltip.textStyle.color).toBe('#172420')
-    expect(dark.tooltip.backgroundColor).toBe('#dceadd')
-    expect(dark.color[0]).toBe('#80d9bf')
+    expect(dark.xAxis.axisLabel.color).toBe('#bfc3ca')
+    expect(dark.yAxis.splitLine.lineStyle.color).toBe('#4a4f59')
+    expect(dark.tooltip.textStyle.color).toBe('#f4f4f5')
+    expect(dark.tooltip.backgroundColor).toBe('#272a30')
+    expect(dark.color[0]).toBe('#96c4aa')
   })
 
   it.each([

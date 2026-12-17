@@ -67,7 +67,7 @@
 .gear-workspace .board-result-card button:first-of-type {
   color: var(--lg-on-primary, var(--theme-on-primary));
   background: var(--lg-primary, var(--primary));
-  border-color: transparent;
+  border-color: var(--lg-primary-border, transparent);
 }
 .gear-workspace button[aria-pressed="true"], .gear-workspace .gear-mark {
   color: var(--gear-brand);
@@ -95,6 +95,7 @@
 .gear-guide > div { border-top: 1px solid var(--gear-line); padding-block: 14px; }
 .gear-guide p { margin-top: 4px; font-size: 14px; color: var(--gear-muted); }
 .gear-deck { display: block; color: var(--lg-coal,#142a23); width: 100%; max-height: 170px; padding-block: 18px; overflow: visible; }
+[data-color-mode="dark"] .gear-deck { color: var(--lg-mark); }
 .gear-headline { display: grid; gap: 6px; padding: 16px 18px; background: var(--gear-soft); border-radius: 16px; }
 .gear-headline strong { font-size: clamp(18px,2vw,23px); }
 .gear-workspace .board-budget-summary { border: none; color: var(--gear-muted); font-size: 14px; padding: 0; }
@@ -203,7 +204,7 @@
   .gear-results .board-result-card h4:has(.gear-variant) { min-height: 68px; }
 }
 .street-shell .main-container .gear-workspace .btn-primary:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--lg-primary) 90%, var(--lg-on-primary));
+  background: var(--lg-primary-hover, color-mix(in srgb, var(--lg-primary) 90%, var(--lg-on-primary)));
   color: var(--lg-on-primary);
   border-color: var(--gear-brand);
 }

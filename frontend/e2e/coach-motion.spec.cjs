@@ -13,8 +13,8 @@ const answer = {
 const related = { relatedVideos: [{videoId: 2, title: '脚刹和低速控板', url: 'https://www.bilibili.com'}] }
 const ok = (route, data) => route.fulfill({ json: {code: 200, data} })
 
-for (const [width, height, theme, reduce] of [[1366,768,'light',false],[390,844,'dark',false],[320,568,'light',true]]) {
-  test(`coach shows a single pending question and respects motion preferences at ${width}px`, async ({page}, info) => {
+for (const [width, height, theme, reduce] of [[1366,768,'light',false],[1366,768,'dark',false],[390,844,'dark',false],[320,568,'light',true]]) {
+  test(`coach shows a single pending question and respects motion preferences at ${width}px (${theme})`, async ({page}, info) => {
     let pending, sends = 0, answered = false
     await page.setViewportSize({width, height})
     await page.emulateMedia({reducedMotion: reduce ? 'reduce' : 'no-preference'})
@@ -39,6 +39,18 @@ for (const [width, height, theme, reduce] of [[1366,768,'light',false],[390,844,
     await input.fill(question)
     const send = page.getByRole('button', {name:'发送问题'})
     if (width > 1000) await expect(send).toBeInViewport({ratio:1})
+    if (theme === 'dark') {
+      await expect(send).toHaveCSS('background-color', 'rgb(36, 85, 65)')
+      await expect(send).toHaveCSS('color', 'rgb(244, 244, 245)')
+      if (width > 1000) {
+        await send.hover()
+        await expect(send).toHaveCSS('background-color', 'rgb(44, 99, 76)')
+        await expect(send).toHaveCSS('color', 'rgb(244, 244, 245)')
+        await input.press('Tab')
+        await expect(send).toBeFocused()
+        await expect(send).toHaveCSS('outline-color', 'rgb(169, 213, 188)')
+      }
+    }
     await send.click()
     await expect.poll(() => sends).toBe(1)
 
@@ -49,6 +61,27 @@ for (const [width, height, theme, reduce] of [[1366,768,'light',false],[390,844,
     await expect(input).toHaveValue('')
     await expect(input).toBeDisabled()
     await expect(page.locator('.coach-studio')).not.toContainText(/草稿|开始第一段对话|没有历史会话|从下面选一个问题/)
+    if (theme === 'dark') {
+      const styles = await page.locator('.app-shell').evaluate(shell => {
+        const css = getComputedStyle(shell)
+        return [css.colorScheme, css.getPropertyValue('--lg-bg').trim()]
+      })
+      expect(styles).toEqual(['dark', '#101113'])
+      await expect(page.locator('.chat-card')).toHaveCSS('background-color', 'rgb(25, 27, 31)')
+      await expect(log.locator('.message-user .message-card')).toHaveCSS('background-color', 'rgb(39, 42, 48)')
+      await expect(waiting.locator('.coach-wait-bubble')).toHaveCSS('background-color', 'rgb(25, 27, 31)')
+      await expect(waiting.locator('.wait-deck path').first()).toHaveCSS('fill', 'rgb(150, 196, 170)')
+      await expect(page.getByRole('button', {name:'等待回复'})).toHaveCSS('background-color', 'rgb(34, 37, 42)')
+      await expect(input).toHaveCSS('background-color', 'rgb(34, 37, 42)')
+      if (width < 500) {
+        const selected = page.locator('.mobile-switch button.active')
+        await expect(selected).toHaveCSS('background-color', 'rgb(36, 85, 65)')
+        await expect(selected).toHaveCSS('color', 'rgb(244, 244, 245)')
+        await expect(selected).toHaveCSS('border-top-color', 'rgb(112, 147, 127)')
+        await expect(page.locator('.mobile-bottom-nav .has-current')).toHaveCSS('background-color', 'rgb(39, 42, 48)')
+        await expect(page.locator('.mobile-bottom-nav .has-current svg')).toHaveCSS('color', 'rgb(150, 196, 170)')
+      }
+    }
     const deck = waiting.locator('.wait-deck')
     expect(await deck.evaluate(node => getComputedStyle(node).animationName !== 'none')).toBe(!reduce)
     await page.screenshot({path: info.outputPath('waiting.png')})

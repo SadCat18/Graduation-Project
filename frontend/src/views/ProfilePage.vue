@@ -1601,7 +1601,7 @@ onBeforeUnmount(() => {
 
 .tabs button.active {
   background: var(--lg-primary, var(--primary));
-  border-color: var(--lg-primary, var(--primary));
+  border-color: var(--lg-primary-border, var(--lg-primary, var(--primary)));
   color: var(--lg-on-primary, #fff);
 }
 
@@ -1633,7 +1633,7 @@ onBeforeUnmount(() => {
 
 .activity-center-filters button.active {
   background: var(--lg-primary, var(--primary));
-  border-color: var(--lg-primary, var(--primary));
+  border-color: var(--lg-primary-border, var(--lg-primary, var(--primary)));
   color: var(--lg-on-primary, #fff);
 }
 

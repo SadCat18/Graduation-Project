@@ -753,7 +753,7 @@ onBeforeUnmount(() => {
                     <path class="wait-ground" d="M4 32h56" />
                     <path class="wait-line" d="M3 25h8m-5-4h9M52 29h8" />
                     <g class="wait-deck">
-                      <path d="M12 17q4 4 10 4h20q6 0 10-4l1 2q-4 5-11 5H22q-7 0-11-5Z" stroke-width="1.6" fill="var(--lg-primary)" />
+                      <path d="M12 17q4 4 10 4h20q6 0 10-4l1 2q-4 5-11 5H22q-7 0-11-5Z" stroke-width="1.6" fill="var(--lg-mark)" />
                       <path d="M22 24v2m20-2v2" stroke-width="2"/>
                       <circle cx="22" cy="28.5" r="2.5" stroke-width="1.8" />
                       <circle cx="42" cy="28.5" r="2.5" stroke-width="1.8" />
@@ -905,6 +905,7 @@ onBeforeUnmount(() => {
 .coach-layout .btn-primary{min-height:44px;padding:7px 14px;display:inline-flex;justify-content:center;align-items:center;gap:6px;white-space:normal;border:0;border-radius:15px;background:var(--lg-primary,#205b49);color:var(--lg-on-primary,#fff);box-shadow:none}
 .new-session-btn{width:100%;margin-top:4px}
 .coach-studio .coach-layout .btn-primary:hover:not(:disabled){background:var(--lg-coal);color:var(--lg-primary)}
+[data-color-mode="dark"] .coach-studio .coach-layout .btn-primary:hover:not(:disabled){background:var(--lg-primary-hover);color:var(--lg-on-primary)}
 .coach-layout .btn-primary:disabled{background:var(--lg-soft);color:var(--lg-muted);opacity:1}
 .coach-layout .btn-primary:disabled svg{opacity:.8}
 .coach-layout .btn-primary:focus-visible{outline-color:var(--lg-focus)}
@@ -965,6 +966,7 @@ button.coach-reference-card:hover:not(:disabled),.related-item:hover:not(:disabl
 .coach-reference-title{font-weight:620}
 .coach-wait,.coach-recovery{width:min(100%,780px);margin:0 auto 8px;font-size:14px;line-height:22px}
 .coach-wait-bubble{display:flex;align-items:center;gap:9px;width:fit-content;max-width:100%;min-height:64px;padding:10px 16px 10px 10px;border:1px solid var(--lg-border);border-radius:5px 20px 20px;background:var(--lg-glass);-webkit-backdrop-filter:var(--lg-filter);backdrop-filter:var(--lg-filter);box-shadow:inset 0 1px var(--lg-edge);font-weight:620}
+[data-color-mode="dark"] .coach-wait-bubble{background:var(--lg-surface)}
 .wait-track{display:block;flex:none;color:var(--lg-accent)}
 .wait-ground{opacity:.35;stroke-width:1.3}
 .wait-line{opacity:.65;stroke-width:1.5}
@@ -1021,6 +1023,7 @@ button.coach-reference-card:hover:not(:disabled),.related-item:hover:not(:disabl
 .related-item{display:grid;gap:2px;width:100%;min-height:44px;text-align:left;padding:7px 0;border-radius:0;border-bottom:1px solid var(--lg-border,#dce6de);overflow-wrap:anywhere}
 .related-title{font-size:14px;font-weight:650}
 .related-meta,.related-desc{font-size:13px;line-height:20px;color:var(--lg-muted,#50635c)}
+[data-color-mode="dark"] .coach-studio .mobile-switch button.active{border-color:var(--lg-primary-border)}
 .mobile-switch{display:none}
 @media(min-width:961px) and (max-width:980px){.coach-layout{height:max(480px,calc(100dvh - 294px))}}
 @media(max-width:960px){.coach-studio{padding-bottom:38px}.coach-layout{grid-template-columns:minmax(0,1fr);height:max(420px,calc(100dvh - 330px))}.mobile-switch{display:flex;gap:6px}.mobile-switch button.active{background:var(--lg-primary,#205b49);color:var(--lg-on-primary,#fff)}}
@@ -1036,7 +1039,7 @@ button.coach-reference-card:hover:not(:disabled),.related-item:hover:not(:disabl
   .coach-hero h1{font-size:25px;line-height:32px}
   .hero-text{display:none}
   .mobile-switch{gap:3px;padding:3px;border:1px solid var(--lg-border,#dce6de);border-radius:12px}
-  .coach-studio .mobile-switch button.active{background:var(--lg-primary);color:var(--lg-on-primary);border-color:transparent}
+  .coach-studio .mobile-switch button.active{background:var(--lg-primary);color:var(--lg-on-primary);border-color:var(--lg-primary-border,transparent)}
   .mobile-switch button{font-size:12px;padding:5px 7px;min-height:44px;white-space:nowrap;box-shadow:none}
   .chat-head,.chat-body,.composer{padding-left:10px;padding-right:10px}
   .avatar-chip{display:none}

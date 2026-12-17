@@ -3585,7 +3585,7 @@ onBeforeUnmount(() => {
   padding: 0 7px;
   border-radius: 999px;
   background: var(--admin-strong);
-  color: var(--admin-on-tone);
+  color: var(--admin-on-strong);
   font-size: 12px;
   font-style: normal;
   display: inline-grid;
@@ -3820,7 +3820,7 @@ onBeforeUnmount(() => {
 .bar-fill {
   height: 100%;
   border-radius: 999px;
-  background: var(--admin-strong);
+  background: var(--admin-meter);
 }
 
 .analytics-panel {

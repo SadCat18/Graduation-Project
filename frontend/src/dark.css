@@ -1,36 +1,9 @@
-/* Preserve legacy dark accents. liquid.css maps shared surfaces to the new palette. */
+/* Dark compatibility and semantic colors. The shared shell owns the neutral palette. */
 .street-shell[data-color-mode="dark"] {
   color-scheme: dark;
-  --bg: #10151d;
-  --bg-soft: #151c27;
-  --surface: #19222e;
-  --surface-muted: #202b39;
-  --line: #354356;
-  --line-strong: #56677c;
-  --text: #eef3fa;
-  --text-soft: #d2dceb;
-  --text-muted: #afbed1;
-  --primary: #29615c;
-  --primary-soft: #32736b;
-  --accent: #80d8cd;
-  --accent-lime: #b7d25a;
   --danger: #ffb1a7;
-  --success: #95e3be;
-  --glass-border: #495b71;
-  --glass-bg: #223043;
-  --glass-bg-strong: #29384b;
-  --glass-shadow: none;
-  --shadow-sm: 0 3px 12px #0003;
+  --success: #a4d7b8;
   --shadow-md: 0 14px 28px #0006;
-  --street-ink: #111825;
-  --street-tint: #26364a;
-  --theme-topbar: #151c27;
-  --theme-nav-current: #2b394c;
-  --theme-nav-current-text: #e4f1ff;
-  --theme-registration: #29615c;
-  --theme-inset: #1b2634;
-  --theme-input: #131c27;
-  --theme-tint-line: #354356;
   --theme-info-surface: #1b354c;
   --theme-info-border: #445e7a;
   --theme-info-text: #a7d9ff;
@@ -62,20 +35,17 @@
   --night-theme-error-border: var(--theme-error-border);
   --night-theme-success-surface: var(--theme-success-surface);
   --night-theme-success-border: var(--theme-success-border);
-  --night-paper-rgb: 25, 34, 46;
-  --night-muted-rgb: 32, 43, 57;
   --night-error-rgb: 61, 40, 48;
-  background: var(--bg);
 }
 .street-shell[data-color-mode="dark"] .site-footer { background: var(--bg-soft); border-color: var(--line); }
 .street-shell[data-color-mode="dark"] button:not(.btn-primary,.dot)::before { opacity: .12; }
 .street-shell[data-color-mode="dark"] :where(input:not([type="checkbox"]):not([type="radio"]), textarea, select) {
   background: var(--theme-input); color: var(--text); border-color: var(--line-strong);
 }
-.street-shell[data-color-mode="dark"] :where(input,textarea)::placeholder { color: #9bacc2; }
-.street-shell[data-color-mode="dark"] :where(input,textarea,select):disabled { background: #202a37; color: #aab8c7; }
+.street-shell[data-color-mode="dark"] :where(input,textarea)::placeholder { color: var(--lg-muted); }
+.street-shell[data-color-mode="dark"] :where(input,textarea,select):disabled { background: var(--lg-soft); color: var(--lg-muted); }
 .street-shell[data-color-mode="dark"] :where(input,textarea,select):focus { border-color: var(--accent); box-shadow: none; }
-.street-shell[data-color-mode="dark"] .main-container .btn-primary { border-color: #639486; }
+.street-shell[data-color-mode="dark"] .main-container .btn-primary { border-color: var(--lg-primary-border); }
 .street-shell[data-color-mode="dark"] :is(.tag,.status-chip,.post-tag,.post-stat) {
   color: var(--text-soft); background: var(--theme-nav-current); border-color: var(--line);
 }
@@ -93,8 +63,11 @@
 .street-shell[data-color-mode="dark"] :is(.post-card-item,.search-result-card,.entry-card,.featured-card,.bulletin-panel) { border-color: var(--line); }
 .street-shell[data-color-mode="dark"] :is(.chip-row,.sort-row) button:not(.active) { color: var(--text-soft); }
 .street-shell[data-color-mode="dark"] :is(.filter-chip,.sort-chip,.tab-button).active { background: var(--theme-nav-current); color: var(--text); border-color: var(--line-strong); }
-.street-shell[data-color-mode="dark"] :is(.message-row.mine .message-bubble,.message-user .message-bubble,.board-tabs button[aria-selected="true"]) {
-  background: #1e5754; color: #fff;
+.street-shell[data-color-mode="dark"] .message-row.mine:not(.failed) .message-bubble {
+  background: var(--lg-tone); color: var(--lg-text);
+}
+.street-shell[data-color-mode="dark"] .board-tabs button[aria-selected="true"] {
+  background: var(--lg-primary); color: var(--lg-on-primary); border-color: var(--lg-primary-border);
 }
 .street-shell[data-color-mode="dark"] :is(.message-card,.composer,.session-item.active,.quick-pill,.coach-reference-card,.hero-stat) { border-color: var(--line); }
 .street-shell[data-color-mode="dark"] :is(.coach-answer-line.is-tip,.coach-answer-line.is-step,.coach-answer-line.is-warning) {
@@ -102,5 +75,5 @@
 }
 .street-shell[data-color-mode="dark"] :is(.hero-stat strong,.hero-stat span,.coach-reference-title,.quick-pill,.message-role,.message-time) { color: var(--text-soft); }
 .street-shell[data-color-mode="dark"] :is(.board-error,.message-row.failed) { color: var(--danger); border-color: var(--theme-error-border); }
-.street-shell[data-color-mode="dark"] .coach-shell .answer-index { color: #14202c; background: #b6cde0; }
+.street-shell[data-color-mode="dark"] .coach-shell .answer-index { color: var(--lg-accent); background: var(--lg-surface); }
 .street-shell[data-color-mode="dark"] .coach-shell .avatar-chip { color: var(--accent); border-color: var(--line-strong); }

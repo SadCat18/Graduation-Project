@@ -343,6 +343,7 @@ watch(() => route.path, () => {
   color: #d8ed9c;
   padding: 9px;
 }
+[data-color-mode="dark"] .brand-icon { background: var(--lg-primary); color: var(--lg-on-primary); }
 .nav-right { justify-self: end; grid-column: -2; }
 .icon-action, .auth-btn, .account-menu :is(a,button) {
   display: inline-flex;
@@ -363,6 +364,10 @@ watch(() => route.path, () => {
 .topbar button::before { display: none; }
 .nav-right :is(button, a):is(:hover, [aria-expanded="true"], [aria-current="page"]),
 .transparency-switch[aria-pressed="true"] { background: var(--lg-tone); color: var(--lg-text); }
+[data-color-mode="dark"] .nav-right .auth-btn-primary:hover {
+  background: var(--lg-primary-hover);
+  color: var(--lg-on-primary);
+}
 .topbar :focus-visible { outline: 3px solid var(--lg-focus); outline-offset: 1px; }
 .inbox, .account { position: relative; }
 .inbox span {

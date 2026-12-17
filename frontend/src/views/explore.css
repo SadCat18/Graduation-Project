@@ -46,7 +46,7 @@
 .explore-page :is(.btn-primary,button[aria-pressed="true"]) {
   background: var(--lg-primary, var(--primary));
   color: var(--lg-on-primary,var(--theme-on-primary));
-  border-color: transparent;
+  border-color: var(--lg-primary-border, transparent);
 }
 .explore-page :is(a,button).ex-link { color: var(--ex-brand); background: none; border: none; padding: 4px 2px; font-size: 15px; font-weight: 600; }
 .explore-page a:not(.ex-button):hover, .explore-page button.ex-link:hover { text-decoration: underline; text-underline-offset: 4px; }

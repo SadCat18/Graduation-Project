@@ -3,9 +3,9 @@ import { computed, inject, ref } from 'vue'
 export function useChartPalette() {
   const mode = inject('appColorMode', ref('light'))
   return computed(() => mode.value === 'dark' ? {
-    text: '#eff5eb', muted: '#b3c6b6', grid: '#496354', surface: '#1b2722',
-    tooltip: '#dceadd', tooltipText: '#172420', onMark: '#132219',
-    series: ['#80d9bf', '#91beff', '#ffc68c', '#dbc0ff', '#cce785', '#bfd2c4']
+    text: '#f4f4f5', muted: '#bfc3ca', grid: '#4a4f59', surface: '#191b1f',
+    tooltip: '#272a30', tooltipText: '#f4f4f5', onMark: '#101113',
+    series: ['#96c4aa', '#91beff', '#ffc68c', '#dbc0ff', '#e5d290', '#bfc3ca']
   } : {
     text: '#172420', muted: '#4b6056', grid: '#ccd8cd', surface: '#fff',
     tooltip: '#17362e', tooltipText: '#eff5eb', onMark: '#fff',

@@ -1528,6 +1528,8 @@ onBeforeUnmount(() => {
   transform: none;
 }
 
+[data-color-mode="dark"] .conversation-item:is(:hover,.active) { background: var(--lg-tone); }
+[data-color-mode="dark"] .search-box:focus-within { border-color: var(--lg-accent); box-shadow: 0 0 0 3px #96c4aa22; }
 .conversation-item.active::after {
   content: '';
   position: absolute;
