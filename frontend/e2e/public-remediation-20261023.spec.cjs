@@ -35,7 +35,11 @@ async function screenshot(page,testInfo,name){await page.screenshot({path:testIn
 
 test('four groups work by keyboard and anchors; direct tabs survive refresh and history',async({page},info)=>{
  const observed=await setup(page);await page.setViewportSize({width:1165,height:850});await page.goto('/skate?tab=equipment')
- await expect(page.locator('.equipment-card')).toHaveCount(18);await expect(page.locator('.equipment-card img')).toHaveCount(0);await expect(page.locator('.equipment-card').first()).toContainText('非商品照片');await expect(page.locator('.equipment-card a').first()).toHaveText('站点首页')
+ await expect(page.locator('.equipment-card')).toHaveCount(18);await expect(page.locator('.equipment-card img')).toHaveCount(0)
+ const card=page.locator('#equipment-1')
+ await expect(card).toContainText('非商品照片')
+ await expect(card.getByRole('link',{name:'类别选购示例 1',exact:true})).toHaveAttribute('href','/skate?tab=equipment&equipmentId=1')
+ await expect(card.getByRole('link',{name:'站点首页',exact:true})).toHaveAttribute('href','https://example.invalid/')
  const nav=page.getByRole('navigation',{name:'主导航',exact:true}),learn=nav.getByRole('button',{name:'学滑板',exact:true})
  await learn.focus();await page.keyboard.press('Space');await expect(learn).toHaveAttribute('aria-expanded','true');await page.keyboard.press('Tab');await expect(nav.getByRole('link',{name:'学习路径及动作库'})).toBeFocused();await page.keyboard.press('Escape');await expect(learn).toBeFocused();await expect(learn).toHaveAttribute('aria-expanded','false')
  await learn.press('Enter');await nav.getByRole('link',{name:'训练计划',exact:true}).click();await expect(page).toHaveURL(/tab=training/);await expect(page.getByRole('tab',{name:'训练计划',exact:true})).toHaveAttribute('aria-selected','true');await page.reload();await expect(page.getByRole('tab',{name:'训练计划',exact:true})).toHaveAttribute('aria-selected','true');await page.goBack();await expect(page).toHaveURL(/tab=equipment/);await expect(page.locator('.equipment-card')).toHaveCount(18)
