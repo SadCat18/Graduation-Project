@@ -65,11 +65,13 @@ test('real studio desktop: download boundary, rendered geometry, 144→149→und
   await page.getByRole('combobox',{name:'预览视角'}).selectOption('exploded')
   await expect(stage).toHaveAttribute('data-view','exploded')
 
+  const cameraClosed=await stage.getAttribute('data-camera-pose')
   await page.getByTestId('studio-picker-open').click()
   const desktopPicker=page.getByTestId('studio-picker-dialog')
   await expect(desktopPicker).toBeVisible()
   await expect(desktopPicker.getByRole('searchbox')).toBeVisible()
   await page.waitForFunction(() => document.querySelector('.studio-stage-shell').getAnimations().every(a => a.playState !== 'running'))
+  await expect.poll(async()=>await stage.getAttribute('data-camera-pose')).not.toBe(cameraClosed)
   const cameraBefore=await stage.getAttribute('data-camera-pose')
   expect(cameraBefore).toBeTruthy()
   const variant=desktopPicker.getByRole('combobox',{name:/选择.*Stage 11 Polished Standard.*规格/})

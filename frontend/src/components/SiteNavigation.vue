@@ -164,7 +164,7 @@ onBeforeUnmount(() => {
             <AppIcon v-if="isCurrent(to)" class="destination-current" name="check" :size="16" />
           </a>
         </RouterLink>
-        <button type="button" class="close-picker" :aria-label="'关闭' + group.title + '导航'" @click="close(true)">
+        <button v-if="mobile" type="button" class="close-picker" :aria-label="'关闭' + group.title + '导航'" @click="close(true)">
           <AppIcon name="x" :size="18" />
         </button>
       </div>

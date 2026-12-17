@@ -48,6 +48,12 @@ for (const { width, mode } of [
     await expect(action).toHaveCSS('background-color', mode === 'dark' ? 'rgb(36, 85, 65)' : 'rgb(204, 231, 133)')
     await expect(more).toHaveAttribute('href', '/community')
     await expect(rows).toHaveCount(3)
+    await expect(section.locator('a svg')).toHaveCount(0)
+    await expect(section.locator('a').filter({ hasText: /[→↗]/ })).toHaveCount(0)
+    for (const name of ['选板与护具', '问 AI 滑板老师', '找同城板友', '全部快讯']) {
+      await expect(page.getByRole('link', { name, exact: true })).toHaveText(name)
+    }
+    await expect(page.getByRole('button', { name: '下一张', exact: true }).locator('svg')).toHaveCount(1)
     await expect(rows.nth(0)).toContainText('技巧交流 · 板友小桥')
     await expect(rows.nth(0)).toHaveAttribute('href', '/community/post/517?source=home')
     await expect(rows.nth(1).locator('.meta')).toHaveText('场地分享')
@@ -74,13 +80,11 @@ for (const { width, mode } of [
     const longTitle = await rows.nth(1).locator('strong').boundingBox()
     expect(longTitle.height).toBeLessThan(46)
     const board = practice.locator('.practice-board')
-    const arrow = rows.first().locator('.digest-arrow')
     await expect(board).toHaveCSS('transition-duration', '0s')
-    await expect(arrow).toHaveCSS('transition-duration', '0s')
     if (desktop) {
       await page.emulateMedia({ reducedMotion: 'no-preference' })
       await rows.first().hover()
-      await expect(arrow).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 3, 0)')
+      await expect(rows.first().locator('strong')).toHaveCSS('text-decoration-line', 'underline')
       await action.hover()
       await expect(board).not.toHaveCSS('transform', 'none')
     }
@@ -88,6 +92,7 @@ for (const { width, mode } of [
     await expect(action).toBeFocused()
     await page.keyboard.press('Tab')
     await expect(more).toBeFocused()
+    await expect(more).toHaveCSS('outline-style', 'solid')
     await more.press('Enter')
     await expect(page).toHaveURL(/\/community$/)
     expect(writes).toEqual([])

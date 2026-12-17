@@ -130,9 +130,13 @@ test('exact street bridge and wheels load on demand without moving the camera', 
     return
   }
   await expectDemoModels(stage)
+  const closedPose=await stage.getAttribute('data-camera-pose')
   await page.getByTestId('studio-picker-open').click()
   const drawer = page.getByRole('dialog',{name:'挑选配件'})
   await expect(drawer).toBeVisible()
+  // Native dialog visibility can precede the ResizeObserver-driven canvas fit.
+  // Compare the two parts against the same already resized camera.
+  await expect.poll(async()=>await stage.getAttribute('data-camera-pose')).not.toBe(closedPose)
   const pose=await stage.getAttribute('data-camera-pose')
   expect(pose).toBeTruthy()
   await tryPart(drawer,'truck',truckKey(149))
