@@ -17,7 +17,13 @@ const detail = ref(null)
 const now = ref(Date.now())
 let timer, disposed = false
 const ended = computed(() => isActivityExpired(detail.value, now.value))
-const recapLabels = { REVIEW_PLACE: '评价场地', WRITE_RECAP_POST: '写活动复盘', SHARE_MEDIA: '分享照片或视频' }
+const recapLabels = { REVIEW_PLACE: '评价场地', WRITE_RECAP_POST: '写图文回顾' }
+const editorialRecapKeys = ['WRITE_RECAP_POST', 'SHARE_MEDIA']
+const recapActions = computed(() => {
+  const actions = Array.isArray(detail.value?.postEventActions) ? detail.value.postEventActions : []
+  const recap = actions.some(action => editorialRecapKeys.includes(action?.key)) || (!actions.length && detail.value?.canReviewAfterEvent)
+  return [...actions.filter(action => action && !editorialRecapKeys.includes(action.key)), ...(recap ? [{ key: 'WRITE_RECAP_POST' }] : [])]
+})
 // Translate the stock service hints; retain organizer-specific text as supplied.
 const safetyHints = new Map([
   ['Share your live location with a trusted contact before leaving for the spot.', '出发前，可与信任的人共享实时位置。'],
@@ -178,8 +184,9 @@ function goPostEventAction(action) {
     router.push(`/places/${action.targetId}`)
     return
   }
-  if (['WRITE_RECAP_POST', 'SHARE_MEDIA'].includes(action.key)) {
-    router.push('/community/publish')
+  if (editorialRecapKeys.includes(action.key)) {
+    const fromActivity = Number.isSafeInteger(activityId.value) && activityId.value > 0 ? String(activityId.value) : undefined
+    router.push({ path: '/community/publish', query: { category: '活动讨论', fromActivity, ...((route.query.expiry === 'expired' && fromActivity) ? { eventExpiry: 'expired' } : {}) } })
     return
   }
   router.push('/community')
@@ -256,13 +263,12 @@ onBeforeUnmount(() => { disposed = true; window.clearInterval(timer) })
         </ul>
         <p v-if="detail.safetyCompanion.nightSession" class="muted">夜间活动请提前确认返程路线。</p>
       </section>
-      <section v-if="detail.canReviewAfterEvent || detail.postEventActions?.length" class="ex-panel ex-stack detail-recap">
+      <section v-if="recapActions.length" class="ex-panel ex-stack detail-recap">
         <h2>活动后续</h2>
         <div class="ex-actions">
-          <button v-for="action in detail.postEventActions || []" :key="action.key" @click="goPostEventAction(action)">
+          <button v-for="action in recapActions" :key="action.key" @click="goPostEventAction(action)">
             {{ recapLabels[action.key] || '去社区看看' }}
           </button>
-          <button v-if="!detail.postEventActions?.length" @click="goPostEventAction({key:'WRITE_RECAP_POST'})">写活动复盘</button>
         </div>
       </section>
     </div>

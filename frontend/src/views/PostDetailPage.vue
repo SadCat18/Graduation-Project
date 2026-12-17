@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
+import ContentSkeleton from '../components/ContentSkeleton.vue'
 import SocialModal from '../components/SocialModal.vue'
 import { api } from '../api'
 import { getAuthChangedEventName, getRole, getToken } from '../utils/auth'
@@ -302,7 +303,7 @@ onMounted(() => {
     <article class="card post-reading">
       <header class="post-head">
         <p v-if="post?.category" class="post-category">{{ post.category }}</p>
-        <h1>{{ post?.title || (error ? '暂时无法打开帖子' : '正在加载帖子…') }}</h1>
+        <h1>{{ post?.title || (error ? '暂时无法打开帖子' : '帖子详情') }}</h1>
         <div v-if="post" class="author-line">
           <button v-if="post.userId" class="author-link" type="button" @click="goUserProfile(post.userId)">
             <img v-if="post.authorAvatar" :src="normalizeMediaUrl(post.authorAvatar)" alt="" loading="lazy" @error="$event.target.hidden = true" />
@@ -312,7 +313,7 @@ onMounted(() => {
           <time v-if="post.createTime" class="muted" :datetime="post.createTime">{{ post.createTime.replace('T', ' ').slice(0, 16) }}</time>
         </div>
       </header>
-      <p v-if="loading && !post" class="muted" role="status">正在读取正文。</p>
+      <ContentSkeleton v-if="loading && !post" label="正在读取帖子" variant="article" :count="2" />
       <p v-if="error" class="error" role="alert">{{ error }} <button type="button" @click="loadPostDetail">重试</button></p>
 
       <template v-if="post">
@@ -339,7 +340,7 @@ onMounted(() => {
 
     <section v-if="post" class="card comments-section" aria-label="评论">
       <div class="section-head"><h2>评论区</h2></div>
-      <p v-if="commentsLoading && !comments.length" class="muted" role="status">正在读取评论…</p>
+      <ContentSkeleton v-if="commentsLoading && !comments.length" label="正在读取评论" :count="1" />
       <p v-if="commentsError" role="alert">{{ commentsError }} <button type="button" class="btn-soft" @click="loadComments">重试评论</button></p>
       <div v-if="!commentsLoading && !commentsError && !comments.length" class="empty-state">还没有评论。分享一下你的经验或问题。</div>
       <div v-for="item in comments" :key="item.commentId" class="comment-card">

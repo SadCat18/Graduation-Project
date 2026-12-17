@@ -1,6 +1,8 @@
 <script setup>
 import { computed, inject, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
+import ContentSkeleton from '../components/ContentSkeleton.vue'
+import SkateboardSketch from '../components/SkateboardSketch.vue'
 import { api } from '../api'
 import { ACTIVITY_STATUS_LABEL, normalizeActivityStatus } from '../constants/activity'
 import { isActivityExpired } from '../utils/activityExpiry'
@@ -194,7 +196,7 @@ const freshPosts = computed(() => recommendations.value.posts.filter(
   post => !featured.value.some(item => item.postId === post.postId)).slice(0, 3))
 const activities = computed(() => feeds.activities.rows.slice(0, 5))
 const freshActivities = computed(() => recommendations.value.activities.filter(
-  activity => !activities.value.some(item => item.activityId === activity.activityId)).slice(0, 2))
+  activity => !isActivityExpired(activity) && !activities.value.some(item => item.activityId === activity.activityId)).slice(0, 2))
 const venueUrl = '/activities?panel=map#city-places'
 
 function activityLabel(item) {
@@ -344,7 +346,7 @@ onBeforeUnmount(() => {
       </div>
       <div class="practice-grid">
         <div class="surface digest">
-          <p v-if="feeds.posts.state === 'loading'" role="status">正在加载社区帖子…</p>
+          <ContentSkeleton v-if="feeds.posts.state === 'loading'" label="正在加载社区帖子" />
           <p v-else-if="feeds.posts.state === 'error'" role="alert">暂时无法加载帖子。<button @click="loadFeed('posts')">重试</button></p>
           <div v-else-if="!featured.length" class="home-compact-empty">
             <p>还没有帖子。</p><RouterLink to="/community/publish">分享一次练习 ↗</RouterLink>
@@ -355,6 +357,10 @@ onBeforeUnmount(() => {
           </RouterLink>
         </div>
         <aside class="surface first-ride">
+          <div class="practice-visual" aria-hidden="true">
+            <span class="practice-wheel-trail"></span>
+            <SkateboardSketch class="practice-board" />
+          </div>
           <p class="eyebrow">01 / 初学路线</p>
           <h3>低速脚刹练习</h3>
           <p>学会低速停下，比第一次跳板更重要。</p>
@@ -375,7 +381,7 @@ onBeforeUnmount(() => {
           <RouterLink v-if="section.key === 'bulletins'" class="more-link" to="/bulletins">全部快讯 ↗</RouterLink>
         </div>
         <div class="reading-list">
-          <p v-if="feeds[section.key].state === 'loading'" role="status">{{ section.title }}加载中…</p>
+          <ContentSkeleton v-if="feeds[section.key].state === 'loading'" :label="`正在加载${section.title}`" :count="2" />
           <p v-else-if="feeds[section.key].state === 'error'" role="alert">
             {{ section.key === 'news' ? '资讯' : '快讯' }}暂时加载失败，请重试。
             <button type="button" @click="loadFeed(section.key)">重试{{ section.key === 'news' ? '资讯' : '快讯' }}</button>
@@ -401,7 +407,7 @@ onBeforeUnmount(() => {
         <h2 id="home-events-title">同城约板</h2>
         <RouterLink class="more-link" to="/activities">查看活动 ↗</RouterLink>
       </div>
-      <p v-if="feeds.activities.state === 'loading'" role="status">正在加载活动…</p>
+      <ContentSkeleton v-if="feeds.activities.state === 'loading'" label="正在加载约板活动" variant="card" :count="2" />
       <p v-else-if="feeds.activities.state === 'error'" role="alert">暂时无法加载活动。<button @click="loadFeed('activities')">重试</button></p>
       <div v-else-if="!activities.length" class="home-compact-empty">
         <p>还没有约板活动。</p><RouterLink to="/activities/publish">发起约板 ↗</RouterLink>
@@ -418,7 +424,7 @@ onBeforeUnmount(() => {
     <section aria-labelledby="site-notices">
       <div class="home-heading"><h2 id="site-notices" tabindex="-1">平台公告</h2></div>
       <div class="surface notice-list">
-        <p v-if="feeds.notices.state === 'loading'" role="status">平台公告加载中…</p>
+        <ContentSkeleton v-if="feeds.notices.state === 'loading'" label="正在加载平台公告" :count="2" />
         <p v-else-if="feeds.notices.state === 'error'" role="alert">公告加载失败。<button @click="loadFeed('notices')">重试</button></p>
         <p v-else-if="!feeds.notices.rows.length" class="muted">暂无平台公告。</p>
         <article v-for="n in feeds.notices.rows" :key="n.noticeId" class="notice-item">
@@ -658,7 +664,41 @@ onBeforeUnmount(() => {
 .digest-row strong { font-size: 16px; font-weight: 700; }
 .meta { color: var(--lg-muted); font-size: 13px; line-height: 20px; display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .digest-row .meta { margin-bottom: 3px; }
-.first-ride { background: var(--lg-tone); border-color: transparent; padding-block: 30px; }
+.first-ride {
+  background: var(--lg-tone);
+  border-color: transparent;
+  padding-block: 24px;
+}
+.practice-visual {
+  position: relative;
+  display: grid;
+  place-items: center end;
+  height: clamp(42px, 9vw, 92px);
+  margin-bottom: 4px;
+  overflow: hidden;
+  isolation: isolate;
+}
+.practice-board {
+  width: clamp(110px, 14vw, 196px);
+  margin-inline-end: 8px;
+  rotate: -9deg;
+  --sketch-line: var(--lg-accent);
+  --sketch-deck-fill: var(--lg-soft);
+  --sketch-wheel-fill: var(--lg-surface);
+  transition: transform 240ms cubic-bezier(.2,.8,.3,1);
+}
+.practice-wheel-trail {
+  position: absolute;
+  z-index: -1;
+  inset: 19% 0 6% 18%;
+  border-bottom: 2px solid var(--lg-accent);
+  border-radius: 0 0 70% 66%;
+  rotate: -9deg;
+  opacity: .25;
+}
+@media (any-hover: hover) and (prefers-reduced-motion: no-preference) {
+  .first-ride:hover .practice-board { transform: translateX(-4px) rotate(3deg); }
+}
 .first-ride h3 { margin: 18px 0 8px; }
 .first-ride p { color: var(--lg-muted); }
 .first-ride .home-pill { margin-top: 18px; }

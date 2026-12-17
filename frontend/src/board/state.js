@@ -32,7 +32,7 @@ export function reasonLabel(value, reference = false) {
 export const optionLabel = value => ({...categoryLabels,...ruleLabels,RECORDED:'已记录，待核实',VERIFIED:'已核实（需证据）',INSUFFICIENT:'资料不足',HARD:'硬性检查',ADVICE:'使用建议',REFERENCE:'参考估价',EXACT:'精确价',RANGE:'区间价',FROM:'起步价',UNKNOWN:'未知',CN:'国内',OVERSEAS:'海外',REQUIRED:'必需',OPTIONAL:'选用',NONE:'来源明确无需',ACTION:'基础动作练习',CRUISE:'日常滑行',BALANCED:'两者兼顾',ACTION_BEGINNER:'基础动作入门',CRUISE_BEGINNER:'日常滑行入门',BALANCED_BEGINNER:'综合入门',ASSEMBLY:'组装',EASY_START:'容易上手',COMFORT:'滑行舒适',VALUE:'价格实惠',UNSURE:'不确定',UNAUTHORIZED:'未获授权',AUTHORIZED:'已获授权',BOLT_NUT_PAIR:'一组螺丝与螺母',SOURCE_DEPENDENT:'按适用来源决定',PASS:'符合已知规则',INCOMPATIBLE:'明确不兼容',INSUFFICIENT_DATA:'资料不足'}[value] || value)
 export const money = cents => Number.isSafeInteger(cents) ? `¥${(cents / 100).toFixed(2)}` : '无法完整计价'
 export const isReference = evaluation => evaluation?.pricingMode === 'REFERENCE'
-export const referenceNotice = '按已采集资料估算，实际价格和库存请通过来源自行确认。'
+export const referenceNotice = '价格仅供参考，库存和到手价请向商家确认。'
 export const priceLabel = evaluation => evaluation?.totalCents == null ? (isReference(evaluation) ? '已知参考小计' : '已知小计') : (isReference(evaluation) ? '参考估价' : '总价')
 export const sourceDate = source => source.collectedAt || source.collectedDate || '未知'
 // Contract: callers supply plain JSON request/response data; undefined, dates and cyclic objects are outside this domain.

@@ -23,6 +23,7 @@ const directory = ref([]), regionError = ref(false)
 const rows = ref([]), loading = ref(false), loadError = ref(''), total = ref(0)
 const places = ref([]), placesLoading = ref(false), placesError = ref(false)
 const mapRef = ref(null), mapLoading = ref(false), mapReady = ref(false), mapError = ref(false)
+const mapEnabled = ref(false)
 const selectedActivityId = ref(null), compact = ref(false), mobilePanel = ref('list')
 const actionId = ref(null), actionText = ref(''), actionError = ref(false)
 const now = ref(Date.now())
@@ -60,9 +61,27 @@ const list = computed(() => filterActivitiesByExpiry(rows.value, applied.value.e
     return item.placeId ? String(item.placeId) === placeId :
       Boolean(place && (item.place === place || item.address?.includes(place)))
   }))
-const recommendedPlaces = computed(() => buildActivityPlaceRecommendations(
-  places.value.filter(item => venueMatches(item, applied.value, directory.value)), list.value, 8
-))
+const venueSearch = ref(''), venueLimit = ref(8)
+const areaPlaces = computed(() => {
+  const venues = places.value.filter(item => venueMatches(item, applied.value, directory.value))
+  // The recommender intentionally returns only linked venues if any match.
+  // Keep those first, but the directory must also expose quiet spots.
+  const first = buildActivityPlaceRecommendations(venues, list.value, venues.length)
+  if (first.length === venues.length) return first
+  const linked = new Set(first.map(item => item.placeId))
+  const rest = venues.filter(item => !linked.has(item.placeId))
+  return first.concat(buildActivityPlaceRecommendations(rest, [], rest.length))
+})
+const matchingPlaces = computed(() => {
+  const text = venueSearch.value.trim().toLowerCase()
+  return text ? areaPlaces.value.filter(place => [place.name, place.address]
+    .some(value => String(value || '').toLowerCase().includes(text))) : areaPlaces.value
+})
+const recommendedPlaces = computed(() => matchingPlaces.value.slice(0, venueLimit.value))
+watch(venueSearch, () => { venueLimit.value = 8 })
+function showAllCities() {
+  router.replace({ path: '/activities', query: { ...queryFor({ expiry: applied.value.expiry }), panel:'map' }, hash: '#city-places' })
+}
 const area = computed(() => [applied.value.city, applied.value.district].filter(Boolean).join(' · ') || '全国')
 const archive = computed(() => applied.value.expiry === 'expired')
 const hasFilter = computed(() => Object.keys(queryFor(applied.value)).length > 0)
@@ -108,11 +127,14 @@ async function restore() {
   lastPanel = panel
   mobilePanel.value = panel
   Object.assign(filter, value)
+  if (applied.value.city !== value.city || applied.value.district !== value.district) {
+    venueSearch.value = ''
+    venueLimit.value = 8
+  }
   applied.value = value
   if (!changed) return
   actionText.value = ''
   selectedActivityId.value = null
-  if (map && value.city) map.setCity(value.city)
   await loadData()
 }
 watch(() => route.fullPath, restore)
@@ -189,42 +211,75 @@ async function changeSign(item, join) {
     if (!disposed) await loadData()
   } finally { actionId.value = null }
 }
-function renderMarkers() {
-  if (!map || !mapApi) return
+// AMap defaults to Beijing when setCity fails or its callback arrives late.
+// Use only points in the current results; never guess coordinates from a name.
+function canLocate(item) {
+  return !!locationPoint(item) && venueMatches(item, applied.value, directory.value)
+}
+const mapActivities = computed(() => list.value.filter(canLocate))
+const mapPoints = computed(() => {
+  const activities = mapActivities.value.map(item => ({
+    key: 'activity:' + item.activityId, point: locationPoint(item), title: item.title, select: () => locate(item)
+  }))
+  const venues = areaPlaces.value.filter(place => locationPoint(place)
+    && (!applied.value.placeId || String(place.placeId) === applied.value.placeId))
+    .map(place => ({
+      key: 'venue:' + place.placeId, point: locationPoint(place), title: place.name, select: () => router.push('/places/' + place.placeId)
+    }))
+  return activities.concat(venues)
+})
+const noMapPoints = computed(() => !mapPoints.value.length && !loading.value && !placesLoading.value
+  && (mapEnabled.value || !!applied.value.city || !!applied.value.district || !!applied.value.placeId))
+function releaseMap() {
   markers.forEach(marker => marker.setMap(null))
   markers = []
-  list.value.forEach(item => {
-    const point = locationPoint(item)
-    if (!point) return
-    const marker = new mapApi.Marker({ position: point, title: item.title, map })
-    marker.on('click', () => locate(item))
-    markers.push(marker)
-  })
+  map?.destroy()
+  map = null
+  mapReady.value = false
 }
-watch(list, renderMarkers)
+function renderMarkers() {
+  if (!active || disposed || !mapApi || !mapEnabled.value || !mapRef.value) return
+  const targets = mapPoints.value
+  if (!targets.length || (compact.value && mobilePanel.value !== 'map')) {
+    releaseMap()
+    return
+  }
+  try {
+    const center = targets[0].point
+    if (!map) map = new mapApi.Map(mapRef.value, { center, zoom: 15, viewMode: '3D' })
+    markers.forEach(marker => marker.setMap(null))
+    markers = targets.map(({ point, title, select }) => {
+      const marker = new mapApi.Marker({ position: point, title, map })
+      marker.on('click', select)
+      return marker
+    })
+    if (markers.length > 1) map.setFitView(markers)
+    else map.setZoomAndCenter(15, center)
+    mapReady.value = true
+  } catch (_) {
+    releaseMap()
+    mapEnabled.value = false
+    mapError.value = true
+  }
+}
+// The expiry clock rebuilds the list every 30s. Don't undo a user's pan
+// or zoom unless visible markers, their labels, or the panel actually change.
+const markerKey = computed(() => JSON.stringify(mapPoints.value.map(({ key, point, title }) => [key, point, title])))
+watch([markerKey, compact, mobilePanel], renderMarkers, { flush: 'post' })
 async function requestMap() {
-  if (map || disposed) return
+  if (map || disposed || noMapPoints.value) return
   if (mapPromise) return mapPromise
   mapLoading.value = true
   mapError.value = false
   mapPromise = (async () => {
     try {
-      await nextTick()
-      const AMap = await loadAMap()
+      mapApi = await loadAMap()
       if (disposed || !mapRef.value) return
-      mapApi = AMap
-      map = new AMap.Map(mapRef.value, { zoom: 11, viewMode: '3D' })
-      if (applied.value.city) map.setCity(applied.value.city)
-      else if (AMap.CitySearch) new AMap.CitySearch().getLocalCity((status, result) => {
-        if (status === 'complete' && result?.city && map && !applied.value.city && !selectedActivityId.value) map.setCity(result.city)
-      })
-      mapReady.value = true
+      mapEnabled.value = true
+      await nextTick()
       renderMarkers()
     } catch (_) {
-      map?.destroy()
-      map = null
-      mapReady.value = false
-      mapError.value = true
+      if (!disposed) { mapEnabled.value = false; mapError.value = true }
     } finally { mapLoading.value = false; mapPromise = null }
   })()
   return mapPromise
@@ -238,12 +293,12 @@ async function showMobilePanel(panel, moveFocus = false) {
 }
 async function locate(item) {
   const point = locationPoint(item)
-  if (!point) return
+  if (!point || !canLocate(item)) return
   selectedActivityId.value = item.activityId
   if (compact.value && mobilePanel.value !== 'map') await showMobilePanel('map', true)
   else await nextTick()
   await requestMap()
-  if (selectedActivityId.value === item.activityId && map) map.setZoomAndCenter(15, point)
+  if (selectedActivityId.value === item.activityId && map && mapActivities.value.includes(item)) map.setZoomAndCenter(15, point)
 }
 function status(item) {
   return getActivityStatusLabel(item, now.value) || ACTIVITY_STATUS_LABEL[normalizeActivityStatus(item.activityStatus ?? item.status)] || '状态待确认'
@@ -263,6 +318,8 @@ function deactivate() {
 }
 onMounted(() => { activate(); void loadDirectory(); void loadPlaces() })
 onActivated(() => {
+  // A newly published venue review invalidates public:places.
+  if (!active && route.path === '/activities') void loadPlaces()
   if (!active && lastQuery === JSON.stringify(readFilters(route.query)) && route.path === '/activities') {
     now.value = Date.now()
     void loadData()
@@ -274,9 +331,7 @@ onBeforeUnmount(() => {
   disposed = true
   generation++
   deactivate()
-  markers.forEach(marker => marker.setMap(null))
-  map?.destroy()
-  map = null
+  releaseMap()
 })
 </script>
 
@@ -353,7 +408,7 @@ onBeforeUnmount(() => {
               <div class="ex-actions">
                 <button v-if="canSignActivity(item, now)" :disabled="!!actionId" @click="changeSign(item,true)">报名</button>
                 <button v-else-if="canCancelSignActivity(item, now)" :disabled="!!actionId" @click="changeSign(item,false)">退出报名</button>
-                <button v-if="locationPoint(item)" class="ex-link" :aria-label="`地图定位：${item.title}`" @click="locate(item)">地图定位</button>
+                <button v-if="canLocate(item)" class="ex-link" :aria-label="`地图定位：${item.title}`" @click="locate(item)">地图定位</button>
               </div>
             </div>
           </article>
@@ -366,35 +421,59 @@ onBeforeUnmount(() => {
             <h2 ref="mapHeading">活动地图</h2>
             <span class="ex-tag">{{ area }}</span>
           </div>
-          <div v-if="!mapReady" class="ex-map-idle">
-            <AppIcon name="map" :size="35" />
-            <p v-if="mapError" role="alert">地图暂不可用，仍可查看活动和场地地址。</p>
-            <p v-else-if="mapLoading" role="status">地图加载中…</p>
-            <p v-else>有坐标的集合点会标在地图上。</p>
-            <button :disabled="mapLoading" @click="requestMap">{{ mapError ? '重试地图' : '加载地图' }}</button>
+          <p v-if="noMapPoints" class="muted map-unavailable">
+            <AppIcon name="location" />
+            <span>{{ area }}暂无可标注的集合点。{{ areaPlaces.length ? '请按下方场地地址查找。' : '可换个地区查看。' }}</span>
+          </p>
+          <div v-show="!noMapPoints" class="map-stage">
+            <div v-if="!mapReady" class="ex-map-idle">
+              <AppIcon name="map" :size="32" :class="{ 'venue-pulse': mapLoading }" />
+              <p v-if="mapError" role="alert">地图暂不可用，仍可查看下方场地地址。</p>
+              <p v-else-if="mapLoading" role="status">地图加载中…</p>
+              <p v-else class="muted">地图显示活动集合点，场地地址见下方。</p>
+              <button :disabled="mapLoading" @click="requestMap">{{ mapError ? '重试地图' : '加载地图' }}</button>
+            </div>
+            <div v-show="mapEnabled && mapPoints.length" ref="mapRef" class="ex-map" :class="{ 'map-starting': !mapReady }"></div>
           </div>
-          <div v-show="mapReady || mapLoading" ref="mapRef" class="ex-map"></div>
           <div v-if="mapReady" class="ex-pins ex-actions">
-            <button v-for="item in list.filter(locationPoint)" :key="item.activityId"
+            <button v-for="item in mapActivities" :key="item.activityId"
               :aria-pressed="selectedActivityId === item.activityId" @click="locate(item)">{{ item.title }}</button>
-            <span v-if="!list.some(locationPoint)" class="muted">当前筛选没有带坐标的活动。</span>
+            <span v-if="!mapActivities.length" class="muted">地图上显示的是场地，暂无可标注的活动集合点。</span>
           </div>
         </div>
-        <section id="city-places" class="ex-panel ex-stack">
+        <section id="city-places" class="ex-panel venue-directory" aria-labelledby="directory-heading">
           <div class="ex-row">
-            <h2>{{ area }}场地</h2>
-            <button v-if="applied.city || applied.district" class="ex-link" @click="applyFilter({...readFilters(),expiry:applied.expiry})">看全国</button>
+            <h2 id="directory-heading">{{ area }}场地</h2>
+            <button v-if="applied.city || applied.district" class="ex-link" @click="showAllCities">看全国</button>
           </div>
-          <p v-if="placesLoading" role="status">场地加载中…</p>
+          <div v-if="placesLoading && !places.length" class="venue-skeleton venue-pulse" role="status" aria-label="场地加载中">
+            <span v-for="n in 3" :key="n"></span>
+          </div>
           <p v-else-if="placesError" role="alert">场地暂不可用。<button @click="loadPlaces">重试场地</button></p>
-          <p v-else-if="!recommendedPlaces.length" class="muted">暂无可确认的{{ area }}场地，试试其他地区。</p>
-          <article v-for="p in recommendedPlaces" :key="p.placeId" class="ex-place-row">
-            <h3><RouterLink :to="`/places/${p.placeId}`">{{ p.name }} ↗</RouterLink></h3>
-            <p class="muted">{{ p.address || '地址待确认' }}</p>
-            <p v-if="localReviewSummary(p)?.count">{{ reviewScoreText(p) }} 分 · {{ localReviewSummary(p).count }} 条本站评价</p>
-            <p v-else class="muted">{{ reviewScoreText(p) }}</p>
-            <button v-if="p.hasActivityLink" class="ex-link" @click="applyFilter({placeId:String(p.placeId),place:p.name,keyword:''})">看 {{ p.relatedCount }} 场相关活动</button>
-          </article>
+          <p v-else-if="!areaPlaces.length" class="muted">暂无可确认的{{ area }}场地，试试其他地区。</p>
+          <template v-else>
+            <label v-if="areaPlaces.length > 1 || venueSearch" class="venue-search">
+              <AppIcon name="search" />
+              <input type="search" v-model="venueSearch" aria-label="搜索场地名称或地址" placeholder="搜场地名称或地址" maxlength="100" />
+            </label>
+            <p v-if="!matchingPlaces.length" class="muted" role="status">
+              没找到匹配的场地。<button class="ex-link" @click="venueSearch = ''">清除搜索</button>
+            </p>
+            <article v-for="p in recommendedPlaces" :key="p.placeId" class="ex-place-row">
+              <div class="venue-icon" :class="{ 'has-meetup':p.hasActivityLink }">
+                <AppIcon :name="p.hasActivityLink ? 'activity' : 'location'" :size="21" />
+              </div>
+              <div>
+                <h3><RouterLink :to="'/places/' + p.placeId">{{ p.name }}</RouterLink></h3>
+                <p class="muted">{{ p.address || '地址待确认' }}</p>
+                <p v-if="localReviewSummary(p)?.count" class="venue-score">★ {{ reviewScoreText(p) }} 分 · {{ localReviewSummary(p).count }} 条本站评价</p>
+                <p v-else class="muted">{{ reviewScoreText(p) }}</p>
+                <button v-if="p.hasActivityLink" class="ex-link" @click="applyFilter({placeId:String(p.placeId),place:p.name,keyword:''})">看 {{ p.relatedCount }} 场相关活动</button>
+              </div>
+              <AppIcon name="arrow-right" class="venue-arrow" />
+            </article>
+            <button v-if="matchingPlaces.length > venueLimit" class="more-venues" @click="venueLimit += 8">查看更多场地（还有 {{ matchingPlaces.length - venueLimit }} 处）</button>
+          </template>
         </section>
       </aside>
     </div>
@@ -421,11 +500,44 @@ onBeforeUnmount(() => {
   gap: 10px;
   align-items: end;
 }
-.ex-listing, .ex-place-row { border-top: 1px solid var(--ex-line); padding-top: 14px; }
+.ex-listing { border-top: 1px solid var(--ex-line); padding-top: 14px; }
 .ex-listing { display: grid; gap: 6px; }
 .ex-listing.is-located { border-color: var(--ex-brand); }
 .ex-listing p { font-size: 15px; }
-.ex-place-row p { margin-top: 5px; }
+.venue-directory { display: grid; grid-template-columns: minmax(0,1fr); gap: 12px; }
+.venue-directory .venue-search { position: relative; color: var(--ex-muted); }
+.venue-search svg { position: absolute; left: 13px; top: 14px; pointer-events: none; }
+.venue-search input { padding-left: 40px; }
+.ex-place-row {
+  position: relative; display: grid; align-items: start;
+  grid-template-columns: auto minmax(0,1fr) auto; gap: 12px;
+  padding-top: 14px; border-top: 1px solid var(--ex-line);
+}
+.ex-place-row h3 { font-size: 17px; margin: 0 0 5px; }
+.ex-place-row h3 a { color: var(--ex-ink); }
+.ex-place-row h3 a::after { content: ''; position: absolute; inset: 0; }
+.ex-place-row button { position: relative; }
+.ex-place-row:hover h3 a, .ex-place-row:focus-within h3 a { color: var(--ex-brand); }
+.ex-place-row p + p { margin-top: 3px; font-size: 13px; }
+.venue-icon { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 13px; color: var(--ex-brand); background: var(--lg-tone); }
+.venue-icon.has-meetup { color: var(--lg-on-primary); background: var(--lg-primary); }
+.venue-score, .venue-arrow { color: var(--ex-brand); }
+.venue-arrow { align-self: center; }
+.venue-skeleton { display: grid; gap: 12px; }
+.venue-skeleton span { height: 76px; border-radius: 14px; background: var(--ex-soft); }
+@media (prefers-reduced-motion: no-preference) {
+  .venue-pulse { animation: venue-pulse 1.2s ease-in-out infinite alternate; }
+}
+@keyframes venue-pulse { to { opacity: .5; } }
+.map-unavailable { display: flex; align-items: center; gap: 8px; }
+.map-unavailable svg { flex: none; }
+.map-stage { display: grid; grid-template-columns: minmax(0,1fr); }
+.map-stage > div { grid-area: 1 / 1; }
+.map-stage .map-starting { visibility: hidden; }
+@media (max-width: 380px) {
+  .ex-place-row { gap: 8px; }
+  .venue-icon { width: 32px; height: 32px; border-radius: 10px; }
+}
 .map-card { display: grid; gap: 14px; }
 .ex-map-idle {
   display: grid;

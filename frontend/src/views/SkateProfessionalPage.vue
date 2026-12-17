@@ -3,6 +3,8 @@ import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import EquipmentTypeArt from '../components/EquipmentTypeArt.vue'
 import AppIcon from '../components/AppIcon.vue'
+import SkateboardSketch from '../components/SkateboardSketch.vue'
+import ContentSkeleton from '../components/ContentSkeleton.vue'
 import { api } from '../api'
 import { usePublicCategories } from '../utils/publicCategories'
 import { sourceLinkLabel } from '../utils/publicDisplay'
@@ -73,9 +75,12 @@ async function uploadPracticeFile(file) {
 }
 function validMinutes(value) { return Number.isInteger(value) && value >= 1 && value <= 600 }
 function selectStage(key) {
-  if (key === route.query.stage) return
+  resetTrickFilters()
+  if (key === route.query.stage && route.query.trickId === undefined) return
+  const query = { ...route.query, tab: 'tricks', stage: key }
+  delete query.trickId
   changeOrigin = 'stage'
-  return router.replace({path:'/skate', query:{...route.query, tab:'tricks', stage:key}})
+  return router.replace({ path: '/skate', query })
 }
 function focusTrick() {
   focusContent(trickHeading.value)
@@ -84,7 +89,8 @@ const routeNotice = ref('')
 const trickHistoryLoading = ref(false), trickHistoryError = ref('')
 let routeSequence = 0, trickHistorySequence = 0
 const checkinDrafts = new Map()
-const loading = ref(false)
+const pendingModules = reactive(new Map())
+const loading = computed(() => pendingModules.has(activeTab.value))
 const actionLoading = ref(false)
 const error = ref('')
 const success = ref('')
@@ -103,6 +109,12 @@ const { options: equipmentCategories, loading: categoriesLoading, error: categor
 const planLoading = ref(false), planError = ref(''), requestedPlan = ref(null)
 let planSequence = 0
 const coverage = computed(() => selectedPlanDetail.value?.scheduleCoverage)
+const viewedPlans = reactive(new Map())
+function planPreviewLabel(plan) {
+  if (currentTraining.value?.userPlan?.planId === plan.planId) return '进行中'
+  if (!viewedPlans.has(plan.planId)) return '查看安排'
+  return viewedPlans.get(plan.planId) ? '可加入' : '仅供预览'
+}
 const selectedPlanInProgress = computed(() => !!selectedPlanDetail.value?.plan &&
   currentTraining.value?.userPlan?.planId === selectedPlanDetail.value.plan.planId)
 const videos = ref([])
@@ -183,7 +195,15 @@ watch(() => [currentTraining.value?.userPlan?.userPlanId, todayTask.value?.taskI
 })
 const isLoggedIn = computed(() => !!getToken())
 const learningStages = computed(() => buildLearningStages())
-const currentStage = computed(() => learningStages.value.find(stage => stage.key === route.query.stage) || learningStages.value[0])
+const requestedStage = computed(() => learningStages.value.find(stage => stage.key === route.query.stage))
+const currentStage = computed(() => {
+  const id = positiveId(route.query.trickId)
+  return (id && learningStages.value.find(stage => stage.tricks.some(trick => trick.trickId === id)))
+    || requestedStage.value || learningStages.value[0]
+})
+const stageExercise = computed(() => currentStage.value.tricks.find(item => item.trickId === selectedTrickId.value)
+  || currentStage.value.tricks[0])
+const otherStageTricks = computed(() => currentStage.value.tricks.filter(item => item !== stageExercise.value))
 const shownTricks = computed(() => {
   const text = trickFilter.value.trim().toLowerCase()
   return tricks.value.filter(item => (!trickLevel.value || String(item.difficultyLevel) === trickLevel.value)
@@ -191,9 +211,26 @@ const shownTricks = computed(() => {
       || trickChineseName(item.trickName).toLowerCase().includes(text)
       || String(item.category || '').toLowerCase().includes(text)))
 })
+const recordOutsideFilter = computed(() => !!selectedTrick.value
+  && !shownTricks.value.some(item => item.trickId === selectedTrickId.value))
+function revealSelectedTrick() {
+  const list = document.querySelector('#skate-panel-tricks .trick-scroll')
+  const button = list?.querySelector('[aria-pressed="true"]')
+  if (!button) return
+  const outer = list.getBoundingClientRect(), row = button.getBoundingClientRect()
+  if (row.top < outer.top || row.bottom > outer.bottom) {
+    list.scrollTop += row.top - outer.top - (outer.height - row.height) / 2
+  }
+}
+function resetTrickFilters() {
+  trickFilter.value = ''; trickLevel.value = ''
+  nextTick(revealSelectedTrick)
+}
 const visibleTraining = computed(() => activeTab.value === 'training' && currentTraining.value?.userPlan)
 const historicalEvents = computed(() => events.value.length > 0 && events.value.every(item => eventStatus(item) === 'ENDED'))
 const loginLink = computed(() => ({ path:'/login', query:{ returnTo:route.fullPath } }))
+const hasStoreHomepage = computed(() => equipments.value.some(({ equipment }) =>
+  safeSource(equipment.buyUrl) && sourceLinkLabel(equipment.buyUrl) === '站点首页'))
 const equipmentHeading = computed(() => equipmentFilter.category || equipmentFilter.suitableLevel ? '当前筛选没有装备' : '暂无装备资料')
 
 function splitTrickName(name) {
@@ -230,46 +267,35 @@ function requireLogin() {
   return false
 }
 
-async function loadAll() {
-  loading.value = true
-  error.value = ''
-  try {
-    await Promise.all([loadTricks(), loadVideos(), loadCurrentTraining()])
-    loadedModules.tricks = true
-  } catch (e) {
-    error.value = e?.message || '滑板专业模块加载失败'
-  } finally {
-    loading.value = false
-  }
-}
-
 async function activateTab(tabKey) {
   if (!tabs.some(tab => tab.key === tabKey)) return
+  if (activeTab.value !== tabKey) error.value = ''
   activeTab.value = tabKey
   if (loadedModules[tabKey]) return
-
+  // The four panels are independent. Share a pending request when returning
+  // to a panel, without keeping equipment or events waiting on lesson APIs.
+  if (pendingModules.has(tabKey)) return pendingModules.get(tabKey)
   const loaders = {
-    training: loadPlans,
+    tricks: () => Promise.all([loadTricks(), loadVideos()]),
+    training: () => Promise.all([loadPlans(), loadCurrentTraining()]),
     events: loadEvents,
     equipment: () => Promise.all([loadEquipments(), loadCategories()])
   }
-  const loader = loaders[tabKey]
-  if (!loader) return
-
-  loading.value = true
   error.value = ''
-  try {
-    await loader()
-    loadedModules[tabKey] = true
-  } catch (e) {
-    error.value = e?.message || '模块加载失败，请稍后重试'
-  } finally {
-    loading.value = false
-  }
+  const pending = loaders[tabKey]()
+    .then(() => { loadedModules[tabKey] = true })
+    .catch(() => {
+      if (tabKey === activeTab.value) error.value = '暂时无法读取' + tabs.find(tab => tab.key === tabKey).label + '。'
+    })
+    .finally(() => pendingModules.delete(tabKey))
+  pendingModules.set(tabKey, pending)
+  return pending
 }
 
 async function loadTricks() {
-  tricks.value = await api.skateTricks()
+  const rows = await api.skateTricks()
+  if (!Array.isArray(rows)) throw new Error('动作库未能加载')
+  tricks.value = rows
 }
 
 async function loadTrickHistory(trickId) {
@@ -291,6 +317,7 @@ async function loadTrickHistory(trickId) {
 }
 
 function chooseTrick(trickId, inline = false) {
+  if (!inline) resetTrickFilters()
   changeOrigin = inline ? 'inline' : 'detail'
   if (String(route.query.trickId || '') === String(trickId)) { if (!inline) focusTrick(); changeOrigin = ''; return }
   return router.push({ path: '/skate', query: { ...route.query, tab: 'tricks', trickId: String(trickId) } })
@@ -321,23 +348,36 @@ async function syncSkateRoute() {
   routeNotice.value = ''
   await activateTab(tab)
   if (sequence !== routeSequence || route.path !== '/skate') return
-  if (tab === 'tricks' && loadedModules.tricks) {
+  if (!loadedModules[tab]) return
+  if (tab === 'tricks') {
     const requested = route.query.trickId
     const id = positiveId(requested)
-    const selected = requested == null ? (selectedTrickId.value || tricks.value[0]?.trickId || null)
-      : (tricks.value.find(t => t.trickId === id)?.trickId ?? null)
-    if (requested != null && !selected) routeNotice.value = '找不到这个动作，请在动作列表中重新选择。'
-    applySelectedTrick(selected)
+    // An explicit action wins. A stage-only link must never fall back to
+    // another exercise (e.g. the first Ollie in the unfiltered catalogue).
+    const selected = requested !== undefined ? tricks.value.find(t => t.trickId === id)?.trickId
+      : requestedStage.value ? requestedStage.value.tricks[0]?.trickId
+        : selectedTrickId.value || currentStage.value.tricks[0]?.trickId
+    if (requested !== undefined && !selected) routeNotice.value = '找不到这个动作，请在动作列表中重新选择。'
+    applySelectedTrick(selected ?? null)
   }
-  if (tab === 'training' && route.query.planId != null) {
-    const id = positiveId(route.query.planId)
+  if (tab === 'training') {
+    // List entries do not include schedule coverage. Don't recommend the
+    // first arbitrary plan or fetch every detail to guess which is open.
+    const explicit = route.query.planId !== undefined
+    const id = explicit ? positiveId(route.query.planId) : currentTraining.value?.userPlan?.planId
     const plan = plans.value.find(p => p.planId === id)
-    if (plan && selectedPlanDetail.value?.plan?.planId !== id) await showPlan(plan)
-    if (sequence !== routeSequence || route.path !== '/skate') return
-    if (!plan) routeNotice.value = '该训练计划不可用。'
+      || (!explicit && plans.value.length === 1 ? plans.value[0] : null)
+    if (!plan && explicit) {
+      ++planSequence
+      requestedPlan.value = null; selectedPlanDetail.value = null; planLoading.value = false; planError.value = ''
+      routeNotice.value = '该训练计划不可用。'
+    } else if (plan && selectedPlanDetail.value?.plan?.planId !== plan.planId) {
+      await showPlan(plan)
+    }
   }
   await nextTick()
   if (sequence !== routeSequence || route.path !== '/skate') return
+  if (tab === 'tricks' && origin !== 'inline') revealSelectedTrick()
   const taskId = positiveId(route.query.taskId)
   const equipmentId = positiveId(route.query.equipmentId)
   const detail = tab === 'tricks' && route.query.trickId && selectedTrickId.value && origin !== 'stage' ? trickHeading.value
@@ -348,7 +388,7 @@ async function syncSkateRoute() {
 }
 
 async function submitCheckin() {
-  if (actionLoading.value || !requireLogin() || !selectedTrickId.value || !validMinutes(checkinForm.practiceMinutes)) return
+  if (actionLoading.value || recordOutsideFilter.value || !selectedTrickId.value || !requireLogin() || !validMinutes(checkinForm.practiceMinutes)) return
   actionLoading.value = true
   error.value = ''
   try {
@@ -381,10 +421,9 @@ async function submitCheckin() {
 }
 
 async function loadPlans() {
-  plans.value = await api.skateTrainingPlans()
-  if (!selectedPlanDetail.value && plans.value.length) {
-    await showPlan(plans.value.find(item => item.planId === positiveId(route.query.planId)) || plans.value[0])
-  }
+  const rows = await api.skateTrainingPlans()
+  if (!Array.isArray(rows)) throw new Error('训练计划未能加载')
+  plans.value = rows
 }
 
 async function showPlan(plan) {
@@ -392,8 +431,11 @@ async function showPlan(plan) {
   requestedPlan.value = plan; selectedPlanDetail.value = null; planLoading.value = true; planError.value = ''
   try {
     const detail = await api.skateTrainingPlanDetail(plan.planId)
-    if (!detail?.plan || !Array.isArray(detail.tasks)) throw new Error('训练资料格式不可用')
-    if (sequence === planSequence) selectedPlanDetail.value = detail
+    if (detail?.plan?.planId !== plan.planId || !Array.isArray(detail.tasks)) throw new Error('未能读取这份训练安排')
+    if (sequence === planSequence) {
+      selectedPlanDetail.value = detail
+      viewedPlans.set(plan.planId, detail.scheduleCoverage?.complete === true)
+    }
   } catch (e) { if (sequence === planSequence) planError.value = e?.message || '训练详情加载失败' }
   finally { if (sequence === planSequence) planLoading.value = false }
 }
@@ -488,7 +530,10 @@ async function loadEvents() {
 function resetEvents() { Object.assign(eventFilter, {city:'', eventType:'', status:''}); loadEvents() }
 function resetEquipment() { Object.assign(equipmentFilter, {category:'', suitableLevel:''}); loadEquipments() }
 function eventStatus(item) { return item.effectiveStatus || item.event.status }
-function selectPlan(plan) { return router.push({ path:'/skate', query:{tab:'training', planId:String(plan.planId)} }) }
+function selectPlan(plan) {
+  if (window.innerWidth <= 850) focusContent(document.getElementById('plan-preview'))
+  return router.push({ path:'/skate', query:{tab:'training', planId:String(plan.planId)} })
+}
 
 async function signupEvent(item) {
   if (actionLoading.value || !requireLogin()) return
@@ -551,7 +596,8 @@ async function loadEquipments() {
 
 async function loadVideos() {
   try {
-    videos.value = await api.videos()
+    const rows = await api.videos()
+    videos.value = Array.isArray(rows) ? rows : []
   } catch (_) {
     videos.value = []
   }
@@ -627,7 +673,12 @@ function statusLabel(status) {
 }
 
 watch(() => [route.path, route.query.tab, route.query.trickId, route.query.planId, route.query.taskId, route.query.equipmentId, route.query.stage], syncSkateRoute)
-onMounted(async () => { await loadAll(); await syncSkateRoute() })
+onMounted(() => {
+  if (activeTab.value === 'tricks' && requestedStage.value && route.query.trickId === undefined) {
+    focusContent(document.querySelector('#skate-panel-tricks .module-heading'))
+  }
+  void syncSkateRoute()
+})
 </script>
 
 <template>
@@ -640,7 +691,7 @@ onMounted(async () => { await loadAll(); await syncSkateRoute() })
       </div>
       <RouterLink to="/training-guidance" class="btn-soft hero-link">我的训练</RouterLink>
     </header>
-    <div ref="navRef" class="tab-strip" role="tablist" aria-label="滑板学习与资料" @keydown="onTabsKey">
+    <div ref="navRef" class="tab-strip lg-glass" role="tablist" aria-label="滑板学习与资料" @keydown="onTabsKey">
       <button v-for="tab in tabs" :id="'skate-tab-' + tab.key" :key="tab.key" type="button"
         :class="['tab-button', { active: activeTab === tab.key }]" :aria-selected="activeTab === tab.key"
         :tabindex="activeTab === tab.key ? 0 : -1" :aria-controls="'skate-panel-' + tab.key" role="tab" @click="navigateTab(tab.key)">
@@ -648,14 +699,17 @@ onMounted(async () => { await loadAll(); await syncSkateRoute() })
       </button>
     </div>
 
-    <p v-if="error" class="error" role="alert">{{ error }}</p>
+    <p v-if="error" class="error" role="alert">{{ error }}
+      <button v-if="!loadedModules[activeTab]" type="button" @click="syncSkateRoute">重试</button>
+    </p>
     <p v-if="success" class="success" role="status">{{ success }}</p>
-    <p v-if="loading" class="muted">正在加载滑板专业模块...</p>
 
     <div v-for="tab in tabs" :key="'panel-' + tab.key" :id="'skate-panel-' + tab.key" :hidden="activeTab !== tab.key" role="tabpanel"
       :aria-labelledby="'skate-tab-' + tab.key" class="skate-tab-panel">
     <template v-if="activeTab === tab.key">
     <h2 class="module-heading">{{ tab.key === 'tricks' ? '学习路径' : tab.label }}</h2>
+    <ContentSkeleton v-if="loading" :label="'正在加载' + tab.label" :variant="tab.key === 'equipment' || tab.key === 'events' ? 'card' : 'article'" />
+    <template v-else-if="loadedModules[tab.key]">
     <p v-if="routeNotice" role="status" class="muted">{{ routeNotice }}</p>
 
     <section v-if="activeTab === 'tricks'" class="learning-path-panel" aria-label="学习路径">
@@ -664,39 +718,44 @@ onMounted(async () => { await loadAll(); await syncSkateRoute() })
           <option v-for="stage in learningStages" :key="stage.key" :value="stage.key">{{ stage.order }}. {{ stage.label }}</option>
         </select>
       </label>
-      <nav class="learning-rail" aria-label="学习阶段">
+      <nav class="learning-rail lg-glass" aria-label="学习阶段">
         <button v-for="stage in learningStages" :key="stage.key" type="button" :aria-current="currentStage.key === stage.key ? 'step' : undefined" @click="selectStage(stage.key)">
           <span>0{{ stage.order }}</span><strong>{{ stage.navLabel || stage.label }}</strong>
         </button>
       </nav>
-      <article class="lesson-preview">
-        <p class="eyebrow">第 {{ currentStage.order }} / {{ learningStages.length }} 阶段</p>
-        <h3>{{ currentStage.label }}</h3>
+      <article :key="currentStage.key" class="lesson-preview">
+        <div class="lesson-title">
+          <div>
+            <p class="eyebrow">第 {{ currentStage.order }} / {{ learningStages.length }} 阶段</p>
+            <h3>{{ currentStage.label }}</h3>
+          </div>
+          <SkateboardSketch class="lesson-board" />
+        </div>
         <p>{{ currentStage.task }}</p>
         <div class="stage-actions">
-          <a class="btn-primary" :href="currentStage.tricks[0] ? '#action-record' : '/training-guidance'"
-            @click.prevent="currentStage.tricks[0] ? chooseTrick(currentStage.tricks[0].trickId) : router.push('/training-guidance')">{{ currentStage.tricks.length ? '开始记录这项练习' : '建立训练计划' }}</a>
+          <a v-if="stageExercise" class="btn-primary" href="#action-record" @click.prevent="chooseTrick(stageExercise.trickId)">记录{{ trickChineseName(stageExercise.trickName) || stageExercise.trickName }}</a>
+          <RouterLink v-else class="btn-primary" to="/training-guidance">建立训练计划</RouterLink>
           <button type="button" class="stage-coach" @click="askCoachForStage(currentStage)">向 AI 提问</button>
         </div>
         <details v-if="currentStage.guide.length" :key="currentStage.key" class="stage-notes">
           <summary>练习要点（{{ currentStage.guide.length }} 条）</summary>
           <ol class="stage-steps"><li v-for="point in currentStage.guide" :key="point">{{ point }}</li></ol>
         </details>
-        <nav v-if="currentStage.videos.length || currentStage.tricks.length" class="stage-links" aria-label="本阶段课程和动作">
-          <button v-for="video in currentStage.videos" :key="'video-' + video.videoId" type="button" class="btn-soft" @click="openStageVideo(video, currentStage)">{{ lessonMedia(video.url).direct || lessonMedia(video.url).external ? '看课' : '读课程' }} · {{ video.title }}</button>
-          <button v-for="trick in currentStage.tricks" :key="'trick-' + trick.trickId" type="button" class="btn-soft" @click="chooseTrick(trick.trickId)">{{ trick.trickName }}</button>
+        <nav v-if="currentStage.videos.length || otherStageTricks.length" class="stage-links" aria-label="本阶段课程和动作">
+          <button v-for="video in currentStage.videos" :key="'video-' + video.videoId" type="button" class="btn-soft" @click="openStageVideo(video, currentStage)">{{ lessonMedia(video.url).direct || lessonMedia(video.url).external ? '视频课' : '文字课' }} · {{ video.title }}</button>
+          <button v-for="trick in otherStageTricks" :key="'trick-' + trick.trickId" type="button" class="btn-soft" @click="chooseTrick(trick.trickId)">{{ trick.trickName }}</button>
         </nav>
       </article>
     </section>
     <section v-if="activeTab === 'tricks'" class="module-grid action-workbench" aria-label="动作库">
       <aside class="module-list" aria-label="动作列表">
-        <h3 class="action-list-title">动作库 <span>{{ shownTricks.length }} 项</span></h3>
+        <h3 class="action-list-title">动作库 <span aria-live="polite">{{ shownTricks.length }} 项</span></h3>
         <div class="trick-filters">
           <label>查找动作<input v-model="trickFilter" type="search" placeholder="名称或分类" /></label>
           <label>难度<select v-model="trickLevel"><option value="">所有难度</option><option v-for="level in [1,2,3,4]" :key="level" :value="String(level)">Lv.{{ level }}</option></select></label>
         </div>
         <div class="trick-scroll">
-        <p v-if="!shownTricks.length && !loading" class="muted">没有找到匹配的动作。</p>
+        <p v-if="!shownTricks.length" class="muted">{{ tricks.length ? '没有找到匹配的动作。' : '动作库还没有内容。' }}</p>
         <button
           v-for="trick in shownTricks"
           :key="trick.trickId"
@@ -711,17 +770,24 @@ onMounted(async () => { await loadAll(); await syncSkateRoute() })
           <em>{{ trick.category }} · Lv.{{ trick.difficultyLevel }}</em>
         </button>
         </div>
+        <button v-if="trickFilter || trickLevel" type="button" class="btn-soft reset-tricks" @click="resetTrickFilters">清除筛选</button>
       </aside>
 
       <article class="module-panel action-detail">
         <h2 id="action-record" :ref="element => { if (element) trickHeading = element }">
-          {{ trickEnglishName(selectedTrick?.trickName) || '选择一个动作' }}
-          <small v-if="selectedTrick && trickChineseName(selectedTrick.trickName)" class="trick-heading-cn">{{ trickChineseName(selectedTrick.trickName) }}</small>
+          {{ recordOutsideFilter ? '选择匹配的动作' : trickEnglishName(selectedTrick?.trickName) || '选择一个动作' }}
+          <small v-if="!recordOutsideFilter && selectedTrick && trickChineseName(selectedTrick.trickName)" class="trick-heading-cn">{{ trickChineseName(selectedTrick.trickName) }}</small>
         </h2>
-        <p class="lesson-description">{{ selectedTrick?.description || '从左侧动作列表开始记录你的练习。' }}</p>
+        <p v-if="recordOutsideFilter" role="status" class="lesson-description">「{{ selectedTrick.trickName }}」不在筛选结果中。清除筛选后可继续记录。</p>
+        <template v-else>
+        <p v-if="!selectedTrick || selectedTrick.description" class="lesson-description">{{ selectedTrick?.description || '从动作库中选择要练习的动作。' }}</p>
         <img v-if="selectedTrick?.coverUrl && !trickCoverFailed" class="panel-image" :src="selectedTrick.coverUrl" alt="" loading="lazy" decoding="async" @error="trickCoverFailed = true">
-        <div class="record-head"><h4>记录练习</h4><RouterLink v-if="!isLoggedIn" class="btn-primary" :to="loginLink">登录后打卡</RouterLink></div>
-        <p v-if="!isLoggedIn" role="note">提交动作打卡需要登录，填写前请先登录；本页不会自动保存输入。</p>
+        <div v-if="!isLoggedIn" class="record-head">
+          <p role="note" class="muted">打卡前请先登录，离开页面不会保留草稿。</p>
+          <RouterLink class="btn-primary" :to="loginLink">登录后打卡</RouterLink>
+        </div>
+        <template v-else-if="selectedTrickId">
+        <div class="record-head"><h4>记录练习</h4></div>
         <form class="record-form" @submit.prevent="submitCheckin"><fieldset :disabled="!isLoggedIn || !selectedTrickId || actionLoading">
         <div class="form-grid">
           <label>练习时长（分钟）
@@ -755,8 +821,7 @@ onMounted(async () => { await loadAll(); await syncSkateRoute() })
 
         <div class="history-block">
           <h3>历史练习记录</h3>
-          <p v-if="!isLoggedIn" class="muted">登录后可查看自己的动作历史。</p>
-          <p v-else-if="trickHistoryLoading" role="status" class="muted">打卡记录加载中…</p>
+          <ContentSkeleton v-if="trickHistoryLoading" label="正在加载打卡记录" :count="1" />
           <p v-else-if="trickHistoryError" role="alert">{{ trickHistoryError }} <button type="button" @click="loadTrickHistory(selectedTrickId)">重试</button></p>
           <p v-else-if="!trickHistory.length" class="muted">还没有这个动作的打卡记录。</p>
           <div v-for="item in trickHistory.slice(0, 4)" :key="item.checkinId" class="timeline-item">
@@ -765,11 +830,13 @@ onMounted(async () => { await loadAll(); await syncSkateRoute() })
             <p>{{ item.content || '没有填写心得' }}</p>
           </div>
         </div>
+        </template>
+        </template>
       </article>
     </section>
 
     <section v-if="activeTab === 'training'" id="today-training" class="module-panel training-overview">
-      <div class="record-head"><h3>今日训练</h3><RouterLink :to="visibleTraining ? { path:'/training-guidance', query:{ legacy:'1' } } : '/training-guidance'">我的个人训练指导</RouterLink></div>
+      <div class="record-head"><h3>今日训练</h3><RouterLink v-if="visibleTraining" :to="{ path:'/training-guidance', query:{ legacy:'1' } }">查看当前安排</RouterLink></div>
       <template v-if="visibleTraining">
         <p class="muted">{{ currentTraining.plan?.planName || '当前训练计划' }} · 已完成 {{ currentTraining.userPlan.completedDays }} 天</p>
         <div v-if="todayTask" class="today-card">
@@ -790,41 +857,39 @@ onMounted(async () => { await loadAll(); await syncSkateRoute() })
         <p v-else class="muted">当前没有可继续的任务。</p>
         <button class="btn-soft" type="button" :disabled="actionLoading" @click="quitCurrentTraining">退出当前训练计划</button>
       </template>
-      <p v-else class="muted">还未加入计划，可从下方选一套开始。</p>
+      <p v-else class="muted">{{ plans.length ? '选一套计划，先看看每天练什么。' : '暂无公开计划，可以去“我的训练”安排练习。' }}</p>
     </section>
 
-    <div v-if="activeTab === 'training'" class="module-grid">
-      <aside class="module-list">
+    <div v-if="activeTab === 'training' && plans.length" class="module-grid plans-grid">
+      <aside class="module-list plan-picker" aria-label="可预览的计划">
         <button
           v-for="plan in plans"
           :key="plan.planId"
           type="button"
-          :class="['list-row', { selected: selectedPlanDetail?.plan?.planId === plan.planId }]"
-          :aria-pressed="selectedPlanDetail?.plan?.planId === plan.planId" @click="selectPlan(plan)"
+          :class="['list-row', { selected: requestedPlan?.planId === plan.planId }]"
+          :aria-pressed="requestedPlan?.planId === plan.planId" @click="selectPlan(plan)"
         >
           <span>{{ plan.planName }}</span>
-          <em>{{ plan.durationDays }} 天 · Lv.{{ plan.difficultyLevel }}</em>
+          <em>{{ plan.durationDays }} 天 <template v-if="plan.difficultyLevel">· Lv.{{ plan.difficultyLevel }} </template>· {{ planPreviewLabel(plan) }}</em>
         </button>
       </aside>
 
       <article class="module-panel">
-        <h2>{{ selectedPlanDetail?.plan?.planName || '推荐训练计划' }}</h2>
-        <p v-if="planLoading" role="status">训练详情加载中…</p>
-        <p v-if="planError" role="alert">训练详情加载失败：{{ planError }} <button type="button" @click="showPlan(requestedPlan)">重试训练详情</button></p>
+        <h2 id="plan-preview">{{ requestedPlan?.planName || '训练安排' }}</h2>
+        <ContentSkeleton v-if="planLoading" label="正在读取训练安排" />
+        <p v-else-if="planError" role="alert">训练详情加载失败：{{ planError }} <button type="button" @click="showPlan(requestedPlan)">重试训练详情</button></p>
+        <p v-else-if="!selectedPlanDetail" class="muted">选择计划查看练习内容和时长，任务齐全后即可加入。</p>
         <section v-if="selectedPlanDetail" class="coverage-notice" aria-label="任务资料覆盖">
           <template v-if="coverage && Number.isInteger(coverage.declaredDays) && coverage.declaredDays > 0 && Array.isArray(coverage.availableDays) && Array.isArray(coverage.missingDays)">
-            <strong>计划{{ coverage.declaredDays }}天，已有{{ coverage.availableDays.length }}天任务，{{ coverage.complete === true ? '任务资料完整覆盖' : '剩余资料待补充' }}</strong>
-            <p v-if="coverage.missingDays.length">缺少第 {{ coverage.missingDays.join('、') }} 天任务资料。</p>
-            <p v-if="coverage.diagnostics?.length">有任务的日序超出计划范围，暂不开放加入。</p>
+            <strong>已开放 {{ coverage.availableDays.length }}/{{ coverage.declaredDays }} 天{{ selectedPlanInProgress ? '' : coverage.complete === true ? ' · 可加入' : ' · 仅供预览' }}</strong>
+            <p v-if="coverage.missingDays.length">第 {{ coverage.missingDays.join('、') }} 天的练习还未开放。</p>
           </template>
-          <strong v-else>任务覆盖资料暂不可确认，不能视为完整计划。</strong>
-          <p v-if="coverage?.complete !== true">你可以先看已有任务；登录不会补齐缺少的任务，补齐后才能加入。</p>
+          <strong v-else>暂时无法确认每天的安排。</strong>
         </section>
-        <p class="muted">{{ selectedPlanDetail?.plan?.description || '选择一个计划查看每日任务。' }}</p>
+        <p v-if="selectedPlanDetail?.plan?.description" class="muted">{{ selectedPlanDetail.plan.description }}</p>
         <p v-if="selectedPlanInProgress" class="muted">此计划正在进行中，可在上方继续训练。</p>
         <template v-else-if="selectedPlanDetail?.plan">
           <button class="btn-primary" type="button" :disabled="actionLoading || coverage?.complete !== true" @click="joinPlan(selectedPlanDetail.plan.planId)">加入训练计划</button>
-          <p v-if="coverage?.complete !== true" class="muted">任务资料尚未齐全，暂不能加入。</p>
         </template>
 
         <div class="task-list">
@@ -858,11 +923,11 @@ onMounted(async () => { await loadAll(); await syncSkateRoute() })
         <button type="submit">筛选赛事</button>
         <button v-if="eventFilter.city || eventFilter.eventType || eventFilter.status" type="button" @click="resetEvents">清除赛事筛选</button>
       </form>
-      <p v-if="eventLoading" role="status">正在更新赛事…</p>
+      <ContentSkeleton v-if="eventLoading" label="正在更新赛事" variant="card" />
       <p v-else-if="eventError" role="alert">{{ eventError }} <button type="button" @click="loadEvents">重试</button></p>
       <p v-else-if="!loading && !events.length" class="muted">暂无符合筛选条件的赛事。</p>
       <h3 v-else-if="historicalEvents">历史赛事资料</h3>
-      <div class="card-grid event-grid">
+      <div v-if="!eventLoading && !eventError" class="card-grid event-grid">
         <article v-for="item in events" :key="item.event.eventId" class="feature-card">
           <img v-if="item.event.coverUrl" :src="item.event.coverUrl" alt="" loading="lazy" decoding="async">
           <div>
@@ -888,44 +953,44 @@ onMounted(async () => { await loadAll(); await syncSkateRoute() })
         </select>
         <select v-model="equipmentFilter.suitableLevel" aria-label="适合水平">
           <option value="">全部水平</option>
-          <option value="新手">新手</option>
-          <option value="新手/进阶">新手/进阶</option>
-          <option value="进阶">进阶</option>
+          <option value="新手">新手标签</option>
+          <option value="新手/进阶">新手和进阶通用</option>
+          <option value="进阶">进阶标签</option>
         </select>
         <button type="submit">筛选装备</button>
         <button v-if="equipmentFilter.category || equipmentFilter.suitableLevel" type="button" @click="resetEquipment">清除筛选</button>
       </form>
 
-      <p v-if="equipmentLoading" role="status">装备加载中…</p>
+      <ContentSkeleton v-if="equipmentLoading || categoriesLoading" :label="equipmentLoading ? '正在更新装备' : '正在更新分类'" variant="card" :count="equipmentLoading ? 3 : 1" />
       <p v-if="equipmentError" role="alert">装备加载失败：{{ equipmentError }} <button type="button" @click="loadEquipments">重试装备</button></p>
-      <p v-if="categoriesLoading" role="status">装备分类加载中…</p>
       <p v-if="categoriesError" role="alert">装备分类加载失败：{{ categoriesError }} <button type="button" @click="loadCategories">重试装备分类</button></p>
       <div v-if="!loading && !equipmentLoading && !equipmentError && !equipments.length" class="equipment-empty" role="status">
-        <h3>{{ equipmentHeading }}</h3><p>换一个分类或展开适合的水平，再试试看。</p>
+        <h3>{{ equipmentHeading }}</h3><p v-if="equipmentFilter.category || equipmentFilter.suitableLevel">换个分类或水平试试。</p>
       </div>
-      <div class="card-grid gear-list">
+      <p v-if="!equipmentLoading && !equipmentError && equipments.length" class="gear-note muted">插图仅作示意，参考价不是实时售价。<template v-if="hasStoreHomepage">站点首页<span id="store-homepage-note">无商品报价</span>。</template></p>
+      <div v-if="!equipmentLoading && !equipmentError" class="card-grid gear-list">
         <article v-for="item in equipments" :id="'equipment-' + item.equipment.equipmentId" :key="item.equipment.equipmentId" class="feature-card equipment-card">
           <EquipmentTypeArt :category="item.equipment.category" :name="item.equipment.equipmentName" />
           <div>
-            <span class="pill">{{ item.equipment.category }} · 选购指南</span>
+            <span class="pill">{{ item.equipment.category }}<template v-if="item.equipment.suitableLevel"> · {{ item.equipment.suitableLevel }}</template></span>
             <h3>{{ item.equipment.equipmentName }}</h3>
-            <p class="gear-price">{{ item.equipment.priceRange ? '参考范围：' + item.equipment.priceRange + ' 元' : '暂无参考价' }} <small>不是实时售价</small></p>
+            <p class="gear-price">{{ item.equipment.priceRange ? '参考价 ' + item.equipment.priceRange + ' 元' : '暂无参考价' }}</p>
             <p>{{ item.equipment.description }}</p>
-            <p class="muted">{{ guideSpecText(item.equipment.specParams) }}</p>
+            <p v-if="item.equipment.specParams" class="muted">{{ guideSpecText(item.equipment.specParams) }}</p>
             <div class="action-row">
               <button type="button" :disabled="actionLoading" :aria-pressed="item.favorited" @click="toggleFavorite(item)">
                 {{ item.favorited ? '取消收藏' : '收藏装备' }}
               </button>
               <template v-if="safeSource(item.equipment.buyUrl)">
                 <a class="external-link" :href="safeSource(item.equipment.buyUrl)" target="_blank" rel="noopener noreferrer"
-                  :aria-describedby="sourceLinkLabel(item.equipment.buyUrl) === '站点首页' ? 'equipment-source-' + item.equipment.equipmentId : undefined">{{ sourceLinkLabel(item.equipment.buyUrl) }}</a>
-                <small v-if="sourceLinkLabel(item.equipment.buyUrl) === '站点首页'" :id="'equipment-source-' + item.equipment.equipmentId" class="source-note">无商品报价</small>
+                  :aria-describedby="sourceLinkLabel(item.equipment.buyUrl) === '站点首页' ? 'store-homepage-note' : undefined">{{ sourceLinkLabel(item.equipment.buyUrl) }}</a>
               </template>
             </div>
           </div>
         </article>
       </div>
     </div>
+    </template>
     </template>
     </div>
   </section>
@@ -954,7 +1019,9 @@ onMounted(async () => { await loadAll(); await syncSkateRoute() })
 .learning-rail button{display:flex;align-items:center;gap:12px;text-align:left;min-height:47px;padding:9px 11px;background:transparent;box-shadow:none;border:none;border-radius:12px;color:var(--lg-text,#162621);font-weight:620}
 .learning-rail button:is(:hover,[aria-current]){background:var(--lg-tone,var(--lg-soft,#edf5ee))}
 .learning-rail button span{font-size:13px;font-variant-numeric:tabular-nums;color:var(--lg-accent,#217261)}
-.lesson-preview{padding:23px 28px;background:var(--lg-soft,#edf5ee)}
+.lesson-preview{padding:23px 28px;background:radial-gradient(ellipse at 91% 0%,var(--lg-glow,#e0eddb),transparent 56%),var(--lg-soft,#edf5ee)}
+.lesson-title{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.lesson-board{flex:none;width:clamp(80px,15vw,160px);transform:rotate(-9deg);--sketch-line:var(--lg-accent);--sketch-deck-fill:var(--lg-primary);--sketch-wheel-fill:var(--lg-surface)}
 .lesson-preview h3{font-size:33px;letter-spacing:-.03em;line-height:40px;margin:0 0 7px}
 .lesson-preview p:not(.eyebrow){margin:0;line-height:26px}
 .stage-steps{margin:12px 0 16px;padding-left:22px;font-size:15px;line-height:25px}
@@ -963,7 +1030,8 @@ onMounted(async () => { await loadAll(); await syncSkateRoute() })
 .stage-links button,.stage-actions button,.record-head a:not(.btn-primary),.external-link{min-height:44px;text-align:left;line-height:20px;padding:8px 12px;border:1px solid var(--lg-border,#d9e2dc);border-radius:13px;box-shadow:none;background:var(--lg-surface,#fff);color:var(--lg-text,#162621)}
 .module-list{padding:9px;display:grid;gap:5px}
 .trick-filters{padding:2px 7px 9px;display:grid;gap:7px}
-.trick-filters label{margin:0}
+.skate-page .trick-filters label{margin:0}
+.reset-tricks{min-height:44px}
 .trick-scroll{max-height:min(52dvh,480px);overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:3px 5px}
 .trick-scroll p{padding:8px}
 .list-row{display:grid;width:100%;gap:2px;text-align:left;min-height:60px;border:0;border-radius:12px;padding:8px 10px;background:transparent;color:var(--lg-text,#162621);box-shadow:none}
@@ -977,10 +1045,10 @@ onMounted(async () => { await loadAll(); await syncSkateRoute() })
 .lesson-description{font-size:16px;line-height:26px;max-width:60ch;margin:7px 0 15px}
 .panel-image{width:100%;max-height:213px;object-fit:cover;border-radius:14px;margin-bottom:13px;display:block}
 .record-head{justify-content:space-between;border-top:1px solid var(--lg-border,#d9e2dc);padding-top:12px;margin-top:8px}
-.record-head h3,.record-head h4{margin:0}
+.record-head h3,.record-head h4,.record-head p{margin:0}
 .record-form fieldset{border:0;padding:0;min-width:0;margin:0}
 .form-grid,.filter-bar{display:grid;grid-template-columns:repeat(auto-fit,minmax(136px,1fr));gap:10px;align-items:end}
-.filter-bar label{margin:0}
+.skate-page .filter-bar label{margin:0}
 .skate-page label{display:grid;gap:5px;margin:11px 0;font-size:14px;line-height:20px}
 .skate-page :is(input,textarea,select){min-width:0;max-width:100%;color:var(--lg-text,#162621);background:var(--lg-surface,#fff);border-color:var(--lg-border,#d9e2dc)}
 .skate-page :is(input,select,.filter-bar button){min-height:44px}
@@ -1005,11 +1073,10 @@ onMounted(async () => { await loadAll(); await syncSkateRoute() })
 .equipment-card{display:grid;grid-template-columns:86px minmax(0,1fr);align-items:start;padding:10px;column-gap:8px}
 .equipment-card :deep(.equipment-type-art){padding:6px 3px;background:var(--lg-soft,#edf5ee);color:var(--lg-muted,#536862);border-radius:12px}
 .equipment-card :deep(svg){height:52px}
-.equipment-card :deep(figcaption){font-size:10px;line-height:15px}
+.equipment-card :deep(figcaption){display:none}
 .equipment-card>div{padding:0 5px 3px}
 .gear-price{color:var(--lg-text,#162621);font-weight:640}
-.gear-price small{color:var(--lg-muted,#536862);font-weight:500}
-.source-note{font-size:13px;color:var(--lg-muted,#536862)}
+.gear-note{margin:12px 2px 0;font-size:14px;line-height:22px}
 .external-link{display:inline-flex;align-items:center;font-size:13px;text-decoration:none;margin-left:0}
 /* One visual priority: the selected practice is stronger than tabs and supporting links. */
 .learn-hero{align-items:center}
@@ -1021,6 +1088,7 @@ onMounted(async () => { await loadAll(); await syncSkateRoute() })
 .stage-notes[open] summary{padding-bottom:4px}
 .stage-notes .stage-steps{margin:3px 0 12px}
 .stage-links{gap:6px}
+.skate-page .stage-links button{padding-inline:12px;font-size:14px;border-color:var(--lg-border);font-weight:580;max-width:100%}
 .stage-links button,.stage-actions .stage-coach{background:transparent;border-color:transparent;padding-inline:4px 8px;color:var(--lg-accent,#217261);overflow-wrap:anywhere;white-space:normal}
 .stage-links button:hover,.stage-actions .stage-coach:hover{background:var(--lg-tone,var(--lg-soft,#edf5ee))}
 .action-list-title{margin:4px 7px;display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:17px}
@@ -1065,6 +1133,26 @@ onMounted(async () => { await loadAll(); await syncSkateRoute() })
 @media(max-width:360px){
   .skate-page .learning-stage-picker{display:grid;align-items:center;grid-template-columns:auto minmax(0,1fr);gap:8px;margin:0}
   .learning-rail{display:none}
+}
+@media(min-width:1000px){
+  .plans-grid{grid-template-columns:minmax(380px,2fr) minmax(0,3fr)}
+  .plan-picker{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:850px){
+  .plan-picker{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .plan-picker .list-row{align-content:start;padding:10px 7px;overflow-wrap:anywhere}
+  .plan-picker .list-row em{font-size:12px}
+}
+@media(max-width:600px){
+  .lesson-board{width:72px}
+  .filter-bar button[type=submit]:last-child{grid-column:1/-1}
+}
+@media(prefers-reduced-motion:no-preference){
+  .learning-rail button,.list-row,.tab-button{transition:background-color .18s,color .18s,box-shadow .18s}
+  .lesson-preview,.coverage-notice{animation:lesson-in .23s ease-out}
+  @keyframes lesson-in{from{opacity:.45;transform:translateY(4px)}}
+  .lesson-board{animation:board-glide .42s ease-out}
+  @keyframes board-glide{from{transform:translateX(-18px) rotate(0)}65%{transform:translateY(-3px) rotate(-12deg)}}
 }
 @media(prefers-reduced-transparency:reduce){.tab-strip{backdrop-filter:none;background:var(--lg-surface,#fff)}}
 </style>

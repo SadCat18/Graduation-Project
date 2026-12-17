@@ -81,7 +81,7 @@ describe('SYNTHETIC frontend assistant state (not real catalog acceptance)',()=>
   })
   it('uncertain write outcome blocks retry and persists across remount',async()=>{
     localStorage.setItem('skate_token','user');localStorage.setItem('skate_role','USER');await openPlan();await wrapper.find('form.board-item').trigger('submit');await flushPromises();api.save.mockRejectedValue(new Error('timeout'));await button('确认保存当前结果').trigger('click');await flushPromises();expect(wrapper.text()).toContain('本次保存结果未知');expect(wrapper.text()).not.toContain('timeout');await wrapper.find('form.board-item').trigger('submit');expect(api.save).toHaveBeenCalledTimes(1)
-    wrapper.unmount();wrapper=mount(BoardAssistantPage,{global:{stubs:{RouterLink:RouterLinkStub}}});await flushPromises();expect(wrapper.text()).toContain('本次保存结果未知');expect(button('重新计算并准备保存').attributes('disabled')).toBeDefined();await button('我已核对记录，结束本次未知操作').trigger('click');expect(wrapper.find('[data-testid="selected-plan"]').exists()).toBe(false);expect(api.save).toHaveBeenCalledTimes(1)
+    wrapper.unmount();wrapper=mount(BoardAssistantPage,{global:{stubs:{RouterLink:RouterLinkStub}}});await flushPromises();expect(wrapper.text()).toContain('本次保存结果未知');expect(button('保存方案').attributes('disabled')).toBeDefined();await button('我已核对记录，结束本次未知操作').trigger('click');expect(wrapper.find('[data-testid="selected-plan"]').exists()).toBe(false);expect(api.save).toHaveBeenCalledTimes(1)
   })
   it('invalidates ¥600 after editing to ¥50 even after prepare', async () => {
     localStorage.setItem('skate_token','user')

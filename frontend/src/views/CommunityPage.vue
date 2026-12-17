@@ -2,6 +2,7 @@
 import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
+import ContentSkeleton from '../components/ContentSkeleton.vue'
 import { api } from '../api'
 import { categoryGroup, categoryMatches, usePublicCategories } from '../utils/publicCategories'
 import { getAuthChangedEventName, getRole, getToken } from '../utils/auth'
@@ -392,10 +393,11 @@ onMounted(async () => {
         </header>
         <p v-if="keyword && keywordDraft !== keyword" class="ed-meta recommend-note">当前搜索：「{{ keyword }}」</p>
         <p v-if="selectedSort === 'recommended' && !isLoggedIn" class="ed-meta recommend-note">登录后可看个性化推荐，当前显示热门帖子。</p>
-        <p v-if="loading" class="ed-hint loading-results">正在滑向最新帖子…</p>
+        <ContentSkeleton v-if="loading" label="正在加载结果" variant="card" :announce="false" />
         <p v-else-if="error" class="ed-error loading-results" role="alert">{{ error }}</p>
         <div v-else-if="!posts.length" class="empty-state">
           <p>{{ enabledFilters ? '没有符合条件的帖子。' : '还没有帖子，分享你的第一条练板记录。' }}</p>
+          <button v-if="enabledFilters" type="button" class="ed-btn ed-quiet" @click="clearFilters">清除筛选并查看全部帖子</button>
         </div>
 
         <div v-if="!loading && posts.length" class="post-motion-list">

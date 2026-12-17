@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 390" fill="none">
+  <defs>
+    <linearGradient id="sky" x1=".3" y1="1" x2=".9" y2="0">
+      <stop stop-color="#e9f0ce"/><stop offset="1" stop-color="#8bccbc"/>
+    </linearGradient>
+    <linearGradient id="bowl">
+      <stop stop-color="#70bcac"/><stop offset=".7" stop-color="#357e73"/><stop offset="1" stop-color="#205c54"/>
+    </linearGradient>
+    <path id="board" d="M-175-15q-7-13 4-23 11-11 37-11l42 9H92l42-9q26 0 37 11 11 10 4 23l-14 28q-7 16-28 17l-48-7H-85l-48 7q-21-1-28-17Z"/>
+    <clipPath id="shape"><use href="#board"/></clipPath>
+    <g id="wheel" stroke="#102d2a" stroke-width="3">
+      <path fill="#173f39" d="M-8 15a14 15 0 1 1 0-30h10a14 15 0 1 1 0 30Z"/>
+      <ellipse fill="#fff9d7" rx="14" ry="15"/>
+      <circle fill="#10352f" r="5" stroke-width="2"/>
+    </g>
+    <g id="truck" stroke="#10352f" stroke-width="3">
+      <path d="M-10-29h21v35h-21Z" fill="#bdd9cb"/>
+      <path d="M0-13 6-22l9 9-1 17-12 7Z" fill="#8fbcad"/>
+      <path d="M10-34h10V6H10Z" fill="#f9f6d4"/>
+      <use href="#wheel" x="18" y="-38"/><use href="#wheel" x="18" y="15"/>
+    </g>
+  </defs>
+  <path d="M0 0H640V390H0Z" fill="url(#sky)"/>
+  <circle cx="425" cy="143" r="106" fill="#f8f6d4"/>
+  <g stroke="#fffce5" stroke-width="4" stroke-linecap="round">
+    <path d="M-20 75H93m17 0h33M526 101h123M77 95h129M34 145h37M447 78h84"/>
+  </g>
+  <path d="M0 207h48v-44h26v-27h20v44h30v-14h43v31h81v8h182v-34h42v-27h35v36h33v-65h20v62h32v-19h48v96H0" fill="#78b4a2"/>
+  <path d="M0 237a37 37 0 0 1 57-30 31 31 0 0 1 54 6q49-42 89 3h235q26-31 62-13a43 43 0 0 1 77-12q35-46 66-31v104H0" fill="#397e70"/>
+  <path d="M0 232h640v158H0Z" fill="#c5e3b4"/>
+  <path d="m0 317 640-76M175 390l266-158M0 261l305-29" stroke="#92c6a3" stroke-width="2"/>
+  <path d="M-10 183h146q82 156 322 175v49H-10Z" fill="#1d594f"/>
+  <path d="M-10 183h44q58 151 301 175h123q-240-19-322-175Z" fill="#6db29b"/>
+  <path d="M-10 183h146q82 156 322 175H335Q92 334 34 183" stroke="#f6f5d6" stroke-width="5"/>
+  <path d="M650 200h-99q-85 143-317 190h416Z" fill="url(#bowl)"/>
+  <path d="M650 200q-46 138-226 190h226Z" fill="#113e39"/>
+  <path d="M650 200h-99q-85 143-317 190M650 200q-46 138-226 190" stroke="#fcf7cd" stroke-width="6"/>
+  <path d="M432 342q96-41 147-117M54 239q59 94 213 127" stroke="#b0d995" stroke-width="2"/>
+  <ellipse cx="301" cy="305" rx="79" ry="8" fill="#2c7164" opacity=".5"/>
+  <g transform="translate(310 181) rotate(-26)" stroke-linejoin="round">
+    <use href="#board" y="8" fill="#f5b463" stroke="#102d2a" stroke-width="4"/>
+    <use href="#board" fill="#b9e663"/>
+    <g clip-path="url(#shape)">
+      <path d="M-193-45h80l-79 89m106 0 76-102h54L-25 48zm98 0L86-56h18L30 46zm108-8 65-91v86" fill="#143f38"/>
+      <path d="M-115 35-38-51M53 37l65-89" stroke="#fffbe0" stroke-width="5"/>
+      <path d="M-94-16h31m86 6h27" stroke="#f2ac56" stroke-width="7"/>
+    </g>
+    <use href="#board" stroke="#102d2a" stroke-width="5"/>
+    <use href="#truck" x="-110"/><use href="#truck" x="88"/>
+    <g stroke="#12332d" stroke-linecap="round" stroke-width="4">
+      <path d="M-235-17h33m-7-24h28m-46 53h43M177 18h26m-11-53h36"/>
+    </g>
+  </g>
+  <path fill="#f7f8d4" d="m203 67 6 17 17 6-17 6-6 17-6-17-17-6 17-6zm272 109 4 11 11 4-11 4-4 11-4-11-11-4 11-4z"/>
+</svg>

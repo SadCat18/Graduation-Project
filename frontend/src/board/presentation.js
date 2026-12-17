@@ -66,6 +66,28 @@ export function publicAssumption(value, items = []) {
   }).replace(/\bRECORDED\b/g, '已采集记录（未独立核验）')
 }
 
+// Only coalesce the same statement when we can still name every part it applies to.
+// Unknown statements and historical source names must survive verbatim.
+export function estimateNotes(evaluation) {
+  const items = evaluation.items || []
+  const notes = new Map()
+  for (const raw of evaluation.priceAssumptions || []) {
+    const line = String(raw || '').trim()
+    const part = items.find(item => item.variantKey && line.startsWith(item.variantKey + ':'))
+    const message = part ? line.slice(part.variantKey.length + 1).trim() : line
+    const text = publicAssumption(message, items)
+      .replace(/^按(\d{4}-\d{2}-\d{2})已采集资料作参考估价；不代表当前可购或含运税到手价。$/, '价格记录于 $1，不代表当前有货或含运费、税费的到手价。')
+      .replace(/^按原资料分类的一块整板估算，内部配件与包装未独立核验。$/, '按一块整板估算，内部配件与包装未独立核验。')
+    const key = (part ? 'part:' : 'general:') + text
+    if (!notes.has(key)) notes.set(key, { text, parts: new Set() })
+    if (part && items.length > 1) {
+      const unique = items.filter(item => item.category === part.category).length === 1
+      notes.get(key).parts.add((unique && categoryLabels[part.category]) || itemName(part))
+    }
+  }
+  return [...notes.values()].map(({ text, parts }) => ({ text, scope: [...parts].join('、') }))
+}
+
 // Translate known source-review notes at the presentation boundary only. Keep unfamiliar facts visible.
 const publicLimitations = {
   'HTTP403. Do not label report DBH graphics/52mm100A claims independently verified. Existing52mm/100A remains RECORDED; width/contact patch remain unknown.': '来源网站拒绝访问，暂未独立核实 DBH 图案、52 mm 直径及 100A 硬度；52 mm／100A 仅为原采集记录，轮宽与接地面仍未知。',

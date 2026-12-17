@@ -33,8 +33,13 @@ function detailTarget(id = editPostId) {
   const target = communityPostLocation(id, route.query)
   return target && editing ? { ...target, query: pickPostContext(route.query) } : target
 }
+const fromActivity = computed(() => {
+  const id = route.query.fromActivity
+  if (editing || typeof id !== 'string' || !/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id))) return null
+  return { path: '/activities/' + id, query: route.query.eventExpiry === 'expired' ? { expiry: 'expired' } : {} }
+})
 function backToCommunity() {
-  const link = editing && detailTarget()
+  const link = editing ? detailTarget() : fromActivity.value
   if (link && router.options?.history?.state?.back === router.resolve(link).fullPath) router.back()
   else router.push(link || { path: '/community', query: pickCommunityQuery(route.query) })
 }
@@ -403,10 +408,10 @@ onBeforeUnmount(() => {
 
     <section :inert="polishing || undefined" :aria-busy="polishing" class="compose-work">
       <header class="compose-header">
-        <button type="button" class="btn-soft compose-back" :disabled="uploading" @click="backToCommunity"><AppIcon name="arrow-right" :size="16" />{{ editing ? '返回帖子' : '返回社区' }}</button>
+        <button type="button" class="btn-soft compose-back" :disabled="uploading" @click="backToCommunity"><AppIcon name="arrow-right" :size="16" />{{ editing ? '返回帖子' : fromActivity ? '返回活动' : '返回社区' }}</button>
         <div>
           <p class="compose-kicker">社区 / 创作</p>
-          <h1>{{ editing ? '编辑帖子' : '发布社区帖子' }}</h1>
+          <h1>{{ editing ? '编辑帖子' : fromActivity ? '写图文回顾' : '发布社区帖子' }}</h1>
           <p class="compose-intro">{{ editing ? '确认保存后，改动才会显示在公开页面。' : '分享练习、装备经验或滑行路线。发布需要填写标题和正文。' }}</p>
         </div>
       </header>
