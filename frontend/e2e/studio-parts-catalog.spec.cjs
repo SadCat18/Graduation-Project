@@ -54,7 +54,7 @@ for(const width of [390,1440]) test(`published catalogue: exact item → compare
   await expect(part.getByRole('heading',{name:/滑板桥测试款/})).toBeVisible()
   expect(requests[0]).toMatchObject({category:'TRUCK',page:'1'})
   expect(await part.locator('img[src*="copyright"]').count()).toBe(0)
-  await part.getByText('资料与外链',{exact:false}).click()
+  await part.getByText('详情',{exact:false}).click()
   await expect(part.getByRole('link',{name:'查看该规格',exact:true})).toHaveAttribute('href',/variant=144$/)
   await expect(part.getByText('US$47.00',{exact:false})).toBeVisible()
   await expect(part.getByText('查看品牌或店铺目录',{exact:true})).toBeVisible()
@@ -80,7 +80,7 @@ test('blank publication does not promise products or purchase links',async({page
   expect(requests[0]).toMatchObject({variant:'STUDIO-TEST-144',category:'TRUCK'})
   await expect(page.getByRole('link',{name:/查看该规格|打开商品页/})).toHaveCount(0)
   await page.getByRole('button',{name:'清除筛选',exact:true}).click()
-  await expect(page.getByText('还没有已发布的配件',{exact:true})).toBeVisible()
+  await expect(page.getByText('暂无配件',{exact:true})).toBeVisible()
 })
 
 

@@ -57,7 +57,7 @@ for (const width of [1440, 390, 320]) {
     const studio = page.getByTestId('board-studio'), stage = page.getByTestId('board-stage')
     await expect(studio).toBeVisible()
     await expect(stage).toHaveAttribute('data-render-state', 'static')
-    await expect(studio.getByTestId('studio-preview-status')).toHaveText('示范板 · 未保存')
+    await expect(studio.getByTestId('studio-preview-status')).toHaveText('示范板')
     const initial = await geometry(page)
     expect(initial.overflows).toBe(false)
     expect(initial.preview.height).toBeGreaterThan(width < 400 ? 150 : 360)

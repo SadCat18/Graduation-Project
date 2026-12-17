@@ -103,7 +103,7 @@ test('real studio mobile: public catalogue to linked assembly, forced 2D fallbac
   await expect(page.getByTestId('studio-stage-fallback')).toBeVisible()
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
   await desktopShot(page,'mobile-fallback')
-  await page.getByRole('button',{name:'换配件'}).click()
+  await page.getByTestId('studio-picker-open').click()
   const picker=page.getByRole('dialog',{name:'挑选配件'})
   await expect(picker).toBeVisible()
   await picker.getByRole('button',{name:/锁定桥|锁定滑板桥/}).click()

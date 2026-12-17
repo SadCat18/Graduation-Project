@@ -100,6 +100,7 @@ function retry() {
   ++ticket
   nextTick(start)
 }
+defineExpose({ retry })
 const canvasKey = computed(() => renderState.value === 'fallback' ? 'fallback' : 'scene')
 
 function resized() { engine?.resize() }
@@ -226,18 +227,8 @@ function keyboard(event) {
       </button>
     </div>
     <figcaption :id="descriptor" class="board-stage-caption">
-      <span v-if="renderState === 'live'">
-        <span class="board-status-dot" aria-hidden="true"></span>
-        <strong>结构示意</strong><span class="board-stage-trim">，非品牌实拍</span>
-        <span v-if="sceneSpec.assumed.length" class="board-stage-assumed"> · 未知尺寸仅示意</span>
-      </span>
-      <span v-else-if="renderState === 'fallback'">
-        <strong>当前选件 · 技术示意</strong><span v-if="sceneSpec.assumed.length" class="board-stage-assumed"> · 未知尺寸仅示意</span>
-      </span>
-      <span v-else-if="renderState === 'loading'" role="status">{{ referencePoster ? '示范板 · ' : '' }}加载可旋转预览…</span>
-      <span v-else>{{ referencePoster ? '原创模型示意 · 非品牌实拍' : '当前选件 · 技术示意' }}</span>
-      <span v-if="renderState === 'live'" class="board-stage-help">拖动旋转 · 点按选件<span class="board-key-help"> · 方向键微调</span></span>
-      <button v-else-if="renderState === 'fallback'" type="button" class="board-stage-retry" @click="retry">重试 3D</button>
+      <span v-if="renderState === 'loading'" role="status">载入 3D…</span>
+      <span v-else class="board-stage-help">{{ renderState === 'live' ? '拖动或使用方向键旋转，点按选择配件。' : '滑板预览图，点按选择配件。' }}</span>
     </figcaption>
   </figure>
 </template>
@@ -247,7 +238,7 @@ function keyboard(event) {
   --stage-line:color-mix(in srgb,var(--lg-accent,#357365) 19%,transparent);
   --stage-ink:var(--lg-text,#243f36);
   color:var(--stage-ink);overflow:hidden;border-radius:inherit}
-.board-stage-visual{position:absolute;inset:1.25rem 0 2.6rem;isolation:isolate}
+.board-stage-visual{position:absolute;inset:2rem 0 .5rem;isolation:isolate}
 .board-stage-poster,.board-stage-poster-picks,.board-stage-canvas{position:absolute;inset:0;width:100%;height:100%;user-select:none;-webkit-user-select:none}
 .board-stage-poster{object-fit:contain;pointer-events:none}
 .board-stage-poster-picks{pointer-events:none}
@@ -259,13 +250,8 @@ function keyboard(event) {
 .board-stage-canvas.ready{opacity:1;pointer-events:auto}
 .board-stage-canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--lg-focus,#175f52);border-radius:12px}
 .board-stage-canvas:active{cursor:grabbing}
-.board-stage-caption{position:absolute;inset:auto 12px 8px;display:flex;align-items:center;justify-content:space-between;
-  column-gap:10px;row-gap:5px;flex-wrap:wrap;font-size:11px;line-height:1.5;color:var(--lg-muted,#4b6056);pointer-events:none}
-.board-stage-caption strong{color:var(--stage-ink);font-weight:650}
-.board-stage-help{font-variant-numeric:tabular-nums}
-.board-status-dot{display:inline-block;vertical-align:1px;width:6px;height:6px;margin-right:5px;border-radius:50%;background:var(--lg-accent,#175f52)}
-.board-stage-retry{padding:2px 6px;min-height:28px;min-width:45px;pointer-events:auto;background:var(--lg-surface,#fff);
-  border:1px solid var(--stage-line);color:var(--stage-ink);font-size:11px;border-radius:7px}
+.board-stage-caption{position:absolute;inset:auto 14px 10px;font-size:12px;line-height:1.5;color:var(--lg-muted,#4b6056);pointer-events:none}
+.board-stage-help{position:absolute;inline-size:1px;block-size:1px;clip-path:inset(50%);overflow:hidden;white-space:nowrap}
 .board-hotspot{position:absolute;z-index:2;padding:0;translate:-50% -50%;transform:none;transition:none;overflow:visible;
   display:grid;place-items:center;background:none;border:0;box-shadow:none;width:40px;height:40px;color:var(--stage-ink);cursor:pointer}
 .board-hotspot::before{content:none}
@@ -280,9 +266,7 @@ function keyboard(event) {
 .board-hotspot.flip-label .board-hotspot-text{left:auto;right:calc(50% + 9px)}
 .board-hotspot:is(.selected,:focus-visible,:hover) .board-hotspot-text{visibility:visible}
 @media(max-width:620px){
-  .board-stage-visual{inset:.68rem 0 2.7rem}
-  .board-stage-caption{inset:auto 9px 6px;column-gap:5px;font-size:10px}
-  .board-key-help,.board-stage-trim{display:none}
+  .board-stage-visual{inset:1.9rem 0 .4rem}
   .board-hotspot{width:44px;height:44px}
 }
 </style>

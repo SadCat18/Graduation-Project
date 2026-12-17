@@ -22,9 +22,9 @@ const budgetError = ref('')
 const justChanged = ref(false)
 const isBusy = computed(() => props.loading || props.applying)
 const labels = {
-  BUDGET_INSUFFICIENT: '目前没有核实到预算内的完整搭配。',
+  BUDGET_INSUFFICIENT: '没有预算内的完整搭配。',
   NO_MATCH: '暂无符合当前条件的搭配。',
-  INSUFFICIENT_DATA: '资料不足，暂不能确认一套完整搭配。'
+  INSUFFICIENT_DATA: '以下搭配有待确认的配件。'
 }
 function suggest() {
   budgetError.value = ''
@@ -47,13 +47,12 @@ function costLabel(result) {
   if (value?.items?.some(item => Number.isSafeInteger(item.lineTotalCents)) && Number.isSafeInteger(value?.knownSubtotalCents)) {
     return priceLabel(value) + ' ' + money(value.knownSubtotalCents) + '（另有未计价件）'
   }
-  return '暂无可核总价'
+  return '暂无总价'
 }
 </script>
 
 <template>
   <form class="studio-guide-form" @submit.prevent="suggest">
-    <p>按你的用途、路面和预算找搭配，选好后再试装，不会自动覆盖现有配件。</p>
     <div class="studio-guide-fields">
       <label>主要用途
         <select v-model="purpose" :disabled="isBusy" @change="justChanged = true">
@@ -76,9 +75,9 @@ function costLabel(result) {
       </label>
     </div>
     <p v-if="budgetError" id="studio-budget-error" class="studio-guide-error" role="alert">{{ budgetError }}</p>
-    <p class="studio-guided-locks">{{ lockedNames.length ? '会保留：' + lockedNames.join('、') : '还没有锁定件。有现成配件时，可先在配件面板中锁定。' }}</p>
+    <p v-if="lockedNames.length" class="studio-guided-locks">已锁定：{{ lockedNames.join('、') }}</p>
     <button class="studio-button studio-primary" data-testid="studio-guide-submit" type="submit" :disabled="isBusy">
-      {{ loading ? '正在核对资料…' : '查看推荐搭配' }} <AppIcon name="arrow-right" :size="15" />
+      {{ loading ? '搭配中…' : '查看推荐搭配' }} <AppIcon name="arrow-right" :size="15" />
     </button>
 
     <ContentSkeleton v-if="loading" label="正在匹配搭配" :count="2" />

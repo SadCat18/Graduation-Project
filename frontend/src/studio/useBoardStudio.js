@@ -19,7 +19,8 @@ const demandBody = input => ({budgetCents:checkedBudget(input.budgetCents),purpo
 const fallback = (kind, key) => studyParts[kind].find(row => row.key === key)
 const isOfficialReference = item => item?.referenceOnly === true
 const validBuild = value => value && typeof value==='object' && !Array.isArray(value)
-const safeText = (msg, otherwise) => typeof msg==='string' && msg.length <= 220 && msg.trim() ? msg : otherwise
+const safeText = (msg, otherwise) => typeof msg==='string' && msg.length <= 160 && /[一-龥]/.test(msg)
+  && !/https?:|(?:[a-zA-Z0-9]+[-_]){2,}|[A-Z_]{5,}|[<>]/.test(msg) ? msg : otherwise
 
 export function useBoardStudio() {
   const route=useRoute(),router=useRouter()
@@ -44,6 +45,11 @@ export function useBoardStudio() {
   }
   function setView(next) { if (viewList.includes(next)) view.value=next }
   function setActiveCategory(category) { if (categories.includes(category)) activeCategory.value=category }
+  function beginEditing() {
+    if (status.value === 'editing') return
+    status.value='editing'
+    void populateExampleData()
+  }
   function setPart(category, part) {
     if (!categories.includes(category) || !variantKeyValid(part?.key) || part.category && part.category!==category ||
       part.active===false || part.historicalOnly || lockedCategories.value.has(category) || saving.value) return false
@@ -54,14 +60,15 @@ export function useBoardStudio() {
     }
     storeSnapshot(); invalidateEditing()
     selection.value={...selection.value,[category]:{ ...part, category }}
-    activeCategory.value=category; message.value=`已换上${studioLabels[category]}，其他配件保持不变。`
+    beginEditing()
+    activeCategory.value=category; message.value=`已换上${studioLabels[category]}`
     return true
   }
   function removePart(category) {
     if (!selection.value[category] || lockedCategories.value.has(category) || saving.value) return false
     storeSnapshot(); invalidateEditing()
     const next={...selection.value}; delete next[category]
-    selection.value=next; message.value=`已移除${studioLabels[category]}。`; return true
+    selection.value=next; beginEditing(); message.value=`已移除${studioLabels[category]}。`; return true
   }
   function toggleLock(category) {
     if (!selection.value[category] || saving.value) return false
@@ -87,9 +94,8 @@ export function useBoardStudio() {
   }
   function startDemo() {
     if (saving.value || status.value==='editing') return
-    storeSnapshot();invalidateEditing();status.value='editing'
-    message.value='已复制为个人搭配草稿，还没有保存到账号。'
-    void populateExampleData()
+    storeSnapshot();invalidateEditing();beginEditing()
+    message.value='已开始搭配'
   }
   function startBlank() {
     if (saving.value) return
@@ -110,7 +116,7 @@ export function useBoardStudio() {
       evaluation.value=result; actionError.value='';return result
     } catch (error) {
       if (alive&&id===calcEpoch&&showError) actionError.value=error?.status===400 || error?.status===404
-        ? '有配件未在正式目录开放，当前只保留外观草稿；可从目录替换。' : '暂时无法核对规格和估价，当前搭配没改。'
+        ? '有配件暂不可用，请换一件再试。' : '暂时无法检查适配。'
       return null
     } finally { if (id===calcEpoch) evaluationLoading.value=false }
   }
@@ -167,7 +173,7 @@ export function useBoardStudio() {
         : result.state==='NO_MATCH' ? '没有找到符合条件的搭配。试试调整用途或预算。' : '资料不足，暂时不能给出可靠套装。'
       return result
     } catch (error) {
-      if (alive&&current===guideEpoch) guidedError.value=safeText(error?.message,'推荐暂不可用，原搭配未改动。')
+      if (alive&&current===guideEpoch) guidedError.value=safeText(error?.message,'暂时无法推荐，请重试。')
       return null
     } finally { if (current===guideEpoch) guidedLoading.value=false }
   }
@@ -212,7 +218,7 @@ export function useBoardStudio() {
     try{
       const current=await retryEvaluation()
       if(!alive||!current||original!==selection.value||stableInput!==JSON.stringify(currentBody())||owner!==getToken())return null
-      if (current.validationState==='INCOMPATIBLE') { actionError.value='已确认不兼容的搭配不能保存为方案，请先调整标记的配件。';return null }
+      if (current.validationState==='INCOMPATIBLE') { actionError.value='请先更换不兼容的配件。';return null }
       if(prev && current.calculationVersion!==prev && confirmSaveVersion!==current.calculationVersion) {
         confirmSaveVersion=current.calculationVersion;actionError.value='规格或估价有变更，核对最新结果后再点一次保存。';return null
       }
@@ -224,7 +230,7 @@ export function useBoardStudio() {
       if(!alive||owner!==getToken())return null
       if(e?.errorCode==='CATALOG_CHANGED'||e?.errorCode==='PRICE_CHANGED'){
         await retryEvaluation({showError:false});actionError.value='目录或价格刚更新，请核对后再保存。'
-      }else actionError.value=safeText(e?.message,'没有确认保存成功，当前搭配仍在。')
+      }else actionError.value=safeText(e?.message,'未能确认保存结果，请查看「我的方案」。')
       return null
     }finally{saving.value=false}
   }
@@ -254,7 +260,7 @@ export function useBoardStudio() {
         view.value=restoredBrowse.view;activeCategory.value=restoredBrowse.active
         if(restoredBrowse.picked){
           const part=restoredBrowse.picked
-          if(setPart(part.category,part)){status.value='editing';void populateExampleData()}
+          setPart(part.category,part)
         }
         return
       }
@@ -284,8 +290,8 @@ export function useBoardStudio() {
       lockedCategories.value=new Set(locks.filter(c=>categories.includes(c)&&resolved.parts[c]))
       if(title) buildName.value=title
       if(restored) demand.value=restored
-      message.value=plan?'已把保存的方案载入工作室，不会覆盖原快照。':'搭配已载入。'
-      if(resolved.missing.length)message.value=`未载入：${resolved.missing.join('、')}；没有自动替换。`
+      message.value=plan?'方案已载入。':'搭配已载入。'
+      if(resolved.missing.length)message.value=`未载入：${resolved.missing.join('、')}。`
     }catch(e){if(alive&&id===loadEpoch)actionError.value=safeText(e?.message,'无法载入该搭配。')}
     finally{if(id===loadEpoch)opening.value=false}
   }

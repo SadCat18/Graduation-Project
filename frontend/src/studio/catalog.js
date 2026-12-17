@@ -1,4 +1,6 @@
 // View adapters only: sources, links and indicative prices never change evaluation.
+import { itemName, specValue } from '../board/presentation'
+
 export const studioCategoryLabels = Object.freeze({
   DECK:'板面', TRUCK:'滑板桥', WHEEL:'轮子', BEARING:'轴承',
   GRIP:'砂纸', HARDWARE:'桥钉', RISER:'垫片', COMPLETE:'整板'
@@ -57,7 +59,7 @@ export function studioItemTitle(item) {
   const product=item?.product || item || {}
   const model=clean(product.model), brand=clean(product.brand)
   if (model) return brand && !model.toLowerCase().startsWith(brand.toLowerCase()) ? `${brand} ${model}` : model
-  return clean(item?.label) || '未命名规格'
+  return item?.label ? itemName(item) : studioCategoryLabels[item?.category] || '配件'
 }
 const fields = {
   DECK:[['widthInch','板宽','in'],['lengthInch','板长','in'],['wheelbaseInch','轴距','in']],
@@ -72,7 +74,9 @@ const fields = {
 function studioValue(value, unit) {
   if (typeof value === 'boolean') return value ? '是' : '否'
   if (typeof value === 'number' && finite(value)) return [format(value),unit].filter(Boolean).join(' ')
-  return clean(value)
+  const known=clean(value)
+  if (!known || ['UNKNOWN','N/A','UNRESOLVED','NONE'].includes(known.toUpperCase())) return ''
+  return specValue(known)
 }
 export function studioSpecRows(item, includeUnknown=false) {
   const specs=item?.specs || {}
@@ -96,7 +100,31 @@ export function studioVariantSummary(item) {
   const rows=studioSpecRows(item).slice(0,4)
   const bits=rows.map(row => row.key==='sizeCode' ? row.label+' '+row.value : row.value)
   if (identity) bits.push(identity)
-  return bits.length ? bits.join(' · ') : clean(item?.label) || '规格待核对'
+  return bits.length ? bits.join(' · ') : item?.label ? itemName(item) : '暂无规格'
+}
+// A public label may include an internal importer suffix (e.g. / size-149-stage-11-standard).
+// Use one short choice for the picker, but keep distinguishing values when two sizes coincide.
+export function studioChoice(item, variants = []) {
+  const compact=part => {
+    const rows=studioSpecRows(part).filter(row=>!['suggestedDeck','nutsIncluded','construction','manufacturerComplete'].includes(row.key))
+    return rows.slice(0,2).map(row=>row.value.replace(/ in$/, '″')).join(' · ')
+  }
+  const short=compact(item)
+  if (short && !variants.some(other=>other.key!==item.key && compact(other)===short)) return short
+  const summary=studioVariantSummary(item)
+  if (variants.some(other=>other.key!==item.key && studioVariantSummary(other)===summary)) {
+    return summary + ' · 款式 ' + (variants.findIndex(part=>part.key===item.key)+1)
+  }
+  return summary
+}
+export function studioPartName(item) {
+  if (!item) return ''
+  if (!item.product?.model || item.demo) return itemName(item)
+  const title=studioItemTitle(item)
+  const rows=studioSpecRows(item)
+  if (!rows.length) return title
+  const size=rows[0].value.replace(/ in$/, '″')
+  return title.includes(size) || rows[0].key==='standard' ? title : title + ' · ' + size
 }
 export function studioImage(product) {
   if (product?.imageLicenseStatus!=='AUTHORIZED') return ''
@@ -151,14 +179,12 @@ export function studioChannels(item) {
       && quoteHasPackage(quote) && !!clean(channel.variantLabel) && !item.historicalOnly
     const store=channel.targetType==='STORE_PAGE'||isStoreOrIndex(href)
     const matched=clean(channel.variantLabel)
-    const note=store?'这是店铺入口，不会定位到具体商品。'
-      : channel.availability==='OUT_OF_STOCK'?'核对时显示缺货，实际以商家页面为准。'
-      : exact?'规格已核对；库存、到手价与配送以商家页面为准。'
-      : matched?`请在商家页核对「${matched}」选项。`:'外部商品页，购买前请核对型号和规格。'
+    const note=channel.availability==='OUT_OF_STOCK'?'暂时缺货'
+      : !store && !exact && matched ? '选择规格：'+matched : ''
     let kind=local ? (store?'STORE':exact?'EXACT':'PRODUCT') : 'FOREIGN'
     if (local && channel.availability==='OUT_OF_STOCK' && !store) kind='OUT_OF_STOCK'
-    let label = ({EXACT:'查看该规格',PRODUCT:'打开商品页 · 核对规格',STORE:'查看店铺主页',
-      OUT_OF_STOCK:'查看缺货记录',FOREIGN:channel.market==='OVERSEAS'?'查看海外渠道':'查看地区待核实渠道'})[kind]
+    let label = ({EXACT:'查看该规格',PRODUCT:'商品页 · 需选规格',STORE:'查看店铺主页',
+      OUT_OF_STOCK:'查看缺货记录',FOREIGN:channel.market==='OVERSEAS'?'海外商家':'商家 · 地区未标明'})[kind]
     push(buildChannel(kind,label,href,quote,{
       title: clean(channel.displayName), market:channel.market, variantLabel:matched, note,
       checkedAt: checkedDate(channel.checkedAt), availability: channel.availability,
@@ -180,12 +206,9 @@ export function studioChannels(item) {
       // A few original sources explicitly belong to a different SKU; never offer them for the selected one.
       if (quote.key==='TRUCK-001--cn-price') continue
       const kind=expired?'HISTORICAL':foreign?'FOREIGN':store?'STORE':listing?'RECORDED':'SPEC'
-      const label = {HISTORICAL:'查看历史来源',FOREIGN:'海外资料 · 不代表国内可购',
-        STORE:'查看品牌或店铺目录',RECORDED:'原商品页 · 规格未复核',SPEC:'查看原资料'}[kind]
-      const note=expired?'历史价格不计入当前估算。'
-        : foreign?'未确认大陆配送，不作为国内购买渠道。'
-        : store?'不是具体规格购买链接。'
-        : listing?'原记录可能包含多个规格；当前价格、包装和库存请以商家为准。':'仅供核对资料。'
+      const label = {HISTORICAL:'查看历史来源',FOREIGN:'海外商品资料',
+        STORE:'查看品牌或店铺目录',RECORDED:'商品资料 · 需选规格',SPEC:'查看原资料'}[kind]
+      const note=expired?'历史价格':''
       push(buildChannel(kind,label,href,quote,{market:quote.market,note,checkedAt:checkedDate(src?.collectedDate || src?.collectedAt || quote.collectedDate || quote.collectedAt),
         price: ['HISTORICAL','FOREIGN','RECORDED'].includes(kind) ? studioQuoteAmount(quote) : '', active:false}))
     }
@@ -194,7 +217,7 @@ export function studioChannels(item) {
     const href=studioSafeUrl(source?.url)
     if (href) push(buildChannel('SPEC','查看品牌与规格资料',href,null,{
       title:clean(source.title),checkedAt:checkedDate(source.checkedAt || source.collectedAt || source.collectedDate),
-      note:'规格资料不等于销售承诺。',active:false
+      note:'',active:false
     }))
   }
   return result.sort((a,b)=>channelOrder.indexOf(a.kind)-channelOrder.indexOf(b.kind))
@@ -214,8 +237,8 @@ export function studioDemoCards(items, category='') {
     if (!item || !studioCategory(item.category) || (category&&item.category!==category)||!catalogKey(item.key)) continue
     const family=studioKey(item.productKey)||item.key
     const existing=families.get(family)
-    const product=existing?.product || {key:family,category:item.category,brand:'结构示意',
-      model:clean(item.product?.model)||clean(item.label),demo:true}
+    const product=existing?.product || {key:family,category:item.category,brand:'',
+      model:clean(item.product?.model)||itemName(item).split(' · ')[0],demo:true}
     const variant={...item,product,productKey:family,demo:true,displayQuotes:[],sources:asArray(item.sources)}
     if (existing) {
       if (!existing.variants.some(row=>row.key===item.key)) existing.variants.push(variant)

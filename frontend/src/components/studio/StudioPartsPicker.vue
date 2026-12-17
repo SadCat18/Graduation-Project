@@ -16,6 +16,7 @@ const fixedCategory=computed(()=>props.browse?'':studioCategory(props.category))
 const activeCategory=computed(()=>fixedCategory.value||localCategory.value)
 const dimension=computed(()=>studioDimensions[activeCategory.value])
 const entries=computed(()=>Object.entries(studioCategoryLabels).filter(([key])=>!props.assemblyOnly||key!=='COMPLETE'))
+const filtering=ref(props.browse)
 const fields=reactive({keyword:'',brand:'',measure:''})
 const applied=ref({})
 const cards=ref([]), page=ref(1), total=ref(0), loading=ref(false), fault=ref(''), fieldError=ref('')
@@ -25,6 +26,8 @@ const pageCount=computed(()=>Math.max(1,Math.ceil(total.value/size)))
 const searched=computed(()=>Object.values(applied.value).some(Boolean))
 const fallback=computed(()=>!props.browse && !loading.value && !cards.value.length && !searched.value
   ? studioDemoCards(props.demoCandidates,activeCategory.value) : [])
+const showInstalled=computed(()=>!!props.selectedKey && !loading.value &&
+  ![...cards.value, ...fallback.value].some(card=>card.variants.some(part=>part.key===props.selectedKey)))
 const ariaStatus=computed(()=>loading.value?'正在读取配件':fault.value?'配件暂时无法读取'
   : total.value?`共 ${total.value} 款，第 ${page.value} 页`:'没有配件')
 const title=computed(()=>fixedCategory.value ? `选择${studioCategoryLabels[fixedCategory.value]}` : '查找配件')
@@ -48,7 +51,7 @@ async function load(wanted=1) {
   } catch {
     if (request!==ticket) return
     page.value=target;total.value=0
-    fault.value='暂时无法加载已发布配件，请重试。'
+    fault.value='配件加载失败'
   } finally { if (request===ticket) loading.value=false }
 }
 function submit() {
@@ -85,20 +88,23 @@ onBeforeUnmount(()=>{ticket++})
 
 <template>
   <section class="studio-picker" :aria-label="title">
-    <header v-if="!compact" class="studio-picker-top">
-      <div><p class="studio-picker-kicker">配件目录</p><h2>{{ title }}</h2></div>
+    <header v-if="!compact && !browse" class="studio-picker-top">
+      <h2>{{ title }}</h2>
       <span v-if="!loading && total" class="studio-picker-count">{{ total }} 款</span>
     </header>
 
     <form class="studio-search" aria-label="搜索配件" @submit.prevent="submit">
       <div class="studio-search-field">
-        <AppIcon name="search" :size="17" />
         <input v-model="fields.keyword" type="search" inputmode="search" maxlength="100" aria-label="品牌、型号或规格名称" placeholder="品牌、型号或尺寸" />
+        <button type="submit" class="studio-search-action" aria-label="搜索" :disabled="loading" title="搜索"><AppIcon name="search" :size="18" /></button>
       </div>
-      <button type="submit" class="studio-search-action" :disabled="loading">搜索</button>
-      <details class="studio-filters" :open="browse">
-        <summary>筛选<template v-if="applied.brand || applied.measure"> · 已启用</template></summary>
-        <div class="studio-filter-fields">
+      <button type="button" class="studio-filter-toggle" :class="{ 'is-filtered': applied.brand || applied.measure }"
+        :aria-expanded="filtering" aria-label="筛选" title="筛选" @click="filtering=!filtering">
+        <svg width="19" height="19" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" fill="none" aria-hidden="true">
+          <path d="M3 7h4m6 0h8M3 17h8m6 0h4"/><circle cx="10" cy="7" r="3"/><circle cx="14" cy="17" r="3"/>
+        </svg>
+      </button>
+      <div v-show="filtering" class="studio-filter-fields">
           <label v-if="!fixedCategory">配件种类
             <select v-model="localCategory">
               <option value="">全部类别</option>
@@ -111,30 +117,38 @@ onBeforeUnmount(()=>{ticket++})
           <label v-if="dimension">{{ dimension.label }}
             <input v-model="fields.measure" inputmode="decimal" maxlength="10" :placeholder="dimension.example" />
           </label>
-        </div>
-      </details>
+          <button type="submit" class="studio-apply" :disabled="loading">应用筛选</button>
+      </div>
       <button v-if="searched || fields.keyword || fields.brand || fields.measure" type="button" class="studio-clear" @click="clear">清除条件</button>
     </form>
 
     <p v-if="fieldError" class="studio-invalid-search" role="alert">{{ fieldError }}</p>
     <p class="studio-sr-status" role="status" aria-live="polite">{{ ariaStatus }}</p>
+    <div v-if="showInstalled && $slots.installed" class="studio-installed">
+      <slot name="installed" /><slot name="lock" /><slot name="remove" />
+    </div>
     <div :aria-busy="loading" :class="['studio-picker-results',{ 'studio-catalog-grid':browse }]">
       <div v-if="loading" class="studio-picker-skeleton" aria-hidden="true"><i></i><i></i><i></i></div>
       <div v-else-if="fault" class="studio-picker-state" role="alert"><p>{{ fault }}</p><button type="button" @click="load(page)">重试</button></div>
-      <div v-else-if="!cards.length" class="studio-picker-state">
-        <strong>{{ searched ? '没有匹配的配件' : '还没有已发布的配件' }}</strong>
-        <p>{{ searched ? '试试删掉部分关键词，或清除尺寸和品牌筛选。' : '资料审核发布后会出现在这里。不会把示意模型当成商品。' }}</p>
+      <div v-else-if="!cards.length && !fallback.length" class="studio-picker-state">
+        <strong>{{ searched ? '没有匹配的配件' : '暂无配件' }}</strong>
         <button v-if="searched" type="button" @click="clear">清除筛选</button>
       </div>
-      <StudioCatalogCard v-for="card in cards" :key="card.product.key" :card="card" :selected-key="selectedKey"
+      <StudioCatalogCard v-for="card in cards" :key="card.product.key" :card="card" :selected-key="selectedKey" :compact="compact"
         :preferred-key="preferredKey" :locked="locked" :action-label="actionLabel" :allow-complete="browse && !assemblyOnly"
-        @pick="emit('pick',$event)" @compare="emit('compare',$event)" />
+        @pick="emit('pick',$event)" @compare="emit('compare',$event)">
+        <template #lock><slot name="lock" /></template>
+        <template #remove><slot name="remove" /></template>
+      </StudioCatalogCard>
     </div>
 
     <template v-if="fallback.length">
-      <p class="studio-demo-notice">下面是结构演示件。可以用于预览，不是商品，也不参与购买渠道匹配。</p>
+      <p class="studio-demo-notice">示范配件</p>
       <StudioCatalogCard v-for="card in fallback" :key="card.product.key" :card="card" :selected-key="selectedKey"
-        :locked="locked" :action-label="'加入示意'" @pick="emit('pick',$event)" />
+        :compact="compact" :locked="locked" action-label="试装" @pick="emit('pick',$event)" @compare="emit('compare',$event)">
+        <template #lock><slot name="lock" /></template>
+        <template #remove><slot name="remove" /></template>
+      </StudioCatalogCard>
     </template>
 
     <nav v-if="!loading && !fault && pageCount>1" class="studio-catalog-paging" aria-label="配件目录分页">
@@ -148,13 +162,12 @@ onBeforeUnmount(()=>{ticket++})
 <style scoped>
 .studio-picker { display:grid; gap:12px; min-width:0; color:var(--lg-text,#172420); }
 .studio-picker-top { display:flex; justify-content:space-between; align-items:end; gap:8px; }
-.studio-picker-kicker { margin:0 0 3px; font-size:.69rem; font-weight:740; letter-spacing:.1em; color:var(--lg-accent,#175f52); }
 .studio-picker-top h2 { margin:0; font-size:1.1rem; letter-spacing:-.035em; }
 .studio-picker-count { font-size:.78rem; color:var(--lg-muted,#4b6056); }
 .studio-search { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:6px; align-items:center; min-width:0; }
 .studio-search-field {
-  display:flex; align-items:center; gap:8px; color:var(--lg-muted,#4b6056); min-width:0; border-radius:9px; padding:0 8px;
-  border:1px solid var(--lg-input-border,#809188); background:var(--lg-surface,#fff); min-height:44px; box-sizing:border-box;
+  display:flex; align-items:center; gap:8px; color:var(--lg-muted); min-width:0; border-radius:12px; padding:0 0 0 14px;
+  background:var(--lg-soft); min-height:44px; box-sizing:border-box;
 }
 .studio-search-field svg { flex:none; }
 .studio-search-field input {
@@ -168,16 +181,24 @@ onBeforeUnmount(()=>{ticket++})
   background:var(--lg-surface,#fff); color:var(--lg-text,#172420); font-size:.8rem; font-weight:680;
 }
 .studio-picker button:disabled { opacity:.55; }
-.studio-picker .studio-search-action { background:var(--lg-primary,#cce785); color:var(--lg-on-primary,#142319); border-color:transparent; }
-.studio-filters { grid-column:1 / -1; min-width:0; }
-.studio-filters summary { cursor:pointer; display:list-item; padding:0 4px; line-height:44px; min-height:44px; font-size:.78rem; color:var(--lg-muted,#4b6056); }
-.studio-filter-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(120px,100%),1fr)); gap:6px; min-width:0; }
+.studio-picker .studio-search-action,.studio-picker .studio-filter-toggle {
+  min-width:44px; padding:0; display:grid; place-items:center; border:none; background:transparent;
+  color:var(--lg-muted); border-radius:12px;
+}
+.studio-picker .studio-apply { align-self:end; background:var(--lg-primary); color:var(--lg-on-primary); border-color:transparent; }
+.studio-picker .studio-filter-toggle[aria-expanded=true],.studio-picker .studio-search-action:hover,.studio-picker .studio-filter-toggle:hover {
+  color:var(--lg-accent); background:var(--lg-soft);
+}
+.studio-picker .is-filtered { position:relative; }
+.studio-picker .is-filtered::after { content:""; position:absolute; width:6px; height:6px; top:6px; right:6px; border-radius:50%; background:var(--lg-accent); }
+.studio-installed { display:flex; align-items:center; gap:4px; flex-wrap:wrap; background:var(--lg-soft); padding-inline:6px; border-radius:12px; }
+.studio-filter-fields { grid-column:1 / -1; display:grid; grid-template-columns:repeat(auto-fit,minmax(min(113px,100%),1fr)); gap:6px; min-width:0; }
 .studio-filter-fields label { display:grid; gap:4px; font-size:.74rem; margin:0; min-width:0; color:var(--lg-muted,#4b6056); }
 .studio-filter-fields :is(select,input) {
   padding:5px 7px; box-sizing:border-box; margin:0; min-height:44px; width:100%; min-width:0; border-radius:8px;
   border:1px solid var(--lg-input-border,#809188); color:var(--lg-text,#172420); background:var(--lg-surface,#fff); font-size:.82rem;
 }
-.studio-picker .studio-clear { grid-column:1 / -1; justify-self:start; }
+.studio-picker .studio-clear { grid-column:1 / -1; justify-self:start; border:none; background:transparent; color:var(--lg-accent); min-height:34px; padding:0 4px; }
 .studio-picker-results { display:grid; gap:8px; min-width:0; }
 .studio-catalog-grid { grid-template-columns: repeat(auto-fit,minmax(min(310px,100%),1fr)); align-items:start; gap:14px; }
 .studio-picker-skeleton,.studio-picker-state { grid-column:1 / -1; }
@@ -191,4 +212,5 @@ onBeforeUnmount(()=>{ticket++})
 .studio-catalog-paging { display:flex; justify-content:center; align-items:center; flex-wrap:wrap; gap:8px; color:var(--lg-muted,#4b6056); font-size:.8rem; }
 .studio-picker :is(button,select,summary):focus-visible { outline:2px solid var(--lg-focus,#166153); outline-offset:2px; }
 .studio-sr-status { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
+@media(max-width:860px) { .studio-search-field input,.studio-filter-fields :is(input,select) { font-size:16px; } }
 </style>

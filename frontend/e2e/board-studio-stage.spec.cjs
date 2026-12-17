@@ -67,6 +67,7 @@ test('fallback accepts view and slot actions on mobile; empty workbench never di
   await page.keyboard.press('Enter')
   await expect(page.getByRole('dialog',{name:'挑选配件'})).toBeVisible()
   await page.keyboard.press('Escape')
+  await page.getByRole('button',{name:'更多搭配选项'}).click()
   await page.getByRole('button',{name:'从空白开始',exact:true}).click()
   await expect(stage.getByText('还没选配件')).toBeVisible()
   await expect(stage.locator('[data-projected-part=WHEEL]')).toHaveCount(0)

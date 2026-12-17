@@ -23,20 +23,20 @@ const differences=computed(()=>new Set(fields.value.filter(([key])=>{
 }).map(([key])=>key)))
 const notes={
   DECK:'重点看板宽和轴距。同宽度也可能是不同轴距、不同板型。',
-  TRUCK:'型号数字不等于实际轴宽。先对比真实轴宽，再看桥高和来源建议板宽。',
+  TRUCK:'优先比较轴宽和桥高。',
   WHEEL:'先比轮径和接地宽；只有同一硬度体系的硬度值才适合直接对照。',
-  BEARING:'同为 608 标准不代表同套包装数量、材料或内部结构；这些需要查来源。',
+  BEARING:'对比轴承材质与每套数量。',
   GRIP:'按砂纸宽和长与实际板面比较，同宽不代表能覆盖同长度。',
   HARDWARE:'区分长度、头型与包装，装垫片时请再次核对螺丝长度。',
-  RISER:'高度不同会改变离地和螺丝需求；不能仅凭尺寸保证不会咬轮。',
-  COMPLETE:'先对比成品板宽；厂家没公布的内部配件不自行补全。'
+  RISER:'垫片越厚，通常需要的桥钉越长。',
+  COMPLETE:'先比较整板宽度。'
 }
 const bodyNote=computed(()=>{
   const base=notes[comparisonCategory.value] || ''
   if (comparisonCategory.value==='TRUCK' && compared.value.length===2) {
     const widths=compared.value.map(item=>item.specs?.axleWidthInch)
     if (widths.every(value=>typeof value==='number'&&Number.isFinite(value)&&value>0) && widths[0]!==widths[1]) {
-      return `${base} 这两款轴宽居中安装时，每侧约相差 ${(Math.abs(widths[0]-widths[1])*12.7).toFixed(1)} mm；这不是适配结论。`
+      return `${base} 这两款轴宽居中安装时，每侧约相差 ${(Math.abs(widths[0]-widths[1])*12.7).toFixed(1)} mm。`
     }
   }
   return base
@@ -83,7 +83,7 @@ function clear() {
 function channelSummary(item) {
   const rows = studioChannels(item)
   const known=rows.filter(row=>row.active).length
-  return known ? `${known} 个已核对国内渠道` : rows.length ? '仅有资料或历史来源' : '暂无渠道资料'
+  return known ? `${known} 个国内渠道` : rows.length ? '暂无国内渠道' : '暂无渠道资料'
 }
 </script>
 
@@ -91,12 +91,10 @@ function channelSummary(item) {
   <section class="studio-parts-page" aria-label="滑板配件库">
     <header class="parts-hero">
       <div class="parts-hero-copy">
-        <p class="parts-hero-kicker">滑板实验室 / 零件库</p>
         <h1>滑板配件库</h1>
-        <p>看清楚不同规格的差异，再决定怎么搭。这里不出售商品；购买请跳转相应店铺，实际价格与库存以商家为准。</p>
       </div>
       <RouterLink :to="returning ? returnRoute : studioPath" class="parts-hero-link">
-        <AppIcon :name="returning ? 'arrow-left' : 'target'" :size="18" /> {{ returning ? '返回当前搭配' : '打开组装工作台' }}
+        <AppIcon :name="returning ? 'arrow-left' : 'target'" :size="18" /> {{ returning ? '返回当前搭配' : '去装板' }}
       </RouterLink>
     </header>
     <div v-if="compared.length" class="parts-compare-tray">
@@ -132,14 +130,8 @@ function channelSummary(item) {
 
 <style scoped>
 .studio-parts-page { width:min(100%,1240px); margin:0 auto; display:grid; gap:18px; min-width:0; color:var(--lg-text,#172420); }
-.parts-hero {
-  padding:clamp(18px,5vw,50px); border:1px solid var(--lg-border,#d8e0d8); border-radius:24px; display:flex; flex-wrap:wrap;
-  align-items:end; justify-content:space-between; gap:13px; color:var(--lg-text,#172420);
-  background:radial-gradient(ellipse at 84% -20%,var(--lg-glow,#e0eddb),transparent 58%),var(--lg-surface,#fff);
-}
-.parts-hero h1 { font-size:clamp(1.6rem,6vw,3.1rem); margin:0; letter-spacing:-.055em; line-height:1.05; }
-.parts-hero p { max-width:60ch; margin:9px 0 0; color:var(--lg-muted,#4b6056); font-size:.9rem; line-height:1.65; }
-.parts-hero .parts-hero-kicker { font-weight:700; font-size:.72rem; color:var(--lg-accent,#175f52); letter-spacing:.1em; margin:0 0 8px; }
+.parts-hero { display:flex; align-items:center; justify-content:space-between; gap:12px; color:var(--lg-text); padding-top:16px; }
+.parts-hero h1 { font-size:clamp(21px, 2.4vw, 34px); margin:0; letter-spacing:-.04em; line-height:1.2; font-weight:730; }
 .parts-hero-link,.parts-compare-panel button,.parts-compare-tray button {
   box-sizing:border-box; border-radius:10px; display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:44px;
   padding:6px 11px; border:1px solid var(--lg-border,#d8e0d8); background:var(--lg-surface,#fff); color:var(--lg-text,#172420);
@@ -171,6 +163,6 @@ function channelSummary(item) {
 .parts-compare-actions button { padding:5px 6px; }
 .studio-parts-page :is(button,a):focus-visible,.parts-compare-panel h2:focus { outline:2px solid var(--lg-focus,#166153); outline-offset:2px; }
 @media(max-width:540px) {
-  .parts-hero { border-radius:17px; } .parts-compare-grid { grid-template-columns:repeat(auto-fit,minmax(min(118px,100%),1fr)); }
+  .parts-compare-grid { grid-template-columns:repeat(auto-fit,minmax(min(118px,100%),1fr)); }
 }
 </style>

@@ -50,6 +50,33 @@ test('detail and explicit back preserve the desktop list filters and page', asyn
   await expect(page.locator('.post-card-item')).toContainText(oldPost.title)
 })
 
+for (const role of ['ADMIN', 'USER']) {
+  test(role + ' can read a post without losing the session to a restricted member request', async ({ page }) => {
+    await setup(page)
+    const personal = []
+    await page.addInitScript(role => {
+      if (location.pathname !== '/community') return
+      localStorage.setItem('skate_token', 'LOCAL_TEST_ONLY')
+      localStorage.setItem('skate_role', role)
+    }, role)
+    await page.route(/\/api\/user\/(?:my-content|profile)$/, async route => {
+      const path = new URL(route.request().url()).pathname
+      personal.push(path)
+      return route.fulfill({ status: 403, json: { code: 403, message: '无权访问' } })
+    })
+    await page.goto(listUrl)
+    await page.getByRole('link', { name: oldPost.title, exact: true }).click()
+    await expect(page.getByRole('heading', { name: oldPost.title, exact: true })).toBeVisible()
+    await page.reload()
+    await expect(page.getByRole('heading', { name: oldPost.title, exact: true })).toBeVisible()
+    await expect(page).toHaveURL(/\/community\/post\/10\?/)
+    expect(await page.evaluate(() => localStorage.getItem('skate_token'))).toBe('LOCAL_TEST_ONLY')
+    expect(personal.sort()).toEqual(role === 'ADMIN' ? [] : [
+      '/api/user/my-content', '/api/user/my-content', '/api/user/profile', '/api/user/profile'
+    ])
+  })
+}
+
 test('successful publish opens returned post, then refreshes unchanged list filters', async ({ page }) => {
   const calls = await setup(page, true)
   await page.goto(listUrl)

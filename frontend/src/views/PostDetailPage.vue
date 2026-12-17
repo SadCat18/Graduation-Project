@@ -158,7 +158,7 @@ async function sendComment() {
 async function loadSavedStatus() {
   const token = getToken()
   const id = postId.value
-  if (!token) return
+  if (!token || getRole() !== 'USER') return
   try {
     const data = await api.myContent()
     if (!detailAlive || token !== getToken() || id !== postId.value) return

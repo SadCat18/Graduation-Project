@@ -44,6 +44,18 @@ describe('studio assembly, sharing and save',()=>{
     s.startBlank();expect(Object.keys(s.selection.value)).toHaveLength(0)
     s.reset();expect(s.status.value).toBe('demo')
   })
+  it('edits the demo directly and can undo the first replacement without saving',async()=>{
+    const s=mountStudio()
+    expect(s.status.value).toBe('demo')
+    s.setPart('TRUCK',studyParts.TRUCK[1])
+    expect(s.status.value).toBe('editing')
+    await flush()
+    expect(s.selection.value.TRUCK.key).toBe(studyParts.TRUCK[1].key)
+    s.undo()
+    expect(s.status.value).toBe('demo')
+    expect(s.selection.value.TRUCK.key).toBe(studyParts.TRUCK[0].key)
+    expect(mock.api.save).not.toHaveBeenCalled()
+  })
   it('ignores preferences as dimensions, keeps official prices unknown, saves only a server-calculated snapshot',async()=>{
     mock.auth.token='viewer';mock.auth.role='USER'
     const s=mountStudio();s.startDemo();await flush()

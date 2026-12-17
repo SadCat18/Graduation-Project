@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { studioCatalogCards,studioChannels,studioDemoCards,studioImage,studioQuoteAmount,
+import { studioCatalogCards,studioChannels,studioChoice,studioDemoCards,studioPartName,studioImage,studioQuoteAmount,
   studioSafeUrl,studioSpecRows,studioVariantSummary } from './catalog'
 
 const model={
@@ -19,6 +19,18 @@ const channel=(extra={})=>({url:'https://shop.example.test/products/truck?varian
   checkedAt:'2026-12-17T05:00:00Z',...extra})
 
 describe('studio catalog view evidence',()=>{
+  it('uses readable dimensions, not imported labels, and never collapses different choices',()=>{
+    const { variants }=studioCatalogCards([model])[0]
+    const truck={...variants[0],label:'Truck family / size-144-stage-11-standard'}
+    expect(studioPartName(truck)).toBe('Example Truck family · 144')
+    expect(studioChoice(truck,variants)).toBe('144 · 8.25″')
+    const graphic={...truck,key:'test-144-extra',identity:{graphic:'Silver'}}
+    expect(studioChoice(graphic,[truck,graphic])).toContain('Silver')
+    const sameSize=[truck,{...truck,key:'other-id'}]
+    const names=sameSize.map(item=>studioChoice(item,sameSize))
+    expect(new Set(names).size).toBe(2)
+    expect(names.join('')).not.toMatch(/size-144|other-id|test-144/)
+  })
   it('does not show another variant quote or archived selectable SKU',()=>{
     const cards=studioCatalogCards([{...model,displayQuotes:[quote(),quote({variantKey:'test-149',amountCents:13500})]}])
     expect(cards[0].variants.map(item=>item.key)).toEqual(['test-144','test-149'])

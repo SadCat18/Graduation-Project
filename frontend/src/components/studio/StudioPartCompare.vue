@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from 'vue'
 import AppIcon from '../AppIcon.vue'
+import { studioPartName } from '../../studio/catalog'
 import { specValue } from '../../board/presentation'
 import { safeSource } from '../../board/state'
 
@@ -29,7 +30,7 @@ function known(value) {
       : typeof value === 'boolean'
 }
 function format(value, unit = '') {
-  if (!known(value)) return '待核'
+  if (!known(value)) return '—'
   return specValue(value) + unit
 }
 function inches(value) {
@@ -54,7 +55,7 @@ const rows = computed(() => {
   }
   if (props.category === 'TRUCK') {
     const values = sides.value.map(axleOffset)
-    if (values.some(Boolean)) records.push({ label: '轴端相对板边', values: values.map(value => value || '待核') })
+    if (values.some(Boolean)) records.push({ label: '轴端相对板边', values: values.map(value => value || '—') })
   }
   return records
 })
@@ -69,23 +70,19 @@ const sourceLinks = computed(() => {
   }
   return [...unique].map(([href, label]) => ({ href, label }))
 })
-const partLabel = part => part?.label || props.categoryLabel
+const partLabel = part => studioPartName(part) || props.categoryLabel
 </script>
 
 <template>
-  <section class="studio-compare" data-testid="studio-compare" aria-labelledby="studio-compare-title" tabindex="-1">
-    <header>
-      <h3 id="studio-compare-title">{{ sides.length === 2 ? '规格对照' : categoryLabel + '规格' }}</h3>
-      <span v-if="sides.length === 2" class="studio-compare-tag">同类比较</span>
-    </header>
-    <p v-if="!sides.length" class="studio-compare-note">选中一个候选，即可查看具体规格。</p>
+  <section class="studio-compare" data-testid="studio-compare" :aria-label="categoryLabel + '参数'" tabindex="-1">
+    <p v-if="!sides.length" class="studio-compare-note">请选择配件</p>
     <template v-else-if="rows.length">
       <table>
         <thead>
           <tr>
             <th scope="col">参数</th>
             <th v-for="(part, i) in sides" :key="part.key" scope="col"
-              :aria-label="partLabel(part)">{{ i === 0 && current ? '当前' : '候选' }}</th>
+              :aria-label="partLabel(part)">{{ i === 0 && current ? '已装' : '对比' }}<span>{{ partLabel(part) }}</span></th>
           </tr>
         </thead>
         <tbody>
@@ -95,9 +92,9 @@ const partLabel = part => part?.label || props.categoryLabel
           </tr>
         </tbody>
       </table>
-      <p v-if="showAxleNote" class="studio-compare-note">按居中安装比较轴端，并非轮子外缘。厂家适配区间是建议，不能据此断言装不上。</p>
+      <p v-if="showAxleNote" class="studio-compare-note">轴端偏移按居中安装计算。</p>
     </template>
-    <p v-else class="studio-compare-note">这件配件还没有可核实的对照参数。</p>
+    <p v-else class="studio-compare-note">暂无详细规格</p>
     <ul v-if="sourceLinks.length" class="studio-spec-sources" aria-label="规格来源">
       <li v-for="source in sourceLinks" :key="source.href">
         <a :href="source.href" target="_blank" rel="noopener noreferrer">
@@ -110,12 +107,10 @@ const partLabel = part => part?.label || props.categoryLabel
 </template>
 
 <style scoped>
-.studio-compare { padding: 12px; margin-top: 12px; border: 1px solid var(--lg-border); border-radius: 12px; background: var(--lg-soft); }
+.studio-compare { min-width: 0; }
 .studio-compare:focus-visible { outline: 2px solid var(--lg-focus); outline-offset: 2px; }
-.studio-compare header { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-.studio-compare h3 { margin: 0; font-size: 14px; line-height: 1.4; }
-.studio-compare-tag { padding: 2px 6px; border-radius: 6px; color: var(--lg-accent); background: var(--lg-surface); font-size: 11px; white-space: nowrap; }
-.studio-compare table { width: 100%; margin-top: 5px; border-collapse: collapse; font-size: 13px; line-height: 1.45; }
+.studio-compare thead span { display:block; font-size:12px; margin-top:4px; font-weight:600; overflow-wrap:anywhere; }
+.studio-compare table { width: 100%; table-layout: fixed; margin-top: 5px; border-collapse: collapse; font-size: 13px; line-height: 1.45; }
 .studio-compare th { font-weight: 540; }
 .studio-compare th,.studio-compare td { padding: 6px 3px; border-bottom: 1px solid var(--lg-border); }
 .studio-compare th:first-child { padding-left: 0; color: var(--lg-muted); text-align: start; }
