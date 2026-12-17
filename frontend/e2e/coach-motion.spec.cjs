@@ -12,6 +12,9 @@ const answer = {
 }
 const related = { relatedVideos: [{videoId: 2, title: '脚刹和低速控板', url: 'https://www.bilibili.com'}] }
 const ok = (route, data) => route.fulfill({ json: {code: 200, data} })
+const bounds = node => node.boundingBox()
+const right = box => box.x + box.width
+const sameEdge = (a, b) => expect(Math.abs(a - b)).toBeLessThanOrEqual(1)
 
 for (const [width, height, theme, reduce] of [[1366,768,'light',false],[1366,768,'dark',false],[390,844,'dark',false],[320,568,'light',true]]) {
   test(`coach shows a single pending question and respects motion preferences at ${width}px (${theme})`, async ({page}, info) => {
@@ -82,6 +85,15 @@ for (const [width, height, theme, reduce] of [[1366,768,'light',false],[1366,768
         await expect(page.locator('.mobile-bottom-nav .has-current svg')).toHaveCSS('color', 'rgb(150, 196, 170)')
       }
     }
+    const [field, action, waitBubble, userBubble] = await Promise.all([
+      bounds(input), bounds(page.getByRole('button',{name:'等待回复'})),
+      bounds(waiting.locator('.coach-wait-bubble')), bounds(log.locator('.message-user .message-card'))
+    ])
+    const userAvatar = log.locator('.message-user .avatar-chip')
+    const authorRail = width > 520 ? 43 : 0
+    sameEdge(waitBubble.x, field.x + authorRail)
+    sameEdge(right(userBubble) + authorRail, right(action))
+    if (width > 520) sameEdge(right(await bounds(userAvatar)), right(action))
     const deck = waiting.locator('.wait-deck')
     expect(await deck.evaluate(node => getComputedStyle(node).animationName !== 'none')).toBe(!reduce)
     await page.screenshot({path: info.outputPath('waiting.png')})
@@ -95,6 +107,10 @@ for (const [width, height, theme, reduce] of [[1366,768,'light',false],[1366,768
     await expect(log.getByText('平地练习注意事项')).toBeVisible()
     await expect(log.getByRole('button',{name:/平地练习注意事项/})).toHaveCount(0)
     await expect(log.getByRole('button',{name:'脚刹和低速控板',exact:false})).toContainText('文字课程')
+    const replyRail = (await bounds(log.locator('.message-assistant .message-card'))).x
+    sameEdge(replyRail, waitBubble.x)
+    sameEdge((await bounds(log.locator('.related-card'))).x, replyRail)
+    if (width > 520) sameEdge((await bounds(log.locator('.message-assistant .avatar-chip'))).x, field.x)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     await page.screenshot({path: info.outputPath('answer.png')})
     await log.getByRole('button',{name:answer.suggestions[0]}).click()
@@ -102,3 +118,38 @@ for (const [width, height, theme, reduce] of [[1366,768,'light',false],[1366,768
     expect(sends).toBe(1)
   })
 }
+
+test('coach aligns saved-message placeholders and caps long bubbles instead of the transcript', async ({page}) => {
+  await page.setViewportSize({width:1600,height:800})
+  let history
+  const longQuestion = question.repeat(18)
+  const longReply = '穿好护具，在平地把重心留在板上，确认可以随时停下，再开始练习。'.repeat(24)
+  await page.addInitScript(() => {
+    localStorage.setItem('skate_token','OFFLINE_COACH_TEST_ONLY')
+    localStorage.setItem('skate_role','USER')
+    localStorage.setItem('skate_name','对齐测试')
+  })
+  await page.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname
+    if (path === '/api/ai/coach/sessions') return ok(route,[{sessionId:'long',title:'长消息回归'}])
+    if (path === '/api/ai/coach/sessions/long/messages') { history=route; return }
+    return ok(route,[])
+  })
+  await page.goto('/ai-coach')
+  const input=page.getByRole('textbox',{name:'向 AI 滑板老师提问'})
+  const log=page.getByRole('log',{name:'对话内容'})
+  const placeholder=log.getByRole('status')
+  await expect(placeholder).toContainText('正在载入历史消息')
+  sameEdge((await bounds(placeholder)).x,(await bounds(input)).x+43)
+  await ok(history, { title:'长消息回归', messages:[{role:'USER',content:longQuestion},{role:'ASSISTANT',content:longReply}] })
+  await expect(log.getByText(longReply,{exact:true})).toBeVisible()
+  const assistant=await bounds(log.locator('.message-assistant .message-card'))
+  const user=await bounds(log.locator('.message-user .message-card'))
+  const row=await bounds(log.locator('.message-assistant'))
+  sameEdge(assistant.x,row.x+43)
+  sameEdge(right(user)+43,right(row))
+  expect(assistant.width).toBeLessThanOrEqual(705)
+  expect(user.width).toBeLessThanOrEqual(609)
+  expect(row.width).toBeGreaterThan(850)
+  expect(await log.evaluate(el => el.scrollHeight>el.clientHeight && el.scrollWidth===el.clientWidth)).toBe(true)
+})
