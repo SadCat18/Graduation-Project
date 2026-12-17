@@ -4,6 +4,7 @@ import com.skatehub.config.NewsSyncProperties;
 import com.skatehub.util.ApiResponse;
 import com.skatehub.util.PageResult;
 import com.skatehub.pojo.admin.AdminCommentContextResponse;
+import com.skatehub.pojo.admin.AdminPasswordUpdateRequest;
 import com.skatehub.pojo.admin.AdminProfile;
 import com.skatehub.pojo.admin.AdminProfileUpdateRequest;
 import com.skatehub.pojo.admin.AdminCommentResponse;
@@ -89,6 +90,13 @@ public class AdminController {
         CurrentUser current = SecurityUtils.currentUser();
         return ApiResponse.success(audit(current, "ADMIN", current.id(), "UPDATE_PROFILE",
                 () -> adminService.updateProfile(current, request)));
+    }
+
+    @PutMapping("/profile/password")
+    public ApiResponse<Void> updatePassword(@Valid @RequestBody AdminPasswordUpdateRequest request) {
+        CurrentUser current = SecurityUtils.currentUser();
+        auditVoid(current, "ADMIN", current.id(), "UPDATE_PASSWORD", () -> adminService.updatePassword(current, request));
+        return ApiResponse.success();
     }
 
     @GetMapping("/users")

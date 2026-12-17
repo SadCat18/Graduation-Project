@@ -13,7 +13,7 @@ import com.skatehub.service.PrivateMessageService;
 import com.skatehub.service.PrivateStickerService;
 import com.skatehub.util.ApiResponse;
 import com.skatehub.util.CurrentUser;
-import com.skatehub.util.SecurityUtils;
+import com.skatehub.service.MemberIdentityService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Positive;
 import lombok.RequiredArgsConstructor;
@@ -36,6 +36,7 @@ import java.nio.charset.StandardCharsets;
 @RequiredArgsConstructor
 @Validated
 public class PrivateMessageController {
+    private final MemberIdentityService identity;
 
     private final PrivateMessageService privateMessageService;
 
@@ -43,7 +44,7 @@ public class PrivateMessageController {
 
     @GetMapping("/stickers")
     public ApiResponse<PrivateStickerService.CollectionView> stickers() {
-        return ApiResponse.success(stickers.list(SecurityUtils.currentUser()));
+        return ApiResponse.success(stickers.list(identity.messagingActor()));
     }
 
     @PostMapping(value = "/stickers", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -51,18 +52,18 @@ public class PrivateMessageController {
         if (request.getMultiFileMap().size() != 1 || request.getFiles("file").size() != 1) {
             return new ApiResponse<>(400, "请选择一张图片", null);
         }
-        return ApiResponse.success(stickers.upload(SecurityUtils.currentUser(), request.getFile("file")));
+        return ApiResponse.success(stickers.upload(identity.messagingActor(), request.getFile("file")));
     }
 
     @PostMapping("/conversations/{conversationId}/messages/{messageId}/sticker")
     public ApiResponse<PrivateStickerService.Item> collect(@PathVariable @Positive Long conversationId,
                                                           @PathVariable @Positive Long messageId) {
-        return ApiResponse.success(stickers.collect(SecurityUtils.currentUser(), conversationId, messageId));
+        return ApiResponse.success(stickers.collect(identity.messagingActor(), conversationId, messageId));
     }
 
     @GetMapping("/stickers/{stickerId}/image")
     public ResponseEntity<Resource> stickerImage(@PathVariable @Positive Long stickerId) {
-        var image = stickers.image(SecurityUtils.currentUser(), stickerId);
+        var image = stickers.image(identity.messagingActor(), stickerId);
         if (image == null) return ResponseEntity.notFound().cacheControl(CacheControl.noStore()).build();
         return ResponseEntity.ok().cacheControl(CacheControl.noStore().cachePrivate())
                 .header("X-Content-Type-Options", "nosniff")
@@ -71,13 +72,13 @@ public class PrivateMessageController {
 
     @DeleteMapping("/stickers/{stickerId}")
     public ApiResponse<Void> removeSticker(@PathVariable @Positive Long stickerId) {
-        stickers.remove(SecurityUtils.currentUser(), stickerId);
+        stickers.remove(identity.messagingActor(), stickerId);
         return ApiResponse.success();
     }
 
     @PostMapping("/conversations")
     public ApiResponse<PrivateConversation> createConversation(@RequestBody @Valid ConversationCreateRequest request) {
-        CurrentUser currentUser = SecurityUtils.currentUser();
+        CurrentUser currentUser = identity.messagingActor();
         return ApiResponse.success(privateMessageService.createOrGetConversation(currentUser, request.getTargetUserId()));
     }
 
@@ -87,7 +88,7 @@ public class PrivateMessageController {
             @RequestParam(defaultValue = "20") int size,
             @RequestParam(defaultValue = "") String keyword,
             @RequestParam(defaultValue = "false") boolean unreadOnly) {
-        CurrentUser currentUser = SecurityUtils.currentUser();
+        CurrentUser currentUser = identity.messagingActor();
         return ApiResponse.success(privateMessageService.listConversations(currentUser, page, size, keyword, unreadOnly));
     }
 
@@ -96,7 +97,7 @@ public class PrivateMessageController {
             @PathVariable @Positive(message = "会话ID必须为正数") Long conversationId,
             @RequestParam(required = false) @Positive(message = "游标消息ID必须为正数") Long beforeMessageId,
             @RequestParam(defaultValue = "30") int size) {
-        CurrentUser currentUser = SecurityUtils.currentUser();
+        CurrentUser currentUser = identity.messagingActor();
         return ApiResponse.success(privateMessageService.listMessages(currentUser, conversationId, beforeMessageId, size));
     }
 
@@ -105,7 +106,7 @@ public class PrivateMessageController {
             @PathVariable @Positive(message = "会话ID必须为正数") Long conversationId,
             @RequestParam(required = false) @Positive(message = "游标消息ID必须为正数") Long beforeMessageId,
             @RequestParam(defaultValue = "30") int size) {
-        CurrentUser currentUser = SecurityUtils.currentUser();
+        CurrentUser currentUser = identity.messagingActor();
         return ApiResponse.success(privateMessageService.listMessages(currentUser, conversationId, beforeMessageId, size));
     }
 
@@ -114,26 +115,26 @@ public class PrivateMessageController {
     public ResponseEntity<ApiResponse<PrivateHistoryView.Results>> searchHistory(
             @PathVariable @Positive Long conversationId, @RequestBody PrivateHistoryView.SearchRequest request) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore().cachePrivate()).body(ApiResponse.success(
-                privateMessageService.searchHistory(SecurityUtils.currentUser(), conversationId, request)));
+                privateMessageService.searchHistory(identity.messagingActor(), conversationId, request)));
     }
 
     @GetMapping("/conversations/{conversationId}/history/{messageId}")
     public ResponseEntity<ApiResponse<java.util.List<PrivateHistoryView.Hit>>> historyContext(
             @PathVariable @Positive Long conversationId, @PathVariable @Positive Long messageId) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore().cachePrivate()).body(ApiResponse.success(
-                privateMessageService.historyContext(SecurityUtils.currentUser(), conversationId, messageId)));
+                privateMessageService.historyContext(identity.messagingActor(), conversationId, messageId)));
     }
 
     @GetMapping("/conversations/{conversationId}/spark")
     public ResponseEntity<ApiResponse<PrivateHistoryView.Spark>> spark(@PathVariable @Positive Long conversationId) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore().cachePrivate()).body(ApiResponse.success(
-                privateMessageService.spark(SecurityUtils.currentUser(), conversationId)));
+                privateMessageService.spark(identity.messagingActor(), conversationId)));
     }
 
     @PostMapping("/conversations/{conversationId}/send")
     public ApiResponse<PrivateMessageSendResponse> send(@PathVariable @Positive(message = "会话ID必须为正数") Long conversationId,
                                                         @RequestBody @Valid MessageSendRequest request) {
-        CurrentUser currentUser = SecurityUtils.currentUser();
+        CurrentUser currentUser = identity.messagingActor();
         return ApiResponse.success(privateMessageService.sendMessage(currentUser, conversationId, request));
     }
 
@@ -147,7 +148,7 @@ public class PrivateMessageController {
             return new ApiResponse<>(400, "请选择一个文件", null);
         }
         return ApiResponse.success(privateMessageService.sendAttachment(
-                SecurityUtils.currentUser(), conversationId, request.getFile("file"), request.getFile("thumbnail"), replyToMessageId));
+                identity.messagingActor(), conversationId, request.getFile("file"), request.getFile("thumbnail"), replyToMessageId));
     }
 
     @GetMapping("/conversations/{conversationId}/messages/{messageId}/attachment")
@@ -165,12 +166,12 @@ public class PrivateMessageController {
     @PostMapping("/conversations/{conversationId}/messages/{messageId}/listened")
     public ApiResponse<Void> listened(@PathVariable @Positive Long conversationId,
                                      @PathVariable @Positive Long messageId) {
-        privateMessageService.markListened(SecurityUtils.currentUser(), conversationId, messageId);
+        privateMessageService.markListened(identity.messagingActor(), conversationId, messageId);
         return ApiResponse.success();
     }
 
     private ResponseEntity<Resource> media(Long conversationId, Long messageId, boolean thumbnail) {
-        var file = privateMessageService.attachment(SecurityUtils.currentUser(), conversationId, messageId, thumbnail);
+        var file = privateMessageService.attachment(identity.messagingActor(), conversationId, messageId, thumbnail);
         if (file == null) {
             return ResponseEntity.notFound().cacheControl(CacheControl.noStore()).build();
         }
@@ -188,7 +189,7 @@ public class PrivateMessageController {
     @PostMapping("/conversations/{conversationId}/read")
     public ApiResponse<Void> read(@PathVariable @Positive(message = "会话ID必须为正数") Long conversationId,
                                   @RequestBody(required = false) @Valid PrivateConversationReadRequest request) {
-        CurrentUser currentUser = SecurityUtils.currentUser();
+        CurrentUser currentUser = identity.messagingActor();
         Long lastReadMessageId = request == null ? null : request.getLastReadMessageId();
         privateMessageService.markRead(currentUser, conversationId, lastReadMessageId);
         return ApiResponse.success();
@@ -196,7 +197,7 @@ public class PrivateMessageController {
 
     @GetMapping("/unread-count")
     public ApiResponse<PrivateUnreadCountResponse> unreadCount() {
-        CurrentUser currentUser = SecurityUtils.currentUser();
+        CurrentUser currentUser = identity.messagingActor();
         return ApiResponse.success(new PrivateUnreadCountResponse(privateMessageService.unreadCount(currentUser)));
     }
 }

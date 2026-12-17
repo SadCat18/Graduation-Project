@@ -52,6 +52,7 @@ test('recorded board API: exact budgets, null total lower bound, distinct thickn
  await budget.fill('600');await expect(page.locator('#budget-error')).toHaveCount(0)
  await page.getByPlaceholder('仅记录，不参与排序').fill('42')
  await page.getByRole('button',{name:'查找方案',exact:true}).click()
+ await page.getByRole('dialog',{name:'温馨提示'}).getByRole('button',{name:'继续查找'}).click()
  await page.getByRole('tab',{name:'配件组装（3）'}).click()
  await expect(page.locator('[data-section="reference"]')).toContainText('当前没有完整参考组装方案')
  await expect(page.locator('[data-section="pending"]')).toContainText('已知部分至少超预算186.20元')

@@ -5,12 +5,12 @@ import BoardItemFacts from './BoardItemFacts.vue'
 import BoardChecks from './BoardChecks.vue'
 import BoardPricing from './BoardPricing.vue'
 import BoardPlanTitle from './BoardPlanTitle.vue'
-defineProps({ evaluation: { type: Object, required: true }, title: String, condensed: Boolean, budgetCents: Number })
+defineProps({ evaluation: { type: Object, required: true }, title: String, condensed: Boolean, budgetCents: Number, sharedNotice: Boolean })
 </script>
 <template>
   <section class="board-evaluation">
     <h3><BoardPlanTitle :title="title || (evaluation.kind === 'COMPLETE' ? '成品整板' : '组装方案')" /></h3>
-    <BoardPricing :evaluation="evaluation" :sources="false" :budget-cents="budgetCents" show-budget />
+    <BoardPricing :evaluation="evaluation" :sources="false" :budget-cents="budgetCents" :shared-notice="sharedNotice" show-budget />
     <p v-if="evaluation.snapshotState || !isReference(evaluation) || evaluation.validationState !== 'REFERENCE_ESTIMATE'" class="gear-check-state">
       {{ labelState(evaluation.snapshotState || evaluation.validationState) }}
     </p>

@@ -1,0 +1,867 @@
+{
+  "schemaVersion": 1,
+  "datasetVersion": "2026-12-17-studio-starter-reviewed-01",
+  "products": [
+    {
+      "key": "INDEPENDENT-FORGED-HOLLOW",
+      "version": 1,
+      "legacyEquipmentId": null,
+      "sourceRecordId": "studio-20261217-INDEPENDENT-FORGED-HOLLOW",
+      "category": "TRUCK",
+      "brand": "Independent",
+      "model": "Stage 11 Forged Hollow",
+      "active": true,
+      "description": "锻造底座、中空轴与主桥钉。与 Stage 11 Standard 144 的 55 mm 桥高区分。",
+      "suitabilityTags": [],
+      "levelTags": [],
+      "sources": [
+        {
+          "url": "https://independenttrucks.com/trucks",
+          "title": "Independent 官方桥型与尺寸表",
+          "collectedAt": "2026-12-17T05:47:50Z",
+          "collectedDate": "2026-12-17",
+          "verificationStatus": "VERIFIED",
+          "evidenceRef": "STUDIO_STARTER_PILOT.md#independent",
+          "note": "144 白名单同一轴宽；Forged Hollow 的 53.5 mm 与 Mid Standard 的 52 mm 来自各自型号段落。"
+        }
+      ],
+      "imageSource": null,
+      "imageLicenseStatus": "UNAUTHORIZED",
+      "pricingMode": "REFERENCE"
+    },
+    {
+      "key": "INDEPENDENT-MID-STANDARD",
+      "version": 1,
+      "legacyEquipmentId": null,
+      "sourceRecordId": "studio-20261217-INDEPENDENT-MID-STANDARD",
+      "category": "TRUCK",
+      "brand": "Independent",
+      "model": "MiD Standard Inverted Kingpin",
+      "active": true,
+      "description": "倒置主桥钉；常规高度为 52 mm，与 Stage 11 Standard 的 55 mm 区分。",
+      "suitabilityTags": [],
+      "levelTags": [],
+      "sources": [
+        {
+          "url": "https://independenttrucks.com/trucks",
+          "title": "Independent 官方桥型与尺寸表",
+          "collectedAt": "2026-12-17T05:47:50Z",
+          "collectedDate": "2026-12-17",
+          "verificationStatus": "VERIFIED",
+          "evidenceRef": "STUDIO_STARTER_PILOT.md#independent",
+          "note": "144 白名单同一轴宽；Forged Hollow 的 53.5 mm 与 Mid Standard 的 52 mm 来自各自型号段落。"
+        }
+      ],
+      "imageSource": null,
+      "imageLicenseStatus": "UNAUTHORIZED",
+      "pricingMode": "REFERENCE"
+    },
+    {
+      "key": "WHEEL-009",
+      "legacyEquipmentId": null,
+      "sourceRecordId": "WHEEL-009",
+      "category": "WHEEL",
+      "brand": "DBH",
+      "model": "官方专业板技巧轮（硬轮）",
+      "active": true,
+      "description": "DBH官方商城在售的专业板动作硬轮，入门街式练习用",
+      "suitabilityTags": [
+        "街式",
+        "入门练习"
+      ],
+      "levelTags": [
+        "初学可"
+      ],
+      "sources": [
+        {
+          "url": "https://www.dobyheart.com/product.html",
+          "title": "DBH滑板官网商城",
+          "collectedAt": null,
+          "collectedDate": "2026-10-09",
+          "verificationStatus": "RECORDED",
+          "evidenceRef": "equipment.json#/records/26/spec_source",
+          "note": "仅转写已有资料，本轮未独立复核页面或字段截图。"
+        },
+        {
+          "url": "https://www.dobyheart.com/product.html",
+          "title": "DBH 官方产品目录",
+          "collectedAt": "2026-12-17T05:47:50Z",
+          "collectedDate": "2026-12-17",
+          "verificationStatus": "VERIFIED",
+          "evidenceRef": "STUDIO_STARTER_PILOT.md#dbh",
+          "note": "列出 52 mm / 100A 技巧轮。产品列表非具体购买页，没有核对包装、库存或可下单详情。"
+        }
+      ],
+      "imageSource": null,
+      "imageLicenseStatus": "UNAUTHORIZED",
+      "notes": "轮宽、配方等参数官方商城未标注，记null",
+      "version": 3,
+      "pricingMode": "REFERENCE"
+    }
+  ],
+  "variants": [
+    {
+      "key": "WHEEL-001--diameter-52-hardness-99a-shape-formula-four-classic",
+      "productKey": "WHEEL-001",
+      "label": "Formula Four Classic / diameter-52-hardness-99a-shape-formula-four-classic",
+      "active": true,
+      "specs": {
+        "diameterMm": 52,
+        "hardnessValue": 99.0,
+        "hardnessScale": "A",
+        "widthMm": 32,
+        "contactPatchMm": 15.5,
+        "shape": "Formula Four Classic"
+      },
+      "rawSpec": {
+        "recordSpec": {
+          "size_variants": [
+            {
+              "diameter_mm": 52,
+              "durometer": "99a",
+              "width_mm": 32,
+              "contact_patch_mm": 15.6
+            },
+            {
+              "diameter_mm": 53,
+              "durometer": "99a",
+              "width_mm": 33,
+              "contact_patch_mm": 16
+            },
+            {
+              "diameter_mm": 54,
+              "durometer": "99a",
+              "width_mm": 33.6,
+              "contact_patch_mm": 16.4
+            },
+            {
+              "diameter_mm": 52,
+              "durometer": "101a",
+              "width_mm": 32,
+              "contact_patch_mm": 15.6
+            },
+            {
+              "diameter_mm": 54,
+              "durometer": "101a",
+              "width_mm": 33.6,
+              "contact_patch_mm": 16.4
+            }
+          ],
+          "formula": "Formula Four Urethane（Classic形状页标注可用97/99/101三档硬度）"
+        },
+        "selectedPart": {
+          "diameter_mm": 52,
+          "durometer": "99a",
+          "width_mm": 32,
+          "contact_patch_mm": 15.6
+        }
+      },
+      "sources": [
+        {
+          "url": "https://www.spitfirewheels.com/wheel-shapes/",
+          "title": "Formula Four Shapes - Spitfire Wheels",
+          "collectedAt": null,
+          "collectedDate": "2026-10-09",
+          "verificationStatus": "RECORDED",
+          "evidenceRef": "equipment.json#/records/18/spec/size_variants/0",
+          "note": "仅转写已有资料，本轮未独立复核页面或字段截图。"
+        },
+        {
+          "url": "https://www.spitfirewheels.com/formulafour/",
+          "title": "Spitfire Formula Four Classic 尺寸表",
+          "collectedAt": "2026-12-17T05:47:50Z",
+          "collectedDate": "2026-12-17",
+          "verificationStatus": "VERIFIED",
+          "evidenceRef": "STUDIO_STARTER_PILOT.md#spitfire",
+          "note": "Classic 轮的直径、宽度和滚动面宽。按已存在的 52 / 54 mm 规格订正，不推断库存或扩组合。"
+        }
+      ],
+      "verificationStatus": "RECORDED",
+      "version": 3,
+      "pricingMode": "REFERENCE",
+      "fieldEvidence": [
+        {
+          "field": "widthMm",
+          "value": 32,
+          "checkedAt": "2026-12-17T05:47:50Z",
+          "appliesTo": {
+            "variantKey": "WHEEL-001--diameter-52-hardness-99a-shape-formula-four-classic"
+          },
+          "verificationStatus": "VERIFIED",
+          "factNature": "MANUFACTURER_SPEC",
+          "url": "https://www.spitfirewheels.com/formulafour/",
+          "evidenceRef": "STUDIO_STARTER_PILOT.md#spitfire"
+        },
+        {
+          "field": "contactPatchMm",
+          "value": 15.5,
+          "checkedAt": "2026-12-17T05:47:50Z",
+          "appliesTo": {
+            "variantKey": "WHEEL-001--diameter-52-hardness-99a-shape-formula-four-classic"
+          },
+          "verificationStatus": "VERIFIED",
+          "factNature": "MANUFACTURER_SPEC",
+          "url": "https://www.spitfirewheels.com/formulafour/",
+          "evidenceRef": "STUDIO_STARTER_PILOT.md#spitfire"
+        }
+      ]
+    },
+    {
+      "key": "WHEEL-001--diameter-54-hardness-99a-shape-formula-four-classic",
+      "productKey": "WHEEL-001",
+      "label": "Formula Four Classic / diameter-54-hardness-99a-shape-formula-four-classic",
+      "active": true,
+      "specs": {
+        "diameterMm": 54,
+        "hardnessValue": 99.0,
+        "hardnessScale": "A",
+        "widthMm": 33.5,
+        "contactPatchMm": 16.5,
+        "shape": "Formula Four Classic"
+      },
+      "rawSpec": {
+        "recordSpec": {
+          "size_variants": [
+            {
+              "diameter_mm": 52,
+              "durometer": "99a",
+              "width_mm": 32,
+              "contact_patch_mm": 15.6
+            },
+            {
+              "diameter_mm": 53,
+              "durometer": "99a",
+              "width_mm": 33,
+              "contact_patch_mm": 16
+            },
+            {
+              "diameter_mm": 54,
+              "durometer": "99a",
+              "width_mm": 33.6,
+              "contact_patch_mm": 16.4
+            },
+            {
+              "diameter_mm": 52,
+              "durometer": "101a",
+              "width_mm": 32,
+              "contact_patch_mm": 15.6
+            },
+            {
+              "diameter_mm": 54,
+              "durometer": "101a",
+              "width_mm": 33.6,
+              "contact_patch_mm": 16.4
+            }
+          ],
+          "formula": "Formula Four Urethane（Classic形状页标注可用97/99/101三档硬度）"
+        },
+        "selectedPart": {
+          "diameter_mm": 54,
+          "durometer": "99a",
+          "width_mm": 33.6,
+          "contact_patch_mm": 16.4
+        }
+      },
+      "sources": [
+        {
+          "url": "https://www.spitfirewheels.com/wheel-shapes/",
+          "title": "Formula Four Shapes - Spitfire Wheels",
+          "collectedAt": null,
+          "collectedDate": "2026-10-09",
+          "verificationStatus": "RECORDED",
+          "evidenceRef": "equipment.json#/records/18/spec/size_variants/2",
+          "note": "仅转写已有资料，本轮未独立复核页面或字段截图。"
+        },
+        {
+          "url": "https://www.spitfirewheels.com/formulafour/",
+          "title": "Spitfire Formula Four Classic 尺寸表",
+          "collectedAt": "2026-12-17T05:47:50Z",
+          "collectedDate": "2026-12-17",
+          "verificationStatus": "VERIFIED",
+          "evidenceRef": "STUDIO_STARTER_PILOT.md#spitfire",
+          "note": "Classic 轮的直径、宽度和滚动面宽。按已存在的 52 / 54 mm 规格订正，不推断库存或扩组合。"
+        }
+      ],
+      "verificationStatus": "RECORDED",
+      "version": 3,
+      "pricingMode": "REFERENCE",
+      "fieldEvidence": [
+        {
+          "field": "widthMm",
+          "value": 33.5,
+          "checkedAt": "2026-12-17T05:47:50Z",
+          "appliesTo": {
+            "variantKey": "WHEEL-001--diameter-54-hardness-99a-shape-formula-four-classic"
+          },
+          "verificationStatus": "VERIFIED",
+          "factNature": "MANUFACTURER_SPEC",
+          "url": "https://www.spitfirewheels.com/formulafour/",
+          "evidenceRef": "STUDIO_STARTER_PILOT.md#spitfire"
+        },
+        {
+          "field": "contactPatchMm",
+          "value": 16.5,
+          "checkedAt": "2026-12-17T05:47:50Z",
+          "appliesTo": {
+            "variantKey": "WHEEL-001--diameter-54-hardness-99a-shape-formula-four-classic"
+          },
+          "verificationStatus": "VERIFIED",
+          "factNature": "MANUFACTURER_SPEC",
+          "url": "https://www.spitfirewheels.com/formulafour/",
+          "evidenceRef": "STUDIO_STARTER_PILOT.md#spitfire"
+        }
+      ]
+    },
+    {
+      "key": "WHEEL-001--diameter-52-hardness-101a-shape-formula-four-classic",
+      "productKey": "WHEEL-001",
+      "label": "Formula Four Classic / diameter-52-hardness-101a-shape-formula-four-classic",
+      "active": true,
+      "specs": {
+        "diameterMm": 52,
+        "hardnessValue": 101.0,
+        "hardnessScale": "A",
+        "widthMm": 32,
+        "contactPatchMm": 15.5,
+        "shape": "Formula Four Classic"
+      },
+      "rawSpec": {
+        "recordSpec": {
+          "size_variants": [
+            {
+              "diameter_mm": 52,
+              "durometer": "99a",
+              "width_mm": 32,
+              "contact_patch_mm": 15.6
+            },
+            {
+              "diameter_mm": 53,
+              "durometer": "99a",
+              "width_mm": 33,
+              "contact_patch_mm": 16
+            },
+            {
+              "diameter_mm": 54,
+              "durometer": "99a",
+              "width_mm": 33.6,
+              "contact_patch_mm": 16.4
+            },
+            {
+              "diameter_mm": 52,
+              "durometer": "101a",
+              "width_mm": 32,
+              "contact_patch_mm": 15.6
+            },
+            {
+              "diameter_mm": 54,
+              "durometer": "101a",
+              "width_mm": 33.6,
+              "contact_patch_mm": 16.4
+            }
+          ],
+          "formula": "Formula Four Urethane（Classic形状页标注可用97/99/101三档硬度）"
+        },
+        "selectedPart": {
+          "diameter_mm": 52,
+          "durometer": "101a",
+          "width_mm": 32,
+          "contact_patch_mm": 15.6
+        }
+      },
+      "sources": [
+        {
+          "url": "https://www.spitfirewheels.com/wheel-shapes/",
+          "title": "Formula Four Shapes - Spitfire Wheels",
+          "collectedAt": null,
+          "collectedDate": "2026-10-09",
+          "verificationStatus": "RECORDED",
+          "evidenceRef": "equipment.json#/records/18/spec/size_variants/3",
+          "note": "仅转写已有资料，本轮未独立复核页面或字段截图。"
+        },
+        {
+          "url": "https://www.spitfirewheels.com/formulafour/",
+          "title": "Spitfire Formula Four Classic 尺寸表",
+          "collectedAt": "2026-12-17T05:47:50Z",
+          "collectedDate": "2026-12-17",
+          "verificationStatus": "VERIFIED",
+          "evidenceRef": "STUDIO_STARTER_PILOT.md#spitfire",
+          "note": "Classic 轮的直径、宽度和滚动面宽。按已存在的 52 / 54 mm 规格订正，不推断库存或扩组合。"
+        }
+      ],
+      "verificationStatus": "RECORDED",
+      "version": 3,
+      "pricingMode": "REFERENCE",
+      "fieldEvidence": [
+        {
+          "field": "widthMm",
+          "value": 32,
+          "checkedAt": "2026-12-17T05:47:50Z",
+          "appliesTo": {
+            "variantKey": "WHEEL-001--diameter-52-hardness-101a-shape-formula-four-classic"
+          },
+          "verificationStatus": "VERIFIED",
+          "factNature": "MANUFACTURER_SPEC",
+          "url": "https://www.spitfirewheels.com/formulafour/",
+          "evidenceRef": "STUDIO_STARTER_PILOT.md#spitfire"
+        },
+        {
+          "field": "contactPatchMm",
+          "value": 15.5,
+          "checkedAt": "2026-12-17T05:47:50Z",
+          "appliesTo": {
+            "variantKey": "WHEEL-001--diameter-52-hardness-101a-shape-formula-four-classic"
+          },
+          "verificationStatus": "VERIFIED",
+          "factNature": "MANUFACTURER_SPEC",
+          "url": "https://www.spitfirewheels.com/formulafour/",
+          "evidenceRef": "STUDIO_STARTER_PILOT.md#spitfire"
+        }
+      ]
+    },
+    {
+      "key": "WHEEL-001--diameter-54-hardness-101a-shape-formula-four-classic",
+      "productKey": "WHEEL-001",
+      "label": "Formula Four Classic / diameter-54-hardness-101a-shape-formula-four-classic",
+      "active": true,
+      "specs": {
+        "diameterMm": 54,
+        "hardnessValue": 101.0,
+        "hardnessScale": "A",
+        "widthMm": 33.5,
+        "contactPatchMm": 16.5,
+        "shape": "Formula Four Classic"
+      },
+      "rawSpec": {
+        "recordSpec": {
+          "size_variants": [
+            {
+              "diameter_mm": 52,
+              "durometer": "99a",
+              "width_mm": 32,
+              "contact_patch_mm": 15.6
+            },
+            {
+              "diameter_mm": 53,
+              "durometer": "99a",
+              "width_mm": 33,
+              "contact_patch_mm": 16
+            },
+            {
+              "diameter_mm": 54,
+              "durometer": "99a",
+              "width_mm": 33.6,
+              "contact_patch_mm": 16.4
+            },
+            {
+              "diameter_mm": 52,
+              "durometer": "101a",
+              "width_mm": 32,
+              "contact_patch_mm": 15.6
+            },
+            {
+              "diameter_mm": 54,
+              "durometer": "101a",
+              "width_mm": 33.6,
+              "contact_patch_mm": 16.4
+            }
+          ],
+          "formula": "Formula Four Urethane（Classic形状页标注可用97/99/101三档硬度）"
+        },
+        "selectedPart": {
+          "diameter_mm": 54,
+          "durometer": "101a",
+          "width_mm": 33.6,
+          "contact_patch_mm": 16.4
+        }
+      },
+      "sources": [
+        {
+          "url": "https://www.spitfirewheels.com/wheel-shapes/",
+          "title": "Formula Four Shapes - Spitfire Wheels",
+          "collectedAt": null,
+          "collectedDate": "2026-10-09",
+          "verificationStatus": "RECORDED",
+          "evidenceRef": "equipment.json#/records/18/spec/size_variants/4",
+          "note": "仅转写已有资料，本轮未独立复核页面或字段截图。"
+        },
+        {
+          "url": "https://www.spitfirewheels.com/formulafour/",
+          "title": "Spitfire Formula Four Classic 尺寸表",
+          "collectedAt": "2026-12-17T05:47:50Z",
+          "collectedDate": "2026-12-17",
+          "verificationStatus": "VERIFIED",
+          "evidenceRef": "STUDIO_STARTER_PILOT.md#spitfire",
+          "note": "Classic 轮的直径、宽度和滚动面宽。按已存在的 52 / 54 mm 规格订正，不推断库存或扩组合。"
+        }
+      ],
+      "verificationStatus": "RECORDED",
+      "version": 3,
+      "pricingMode": "REFERENCE",
+      "fieldEvidence": [
+        {
+          "field": "widthMm",
+          "value": 33.5,
+          "checkedAt": "2026-12-17T05:47:50Z",
+          "appliesTo": {
+            "variantKey": "WHEEL-001--diameter-54-hardness-101a-shape-formula-four-classic"
+          },
+          "verificationStatus": "VERIFIED",
+          "factNature": "MANUFACTURER_SPEC",
+          "url": "https://www.spitfirewheels.com/formulafour/",
+          "evidenceRef": "STUDIO_STARTER_PILOT.md#spitfire"
+        },
+        {
+          "field": "contactPatchMm",
+          "value": 16.5,
+          "checkedAt": "2026-12-17T05:47:50Z",
+          "appliesTo": {
+            "variantKey": "WHEEL-001--diameter-54-hardness-101a-shape-formula-four-classic"
+          },
+          "verificationStatus": "VERIFIED",
+          "factNature": "MANUFACTURER_SPEC",
+          "url": "https://www.spitfirewheels.com/formulafour/",
+          "evidenceRef": "STUDIO_STARTER_PILOT.md#spitfire"
+        }
+      ]
+    },
+    {
+      "key": "INDEPENDENT-FORGED-HOLLOW--144",
+      "productKey": "INDEPENDENT-FORGED-HOLLOW",
+      "label": "144 · Stage 11 Forged Hollow",
+      "active": true,
+      "version": 1,
+      "pricingMode": "REFERENCE",
+      "specs": {
+        "sizeCode": "144",
+        "construction": "Stage 11 Forged Hollow",
+        "axleWidthInch": 8.25,
+        "heightMm": 53.5,
+        "deckMinInch": null,
+        "deckMaxInch": null
+      },
+      "rawSpec": {},
+      "verificationStatus": "RECORDED",
+      "sources": [
+        {
+          "url": "https://independenttrucks.com/trucks",
+          "title": "Independent 官方桥型与尺寸表",
+          "collectedAt": "2026-12-17T05:47:50Z",
+          "collectedDate": "2026-12-17",
+          "verificationStatus": "VERIFIED",
+          "evidenceRef": "STUDIO_STARTER_PILOT.md#independent",
+          "note": "144 白名单同一轴宽；Forged Hollow 的 53.5 mm 与 Mid Standard 的 52 mm 来自各自型号段落。"
+        }
+      ],
+      "fieldEvidence": [
+        {
+          "field": "heightMm",
+          "value": 53.5,
+          "checkedAt": "2026-12-17T05:47:50Z",
+          "appliesTo": {
+            "variantKey": "INDEPENDENT-FORGED-HOLLOW--144"
+          },
+          "verificationStatus": "VERIFIED",
+          "factNature": "MANUFACTURER_SPEC",
+          "url": "https://independenttrucks.com/trucks",
+          "evidenceRef": "STUDIO_STARTER_PILOT.md#independent"
+        },
+        {
+          "field": "axleWidthInch",
+          "value": 8.25,
+          "checkedAt": "2026-12-17T05:47:50Z",
+          "appliesTo": {
+            "variantKey": "INDEPENDENT-FORGED-HOLLOW--144"
+          },
+          "verificationStatus": "VERIFIED",
+          "factNature": "MANUFACTURER_SPEC",
+          "url": "https://independenttrucks.com/trucks",
+          "evidenceRef": "STUDIO_STARTER_PILOT.md#independent"
+        }
+      ],
+      "compatibilityAdvice": {
+        "suggestedDeckMinInch": 8.2,
+        "suggestedDeckMaxInch": 8.375,
+        "factNature": "MANUFACTURER_ADVICE",
+        "hardBoundary": false
+      }
+    },
+    {
+      "key": "INDEPENDENT-MID-STANDARD--144",
+      "productKey": "INDEPENDENT-MID-STANDARD",
+      "label": "144 · MiD Standard Inverted Kingpin",
+      "active": true,
+      "version": 1,
+      "pricingMode": "REFERENCE",
+      "specs": {
+        "sizeCode": "144",
+        "construction": "MiD Standard Inverted Kingpin",
+        "axleWidthInch": 8.25,
+        "heightMm": 52,
+        "deckMinInch": null,
+        "deckMaxInch": null
+      },
+      "rawSpec": {},
+      "verificationStatus": "RECORDED",
+      "sources": [
+        {
+          "url": "https://independenttrucks.com/trucks",
+          "title": "Independent 官方桥型与尺寸表",
+          "collectedAt": "2026-12-17T05:47:50Z",
+          "collectedDate": "2026-12-17",
+          "verificationStatus": "VERIFIED",
+          "evidenceRef": "STUDIO_STARTER_PILOT.md#independent",
+          "note": "144 白名单同一轴宽；Forged Hollow 的 53.5 mm 与 Mid Standard 的 52 mm 来自各自型号段落。"
+        }
+      ],
+      "fieldEvidence": [
+        {
+          "field": "heightMm",
+          "value": 52,
+          "checkedAt": "2026-12-17T05:47:50Z",
+          "appliesTo": {
+            "variantKey": "INDEPENDENT-MID-STANDARD--144"
+          },
+          "verificationStatus": "VERIFIED",
+          "factNature": "MANUFACTURER_SPEC",
+          "url": "https://independenttrucks.com/trucks",
+          "evidenceRef": "STUDIO_STARTER_PILOT.md#independent"
+        },
+        {
+          "field": "axleWidthInch",
+          "value": 8.25,
+          "checkedAt": "2026-12-17T05:47:50Z",
+          "appliesTo": {
+            "variantKey": "INDEPENDENT-MID-STANDARD--144"
+          },
+          "verificationStatus": "VERIFIED",
+          "factNature": "MANUFACTURER_SPEC",
+          "url": "https://independenttrucks.com/trucks",
+          "evidenceRef": "STUDIO_STARTER_PILOT.md#independent"
+        }
+      ],
+      "compatibilityAdvice": {
+        "suggestedDeckMinInch": 8.2,
+        "suggestedDeckMaxInch": 8.375,
+        "factNature": "MANUFACTURER_ADVICE",
+        "hardBoundary": false
+      }
+    }
+  ],
+  "quotes": [
+    {
+      "key": "BRG-001--overseas-price",
+      "variantKey": "BRG-001--8-pack",
+      "version": 3,
+      "currency": "USD",
+      "amountCents": 2495,
+      "displayPrice": "24.95 USD",
+      "priceKind": "EXACT",
+      "market": "OVERSEAS",
+      "purchaseScope": "官方商城零售价（一套8粒）",
+      "packageQuantity": 8,
+      "packageUnit": "BEARING",
+      "shippingCents": null,
+      "taxCents": null,
+      "landedPriceConfirmed": false,
+      "collectedAt": null,
+      "collectedDate": "2026-10-09",
+      "validUntil": null,
+      "verificationStatus": "RECORDED",
+      "active": false,
+      "sources": [
+        {
+          "url": "https://www.skateone.com/bonesr-redsr-skateboard-bearings-8-pack",
+          "title": "官方商城零售价（一套8粒）",
+          "collectedAt": null,
+          "collectedDate": "2026-10-09",
+          "verificationStatus": "RECORDED",
+          "evidenceRef": "equipment.json#/records/28/overseas_price",
+          "note": "仅转写已有资料，本轮未独立复核页面或字段截图。"
+        },
+        {
+          "url": "https://bonesbearings.com/bonesr-redsr-skateboard-bearings-8-pack",
+          "title": "Bones Bearings 官方商品页",
+          "collectedAt": "2026-12-17T05:47:50Z",
+          "collectedDate": "2026-12-17",
+          "verificationStatus": "VERIFIED",
+          "evidenceRef": "STUDIO_STARTER_PILOT.md#bones",
+          "note": "官方页面标题确认为 Bones REDS 8 粒装；SKU BSACBR88。海外报价不启用为国内估价。"
+        }
+      ],
+      "sourceProductKey": "BRG-001",
+      "rawPrice": {
+        "amount": 24.95,
+        "currency": "USD",
+        "sales_region": "US",
+        "price_type": "官方商城零售价（一套8粒）",
+        "source_url": "https://www.skateone.com/bonesr-redsr-skateboard-bearings-8-pack",
+        "collected_date": "2026-10-09",
+        "note": null
+      },
+      "pricingMode": "REFERENCE",
+      "priceAssumptions": [
+        "按2026-10-09已采集资料作参考估价；不代表当前可购或含运税到手价。",
+        "按原记录每套8件计价；来源为RECORDED，未独立核验零售包装。"
+      ],
+      "purchaseChannel": {
+        "url": "https://bonesbearings.com/bonesr-redsr-skateboard-bearings-8-pack",
+        "targetType": "VARIANT_PAGE",
+        "displayName": "Bones Bearings 官方商品页",
+        "market": "OVERSEAS",
+        "variantLabel": "REDS 8 pack",
+        "availability": "UNKNOWN",
+        "checkedAt": "2026-12-17T05:47:50Z",
+        "expiresAt": "2026-12-31T05:47:50Z",
+        "evidenceRef": "STUDIO_STARTER_PILOT.md#bones",
+        "published": true,
+        "externalSku": "BSACBR88"
+      }
+    },
+    {
+      "key": "DECK-002--overseas-price",
+      "variantKey": "DECK-002--width-8-0-length-31-62-wheelbase-14-25",
+      "version": 3,
+      "currency": "USD",
+      "amountCents": 7595,
+      "displayPrice": "75.95 USD",
+      "priceKind": "EXACT",
+      "market": "OVERSEAS",
+      "purchaseScope": "NHS官方店（nhsfunfactory.com已301至nhsskatedirect.com）；页面提示库存不足10件",
+      "packageQuantity": null,
+      "packageUnit": null,
+      "shippingCents": null,
+      "taxCents": null,
+      "landedPriceConfirmed": false,
+      "collectedAt": null,
+      "collectedDate": "2026-10-09",
+      "validUntil": null,
+      "verificationStatus": "RECORDED",
+      "active": false,
+      "sources": [
+        {
+          "url": "https://nhsskatedirect.com/products/8-00in-x-31-62in-classic-dot-santa-cruz-skateboard-deck-11117701",
+          "title": "官方商城零售价",
+          "collectedAt": null,
+          "collectedDate": "2026-10-09",
+          "verificationStatus": "RECORDED",
+          "evidenceRef": "equipment.json#/records/1/overseas_price",
+          "note": "仅转写已有资料，本轮未独立复核页面或字段截图。"
+        },
+        {
+          "url": "https://nhsskatedirect.com/products/8-00in-x-31-62in-classic-dot-santa-cruz-skateboard-deck-11117701",
+          "title": "NHS Skate Direct 官方商品页",
+          "collectedAt": "2026-12-17T05:47:50Z",
+          "collectedDate": "2026-12-17",
+          "verificationStatus": "VERIFIED",
+          "evidenceRef": "STUDIO_STARTER_PILOT.md#nhs",
+          "note": "官方页明确 8.00 × 31.62 英寸；未核对可独立读取的商家规格编号，按商品页处理。"
+        }
+      ],
+      "sourceProductKey": "DECK-002",
+      "rawPrice": {
+        "amount": 75.95,
+        "currency": "USD",
+        "sales_region": "US",
+        "price_type": "官方商城零售价",
+        "source_url": "https://nhsskatedirect.com/products/8-00in-x-31-62in-classic-dot-santa-cruz-skateboard-deck-11117701",
+        "collected_date": "2026-10-09",
+        "note": "NHS官方店（nhsfunfactory.com已301至nhsskatedirect.com）；页面提示库存不足10件"
+      },
+      "pricingMode": "REFERENCE",
+      "priceAssumptions": [
+        "按2026-10-09已采集资料作参考估价；不代表当前可购或含运税到手价。",
+        "零售包装数量未知，按一套覆盖本类别所需数量估算；实际包装需自行确认。"
+      ],
+      "purchaseChannel": {
+        "url": "https://nhsskatedirect.com/products/8-00in-x-31-62in-classic-dot-santa-cruz-skateboard-deck-11117701",
+        "targetType": "PRODUCT_PAGE",
+        "displayName": "NHS Skate Direct 官方商品页",
+        "market": "OVERSEAS",
+        "variantLabel": "Classic Dot 8.00 × 31.62 in",
+        "availability": "UNKNOWN",
+        "checkedAt": "2026-12-17T05:47:50Z",
+        "expiresAt": "2026-12-31T05:47:50Z",
+        "evidenceRef": "STUDIO_STARTER_PILOT.md#nhs",
+        "published": true
+      }
+    }
+  ],
+  "rules": [],
+  "templates": [],
+  "mapping": [
+    {
+      "sourceRecordId": "studio-20261217-INDEPENDENT-FORGED-HOLLOW",
+      "productKey": "INDEPENDENT-FORGED-HOLLOW",
+      "variantKeys": [
+        "INDEPENDENT-FORGED-HOLLOW--144"
+      ],
+      "quoteKeys": [],
+      "ruleKeys": [],
+      "basis": "Independent official geometry checked; no executable compatibility threshold inferred.",
+      "sourcePath": "STUDIO_STARTER_PILOT.md#independent",
+      "sourceRecordSha256": "e46150db09e8acd8d36e16c98cfed2afcce004cf2fd63ae70df2f207d758333f"
+    },
+    {
+      "sourceRecordId": "studio-20261217-INDEPENDENT-MID-STANDARD",
+      "productKey": "INDEPENDENT-MID-STANDARD",
+      "variantKeys": [
+        "INDEPENDENT-MID-STANDARD--144"
+      ],
+      "quoteKeys": [],
+      "ruleKeys": [],
+      "basis": "Independent official geometry checked; no executable compatibility threshold inferred.",
+      "sourcePath": "STUDIO_STARTER_PILOT.md#independent",
+      "sourceRecordSha256": "d93a77f5425154be34597c0c9527b594383edb61dcc03ca78ffedf04460001b4"
+    },
+    {
+      "sourceRecordId": "WHEEL-001",
+      "sourcePath": "equipment.json#/records/18",
+      "productKey": "WHEEL-001",
+      "variantKeys": [
+        "WHEEL-001--diameter-52-hardness-99a-shape-formula-four-classic",
+        "WHEEL-001--diameter-54-hardness-99a-shape-formula-four-classic",
+        "WHEEL-001--diameter-52-hardness-101a-shape-formula-four-classic",
+        "WHEEL-001--diameter-54-hardness-101a-shape-formula-four-classic"
+      ],
+      "quoteKeys": [],
+      "ruleKeys": [],
+      "basis": "仅按原始明确尺寸拆分；不构造尺寸与结构笛卡尔积，多选长度/头型保留未解析草稿。",
+      "sourceRecordSha256": "731be678223f07ca46aa906c4a37a69702cc868f60b71b70c4d2fa4c090a5ee4"
+    },
+    {
+      "sourceRecordId": "WHEEL-009",
+      "sourcePath": "equipment.json#/records/26",
+      "productKey": "WHEEL-009",
+      "variantKeys": [],
+      "quoteKeys": [],
+      "ruleKeys": [],
+      "basis": "仅按原始明确尺寸拆分；不构造尺寸与结构笛卡尔积，多选长度/头型保留未解析草稿。",
+      "sourceRecordSha256": "959e5462c2b18d6bb34e3f85f1d6972a2e40ceed557397cc0f750c2d6f5ac1a2"
+    },
+    {
+      "sourceRecordId": "BRG-001",
+      "sourcePath": "equipment.json#/records/28",
+      "productKey": "BRG-001",
+      "variantKeys": [],
+      "quoteKeys": [
+        "BRG-001--overseas-price"
+      ],
+      "ruleKeys": [],
+      "basis": "仅按原始明确尺寸拆分；不构造尺寸与结构笛卡尔积，多选长度/头型保留未解析草稿。",
+      "sourceRecordSha256": "54e2601304a4786a9f9eb2f5eec09910e90b40938eafde2e4287a90b0a265eb7"
+    },
+    {
+      "sourceRecordId": "DECK-002",
+      "sourcePath": "equipment.json#/records/1",
+      "productKey": "DECK-002",
+      "variantKeys": [],
+      "quoteKeys": [
+        "DECK-002--overseas-price"
+      ],
+      "ruleKeys": [],
+      "basis": "仅按原始明确尺寸拆分；不构造尺寸与结构笛卡尔积，多选长度/头型保留未解析草稿。",
+      "sourceRecordSha256": "6f258c8b2428f5500c3ada43fb5f719cc8eb5db0857ff0550d131ac2a31be427"
+    }
+  ],
+  "gaps": []
+}

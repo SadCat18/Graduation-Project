@@ -231,7 +231,7 @@ for (const width of [1440, 390]) test('admin edits own profile and retries avata
     admin = { ...admin, ...writes.at(-1) }
     return success(admin)
   })
-  await page.goto('/profile')
+  await page.goto('/admin/account')
   const panel = page.locator('.admin-profile')
   await expect(panel.getByRole('alert')).toContainText('加载失败')
   await expect(panel.locator('input')).toHaveCount(0)
@@ -330,7 +330,7 @@ for (const admin of [false, true]) for (const wide of [false, true]) {
       })
       await page.route('**' + photo, route => route.fulfill({ path: png }))
       const settings = !admin && !wide
-      await page.goto(settings ? '/profile?tab=settings' : '/profile')
+      await page.goto(admin ? '/admin/account' : settings ? '/profile?tab=settings' : '/profile')
       const open = page.getByRole('button', { name: settings ? '选择本地头像' : '更换头像' })
       const bio = page.getByRole('textbox', { name: '个人简介（公开）', exact: true })
       const picker = page.getByRole('dialog', { name: '更换头像' })
@@ -393,3 +393,25 @@ for (const admin of [false, true]) for (const wide of [false, true]) {
     })
   })
 }
+
+test('management password uses the separate account endpoint and asks the administrator to sign in again', async ({page}) => {
+  await fixtures(page, false, 'ADMIN')
+  // Do not reapply a fixture token after the successful password change.
+  await page.route('**/api/admin/profile', route => route.fulfill({
+    json: { code: 200, data: { adminId: 7, account: 'skate_admin' } }
+  }))
+  let passwordUpdate
+  await page.route('**/api/admin/profile/password', route => {
+    passwordUpdate = { method: route.request().method(), body: route.request().postDataJSON() }
+    return route.fulfill({ json: { code: 200, data: null } })
+  })
+  await page.goto('/admin/account')
+  await page.getByText('修改管理账号密码', { exact: true }).click()
+  await page.getByLabel('旧密码', { exact: true }).fill('Old-Password77')
+  await page.getByLabel('新密码', { exact: true }).fill('New-Password77')
+  await page.getByRole('button', {name:'更新密码'}).click()
+  await expect(page).toHaveURL(/\/login\?returnTo=/)
+  expect(new URL(page.url()).searchParams.get('returnTo')).toBe('/admin/account')
+  expect(passwordUpdate).toEqual({ method:'PUT', body:{oldPassword:'Old-Password77', newPassword:'New-Password77'} })
+  expect(await page.evaluate(() => localStorage.getItem('skate_token'))).toBeNull()
+})

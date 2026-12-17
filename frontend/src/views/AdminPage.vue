@@ -2426,6 +2426,7 @@ onBeforeUnmount(() => {
             </span>
           </div>
         </div>
+        <RouterLink v-if="tab === 'workbench'" class="btn-soft" to="/admin/account">管理账户设置</RouterLink>
         <div v-if="!['boardAssistant', 'gearUpdates', 'workbench'].includes(tab)" class="admin-head-actions">
           <button class="btn-primary module-primary-action" @click="currentPrimaryAction.handler">
             <AppIcon :name="currentPrimaryAction.icon" :size="15" />

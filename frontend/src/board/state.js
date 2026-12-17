@@ -21,6 +21,7 @@ const publicReasonText = {
 export const publicSourceTitle = (value, fallback = '查看来源') => String(value || '').trim() === '冻结契约v1 §3/任务书 §5.1' ? '本工具的配件数量检查说明（非厂家适配依据）' : value || fallback
 export function reasonLabel(value, reference = false) {
   const text=String(value || '')
+  if(text==='TRUCK:REFERENCE_DECK_FIT_REVIEW') return '当前板宽超出这份桥宽建议，不代表无法安装'
   if(text.includes('SYNTHETIC')) return text // Visible fixture evidence label; never real catalog data.
   if(reference && text.endsWith('VALID_QUOTE_REQUIRED')) return text.split(':').map(part => part === 'VALID_QUOTE_REQUIRED' ? '缺少可用参考报价' : reasonLabels[part] || '配件资料').join('：')
   if(publicReasonText[text.trim()]) return publicReasonText[text.trim()]
@@ -29,7 +30,7 @@ export function reasonLabel(value, reference = false) {
   if(parts.length > 1 && parts.some(p=>reasonLabels[p])) return parts.map(p=>reasonLabels[p] || '相关资料待确认').join('：')
   return /^[A-Z_]+$/.test(text) || /\b[a-z0-9]+(?:[-_][a-z0-9]+){2,}\b/.test(text) ? '相关资料待确认' : text
 }
-export const optionLabel = value => ({...categoryLabels,...ruleLabels,RECORDED:'已记录，待核实',VERIFIED:'已核实（需证据）',INSUFFICIENT:'资料不足',HARD:'硬性检查',ADVICE:'使用建议',REFERENCE:'参考估价',EXACT:'精确价',RANGE:'区间价',FROM:'起步价',UNKNOWN:'未知',CN:'国内',OVERSEAS:'海外',REQUIRED:'必需',OPTIONAL:'选用',NONE:'来源明确无需',ACTION:'基础动作练习',CRUISE:'日常滑行',BALANCED:'两者兼顾',ACTION_BEGINNER:'基础动作入门',CRUISE_BEGINNER:'日常滑行入门',BALANCED_BEGINNER:'综合入门',ASSEMBLY:'组装',EASY_START:'容易上手',COMFORT:'滑行舒适',VALUE:'价格实惠',UNSURE:'不确定',UNAUTHORIZED:'未获授权',AUTHORIZED:'已获授权',BOLT_NUT_PAIR:'一组螺丝与螺母',SOURCE_DEPENDENT:'按适用来源决定',PASS:'符合已知规则',INCOMPATIBLE:'明确不兼容',INSUFFICIENT_DATA:'资料不足'}[value] || value)
+export const optionLabel = value => ({...categoryLabels,...ruleLabels,RECORDED:'已记录，待核实',VERIFIED:'已核实（需证据）',INSUFFICIENT:'资料不足',HARD:'硬性检查',ADVICE:'使用建议',REFERENCE:'参考估价',EXACT:'精确价',RANGE:'区间价',FROM:'起步价',UNKNOWN:'未知',CN:'国内',OVERSEAS:'海外',REQUIRED:'必需',OPTIONAL:'选用',NONE:'来源明确无需',ACTION:'基础动作练习',CRUISE:'日常滑行',BALANCED:'两者兼顾',ACTION_BEGINNER:'基础动作入门',CRUISE_BEGINNER:'日常滑行入门',BALANCED_BEGINNER:'综合入门',ASSEMBLY:'组装',EASY_START:'容易上手',COMFORT:'滑行舒适',VALUE:'价格实惠',UNSURE:'不确定',UNAUTHORIZED:'未获授权',AUTHORIZED:'已获授权',VARIANT_PAGE:'具体规格页',PRODUCT_PAGE:'商品页（需选择规格）',STORE_PAGE:'店铺主页',IN_STOCK:'核对时有货',OUT_OF_STOCK:'核对时无货',BOLT_NUT_PAIR:'一组螺丝与螺母',SOURCE_DEPENDENT:'按适用来源决定',PASS:'符合已知规则',INCOMPATIBLE:'明确不兼容',INSUFFICIENT_DATA:'资料不足'}[value] || value)
 export const money = cents => Number.isSafeInteger(cents) ? `¥${(cents / 100).toFixed(2)}` : '无法完整计价'
 export const isReference = evaluation => evaluation?.pricingMode === 'REFERENCE'
 export const referenceNotice = '价格仅供参考，库存和到手价请向商家确认。'

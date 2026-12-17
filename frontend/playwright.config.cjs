@@ -3,7 +3,7 @@ const { defineConfig, devices } = require('@playwright/test')
 module.exports = defineConfig({
   testDir: './e2e',
   // These specs require the explicit Java/H2 harness, never a public server.
-  testIgnore: ['**/board-t07-real-http.spec.cjs', '**/board-reference-real-http.spec.cjs'],
+  testIgnore: ['**/board-t07-real-http.spec.cjs', '**/board-reference-real-http.spec.cjs', '**/board-studio-real-http.spec.cjs'],
   fullyParallel: true,
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 2 : 0,

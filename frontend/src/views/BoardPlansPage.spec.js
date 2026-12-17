@@ -19,7 +19,7 @@ describe('SYNTHETIC personal snapshots frontend',()=>{
   it('deletion requires confirmation and failure never reports success',async()=>{
     await button('查看合成历史方案').trigger('click');await flushPromises();await button('删除方案').trigger('click');expect(api.remove).not.toHaveBeenCalled();api.remove.mockRejectedValue(new Error('断网'));await button('确认删除').trigger('click');await flushPromises();expect(wrapper.text()).toContain('断网');expect(wrapper.text()).not.toContain('方案已删除')
   })
-  it('admin identity is rejected locally and no personal API is called',async()=>{
-    wrapper.unmount();api.plans.mockClear();localStorage.setItem('skate_role','ADMIN');wrapper=mount(Page,{global:{stubs:{RouterLink:true}}});await flushPromises();expect(api.plans).not.toHaveBeenCalled();expect(wrapper.text()).toContain('管理员不能访问')
+  it('admin identity can load its own plans through the same personal API',async()=>{
+    wrapper.unmount();api.plans.mockClear();localStorage.setItem('skate_role','ADMIN');wrapper=mount(Page,{global:{stubs:{RouterLink:true}}});await flushPromises();expect(api.plans).toHaveBeenCalledOnce();expect(wrapper.text()).toContain(snapshot.name)
   })
 })

@@ -3,7 +3,7 @@ package com.skatehub.controller;
 import com.skatehub.service.FollowService;
 import com.skatehub.util.ApiResponse;
 import com.skatehub.util.CurrentUser;
-import com.skatehub.util.SecurityUtils;
+import com.skatehub.service.MemberIdentityService;
 import jakarta.validation.constraints.Positive;
 import lombok.RequiredArgsConstructor;
 import org.springframework.validation.annotation.Validated;
@@ -17,24 +17,25 @@ import java.util.Map;
 @RequiredArgsConstructor
 @Validated
 public class FollowController {
+    private final MemberIdentityService identity;
 
     private final FollowService followService;
 
     @PostMapping("/{userId}/follow")
     public ApiResponse<Map<String, Object>> follow(@PathVariable @Positive(message = "用户ID必须为正数") Long userId) {
-        CurrentUser currentUser = SecurityUtils.currentUser();
+        CurrentUser currentUser = identity.current();
         return ApiResponse.success(followService.follow(currentUser, userId));
     }
 
     @DeleteMapping("/{userId}/follow")
     public ApiResponse<Map<String, Object>> unfollow(@PathVariable @Positive(message = "用户ID必须为正数") Long userId) {
-        CurrentUser currentUser = SecurityUtils.currentUser();
+        CurrentUser currentUser = identity.current();
         return ApiResponse.success(followService.unfollow(currentUser, userId));
     }
 
     @GetMapping("/{userId}/follow-status")
     public ApiResponse<Map<String, Object>> status(@PathVariable @Positive(message = "用户ID必须为正数") Long userId) {
-        CurrentUser currentUser = SecurityUtils.currentUser();
+        CurrentUser currentUser = identity.current();
         return ApiResponse.success(followService.status(currentUser, userId));
     }
 

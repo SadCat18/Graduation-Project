@@ -5,7 +5,7 @@ import AppIcon from '../components/AppIcon.vue'
 import ContentSkeleton from '../components/ContentSkeleton.vue'
 import SocialModal from '../components/SocialModal.vue'
 import { api } from '../api'
-import { getAuthChangedEventName, getRole, getToken } from '../utils/auth'
+import { getAuthChangedEventName, getToken } from '../utils/auth'
 import { COMMENT_CONTENT_LIMIT, normalizeCommentThreads } from '../utils/communityComments'
 import { communityEquipmentId, equipmentKnowledgeLocation, postEditorLocation, postReturnDestination } from '../utils/communityNavigation.mjs'
 import { normalizeMediaUrl } from '../utils/url'
@@ -131,7 +131,7 @@ async function loadOwnUser() {
   const request = ++ownershipRequest
   ownUserId.value = null
   const token = getToken()
-  if (!token || getRole() !== 'USER') return
+  if (!token) return
   try {
     const data = await api.profile()
     if (detailAlive && request === ownershipRequest && token === getToken()) ownUserId.value = data?.userId ?? null

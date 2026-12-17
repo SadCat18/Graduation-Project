@@ -8,7 +8,7 @@ import com.skatehub.service.ActivityService;
 import com.skatehub.util.ApiResponse;
 import com.skatehub.util.CurrentUser;
 import com.skatehub.util.PageResult;
-import com.skatehub.util.SecurityUtils;
+import com.skatehub.service.MemberIdentityService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -34,6 +34,7 @@ import java.util.Map;
 @RequiredArgsConstructor
 @Validated
 public class ActivityController {
+    private final MemberIdentityService identity;
 
     private final ActivityService activityService;
 
@@ -44,63 +45,63 @@ public class ActivityController {
                                                              @RequestParam(required = false) @Size(max = 50) String district,
                                                              @RequestParam(required = false) @Size(max = 50) String keyword,
                                                              @RequestParam(required = false) Boolean expired) {
-        CurrentUser currentUser = SecurityUtils.currentUser();
+        CurrentUser currentUser = identity.current();
         return ApiResponse.success(activityService.list(page, size, currentUser.id(), city, district, keyword, expired));
     }
 
     @PostMapping
     public ApiResponse<Activity> create(@RequestBody @Valid ActivityCreateRequest request) {
-        CurrentUser currentUser = SecurityUtils.currentUser();
+        CurrentUser currentUser = identity.current();
         return ApiResponse.success(activityService.create(currentUser, request));
     }
 
     @GetMapping("/{id}")
     public ApiResponse<Map<String, Object>> detail(@PathVariable("id") @Positive Long activityId) {
-        CurrentUser currentUser = SecurityUtils.currentUser();
+        CurrentUser currentUser = identity.current();
         return ApiResponse.success(activityService.publicDetail(activityId, currentUser.id()));
     }
 
     @PostMapping("/{id}/sign")
     public ApiResponse<Map<String, Object>> sign(@PathVariable("id") @Positive Long activityId) {
-        CurrentUser currentUser = SecurityUtils.currentUser();
+        CurrentUser currentUser = identity.current();
         return ApiResponse.success(activityService.sign(currentUser, activityId));
     }
 
     @PutMapping("/{id}/close-signup")
     public ApiResponse<Activity> closeSignup(@PathVariable("id") @Positive Long activityId) {
-        CurrentUser currentUser = SecurityUtils.currentUser();
+        CurrentUser currentUser = identity.current();
         return ApiResponse.success(activityService.closeSignup(currentUser, activityId));
     }
 
     @PutMapping("/{id}/sign/cancel")
     public ApiResponse<Void> cancelSign(@PathVariable("id") @Positive Long activityId) {
-        CurrentUser currentUser = SecurityUtils.currentUser();
+        CurrentUser currentUser = identity.current();
         activityService.cancelMySign(currentUser, activityId);
         return ApiResponse.success();
     }
 
     @PostMapping("/{id}/checkin")
     public ApiResponse<Void> checkin(@PathVariable("id") @Positive Long activityId) {
-        CurrentUser currentUser = SecurityUtils.currentUser();
+        CurrentUser currentUser = identity.current();
         activityService.checkin(currentUser, activityId);
         return ApiResponse.success();
     }
 
     @PostMapping("/{id}/confirm-arrival")
     public ApiResponse<ActivitySign> confirmArrival(@PathVariable("id") @Positive Long activityId) {
-        CurrentUser currentUser = SecurityUtils.currentUser();
+        CurrentUser currentUser = identity.current();
         return ApiResponse.success(activityService.confirmArrival(currentUser, activityId));
     }
 
     @PostMapping("/{id}/confirm-return")
     public ApiResponse<ActivitySign> confirmReturn(@PathVariable("id") @Positive Long activityId) {
-        CurrentUser currentUser = SecurityUtils.currentUser();
+        CurrentUser currentUser = identity.current();
         return ApiResponse.success(activityService.confirmReturn(currentUser, activityId));
     }
 
     @GetMapping("/{id}/signs")
     public ApiResponse<List<ActivitySign>> signs(@PathVariable("id") @Positive Long activityId) {
-        CurrentUser currentUser = SecurityUtils.currentUser();
+        CurrentUser currentUser = identity.current();
         return ApiResponse.success(activityService.signs(currentUser, activityId));
     }
 
@@ -108,25 +109,25 @@ public class ActivityController {
     public ApiResponse<ActivitySign> updateSignStatus(@PathVariable("id") @Positive Long activityId,
                                                       @PathVariable @Positive Long signId,
                                                       @RequestBody @Valid ActivitySignStatusUpdateRequest request) {
-        CurrentUser currentUser = SecurityUtils.currentUser();
+        CurrentUser currentUser = identity.current();
         return ApiResponse.success(activityService.updateSignStatus(currentUser, activityId, signId, request.getSignStatus()));
     }
 
     @GetMapping("/signed/me")
     public ApiResponse<List<Map<String, Object>>> mySignedActivities() {
-        CurrentUser currentUser = SecurityUtils.currentUser();
+        CurrentUser currentUser = identity.current();
         return ApiResponse.success(activityService.mySignedActivities(currentUser));
     }
 
     @GetMapping("/published/me")
     public ApiResponse<List<Map<String, Object>>> myPublishedActivities() {
-        CurrentUser currentUser = SecurityUtils.currentUser();
+        CurrentUser currentUser = identity.current();
         return ApiResponse.success(activityService.myPublishedActivities(currentUser));
     }
 
     @DeleteMapping("/{id}")
     public ApiResponse<Void> delete(@PathVariable("id") @Positive Long activityId) {
-        CurrentUser currentUser = SecurityUtils.currentUser();
+        CurrentUser currentUser = identity.current();
         activityService.delete(currentUser, activityId, false);
         return ApiResponse.success();
     }

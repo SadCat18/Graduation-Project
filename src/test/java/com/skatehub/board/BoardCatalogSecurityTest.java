@@ -33,7 +33,7 @@ class BoardCatalogSecurityTest {
     @MockBean UserRepository users;
     @MockBean AdminRepository admins;
     @Test void onlyExactTwoGetsArePublic() throws Exception {
-        when(service.catalog(null,1,20)).thenReturn(new PageResult<>(0,List.of()));when(service.catalogVersion()).thenReturn("a".repeat(64));when(service.variant("test-key")).thenReturn(json.createObjectNode());
+        when(service.catalog(null,1,20,null,null,null,null,null)).thenReturn(new PageResult<>(0,List.of()));when(service.catalogVersion()).thenReturn("a".repeat(64));when(service.variant("test-key")).thenReturn(json.createObjectNode());
         mvc.perform(get("/api/skate/board-assistant/catalog")).andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(0)).andExpect(jsonPath("$.data.list").isArray()).andExpect(header().string("X-Catalog-Version","a".repeat(64)));
         mvc.perform(get("/api/skate/board-assistant/variants/test-key")).andExpect(status().isOk());
         for(String path:List.of("/api/skate/board-assistant/catalog","/api/admin/board-assistant/import","/api/admin/board-assistant/import/validate","/api/user/board-plans"))mvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isUnauthorized());

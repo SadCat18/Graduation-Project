@@ -2,7 +2,8 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { boardApi } from '../../api/board'
 import { publicLimitation, publicAssumption, factNatureLabel, itemSpecs, specValue, specsLabels, temporalLabel, quoteUseLabel } from '../../board/presentation'
-import { publicSourceTitle, money, optionLabel, safeSource, sourceDate } from '../../board/state'
+import { publicSourceTitle, optionLabel, safeSource, sourceDate } from '../../board/state'
+import { studioQuoteAmount } from '../../studio/catalog'
 const props = defineProps({ item: { type:Object, required:true }, lookup: { type:Boolean, default:true } })
 const current=ref(null), loading=ref(false), error=ref('')
 let sequence=0
@@ -30,7 +31,7 @@ function valueText(v) { return Array.isArray(v) ? v.map(specValue).join('–') :
   <p v-if="item.compatibilityAdvice?.suggestedDeckMinInch != null">厂家建议板宽 {{ item.compatibilityAdvice.suggestedDeckMinInch }}–{{ item.compatibilityAdvice.suggestedDeckMaxInch ?? '待确认' }} inch。此为建议，不是硬性适配边界；仍需检查实际搭配。</p>
   <dl v-if="item.packaging" class="board-specs"><template v-for="(v,k) in item.packaging" :key="k"><template v-if="fieldLabels[k]"><dt>{{ fieldLabels[k] }}</dt><dd>{{ valueText(v) }}</dd></template></template></dl>
   <p v-if="item.displayQuotes && !item.displayQuotes.length">暂无价格来源，价格未知，不按0元计入。</p>
-  <details v-if="item.displayQuotes?.length"><summary>参考与历史价格来源</summary><article v-for="(quote,i) in item.displayQuotes" :key="i"><p>{{ quoteUseLabel(quote) }} · {{ money(quote.amountCents) }} · {{ temporalLabel(quote.referenceTemporalStatus) }}</p><p v-for="(assumption,j) in quote.priceAssumptions || []" :key="j">{{ publicAssumption(assumption) }}</p><a v-for="(source,j) in (quote.sources || []).filter(s=>safeSource(s.url))" :key="j" :href="safeSource(source.url)" target="_blank" rel="noopener noreferrer">{{ publicSourceTitle(source.title, '查看报价来源') }} · {{ sourceDate(source) }}</a></article></details>
+  <details v-if="item.displayQuotes?.length"><summary>参考与历史价格来源</summary><article v-for="(quote,i) in item.displayQuotes" :key="i"><p>{{ quoteUseLabel(quote) }} · {{ studioQuoteAmount(quote) }} · {{ temporalLabel(quote.referenceTemporalStatus) }}</p><p v-for="(assumption,j) in quote.priceAssumptions || []" :key="j">{{ publicAssumption(assumption) }}</p><a v-for="(source,j) in (quote.sources || []).filter(s=>safeSource(s.url))" :key="j" :href="safeSource(source.url)" target="_blank" rel="noopener noreferrer">{{ publicSourceTitle(source.title, '查看报价来源') }} · {{ sourceDate(source) }}</a></article></details>
   <details v-if="evidence.length"><summary>逐项核对来源与适用范围</summary><article v-for="(e,i) in evidence" :key="i" class="board-source">
     <p>{{ fieldLabels[e.field] || '来源所述资料' }}：{{ valueText(e.value) }} · {{ factNatureLabel(e.factNature) }}</p>
     <p>适用范围：{{ scope(e) }}。本项{{ optionLabel(e.verificationStatus) || '待核实' }}；独立核对时间 {{ e.checkedAt || '未提供' }}。不代表整条记录已核验。</p>

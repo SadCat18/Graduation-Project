@@ -41,5 +41,5 @@ it('a new pending operation clears previous success notice instead of implying n
 })
 
 it('wrong role cannot initialize admin work or submit through its controls',async()=>{
- await setup('/api/admin/training-guidance');expect(work.ready.value).toBe(false);const send=vi.spyOn(trainingApi,'send');await work.write('保存草稿','/api/admin/training-guidance/templates',{document:{title:'test'}});expect(send).not.toHaveBeenCalled();expect(work.errors.session).toContain('对应的已登录身份')
+ await setup('/api/admin/training-guidance');expect(work.ready.value).toBe(false);const send=vi.spyOn(trainingApi,'send');await work.write('保存草稿','/api/admin/training-guidance/templates',{document:{title:'test'}});expect(send).not.toHaveBeenCalled();expect(work.errors.session).toContain('有权访问此区域的账号')
 })

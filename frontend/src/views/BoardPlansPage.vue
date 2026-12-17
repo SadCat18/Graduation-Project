@@ -2,7 +2,7 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { boardApi } from '../api/board'
-import { getRole, getToken } from '../utils/auth'
+import { getToken } from '../utils/auth'
 import { errorText, labelState, requestGate } from '../board/state'
 import BoardEvaluation from '../components/board/BoardEvaluation.vue'
 import BoardPricing from '../components/board/BoardPricing.vue'
@@ -13,10 +13,9 @@ const router = useRouter(), gate = requestGate()
 const list = ref([]), total = ref(0), page = ref(1), detail = ref(null), busy = ref(false), error = ref(''), notice = ref(''), name = ref(''), note = ref(''), deleting = ref(false)
 function allowed() {
   if (!getToken()) { router.replace({ path: '/login', query: { returnTo: '/profile/board-plans' } }); return false }
-  if (getRole() !== 'USER') { error.value = '我的方案仅限用户身份；管理员不能访问个人方案'; return false }
   return true
 }
-function fail(e) { error.value = errorText(e); if (e.status === 401) router.replace({ path: '/login', query: { returnTo: '/profile/board-plans' } }) }
+function fail(e) { error.value = errorText(e); if (e.status === 401 && !getToken()) router.replace({ path: '/login', query: { returnTo: '/profile/board-plans' } }) }
 async function load(nextPage = page.value) {
   if (!allowed()) return
   const id = gate.next(); busy.value = true; error.value = ''; detail.value = null; deleting.value = false; page.value = nextPage
@@ -81,7 +80,10 @@ onBeforeUnmount(() => gate.invalidate())
       </div>
     </section>
     <template v-else>
-      <div><button :disabled="busy" @click="load()">返回方案列表</button></div>
+      <div class="gear-save-actions">
+        <button :disabled="busy" @click="load()">返回方案列表</button>
+        <RouterLink v-if="detail.snapshot.kind === 'ASSEMBLY'" :to="{ path:'/board-studio',query:{plan:detail.snapshot.key} }">打开到装板工作室</RouterLink>
+      </div>
       <div class="gear-versions">
         <section class="card" data-testid="saved-snapshot">
           <h2>保存时快照 · {{ detail.snapshot.name }}</h2>

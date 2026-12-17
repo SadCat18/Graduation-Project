@@ -5,7 +5,7 @@ import { bulletinQuery } from './bulletinDisplay'
 
 // Keep only known UI destinations and list state. Never hand the raw login
 // parameter to the router, auto-submit an operation or replay a POST.
-const simplePath = /^\/(?:training-guidance|ai-coach|messages(?:\/[1-9]\d*)?|profile|users\/[1-9]\d*|places\/[1-9]\d*|videos\/[1-9]\d*|news\/[1-9]\d*|activities(?:\/(?:publish|[1-9]\d*))?)$/
+const simplePath = /^\/(?:training-guidance|ai-coach|admin\/account|messages(?:\/[1-9]\d*)?|profile|users\/[1-9]\d*|places\/[1-9]\d*|videos\/[1-9]\d*|news\/[1-9]\d*|activities(?:\/(?:publish|[1-9]\d*))?)$/
 const communityPath = /^\/community(?:\/(?:publish|post\/[1-9]\d*(?:\/edit)?))?$/
 const bulletinPath = /^\/bulletins(?:\/(?:publish|[1-9]\d*))?$/
 const profileTabs = ['overview', 'content', 'activities', 'community', 'growth', 'notifications', 'creation', 'settings']
@@ -18,7 +18,7 @@ export function safeLoginReturn(value) {
   const hash = hashIndex === -1 ? '' : value.slice(hashIndex)
   const [path, rawQuery = ''] = relative.split('?')
   if (hash && (path !== '/profile' || hash !== '#profile-video-library')) return ''
-  if (safeBoardReturn(value)) return value
+  if (safeBoardReturn(value) || value === '/board-studio') return value
   const query = parseQuery(rawQuery)
   let params = {}
   if (communityPath.test(path)) params = path.endsWith('/edit') ? pickPostContext(query) : pickCommunityQuery(query)

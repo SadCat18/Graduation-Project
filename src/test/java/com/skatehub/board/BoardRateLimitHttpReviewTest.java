@@ -47,7 +47,8 @@ class BoardRateLimitHttpReviewTest {
     ResponseEntity<JsonNode> post(String route,String forwarded){
         HttpHeaders headers=new HttpHeaders();headers.setContentType(MediaType.APPLICATION_JSON);
         headers.set("X-Forwarded-For",forwarded);
-        return http.exchange(PREFIX+route,HttpMethod.POST,new HttpEntity<>("{}",headers),JsonNode.class);
+        String path=route.startsWith("/")?route:PREFIX+route;
+        return http.exchange(path,HttpMethod.POST,new HttpEntity<>("{}",headers),JsonNode.class);
     }
     void status(ResponseEntity<JsonNode> response,int status){
         assertThat(response.getStatusCode().value()).isEqualTo(status);
@@ -64,6 +65,12 @@ class BoardRateLimitHttpReviewTest {
     }
     @Test void sharedBudgetCannotBeRotatedBySpoofedForwarding(){
         status(post("recommend","198.51.100.1"),400);status(post("evaluate","198.51.100.2"),400);status(post("compare","198.51.100.3"),429);
+        assertThat(counters).containsOnlyKeys("rate-limit:board:ip:127.0.0.1");
+    }
+    @Test void studioUsesTheSamePublicComputationAllowance(){
+        status(post("/api/skate/board-studio/recommend","198.51.100.1"),400);
+        status(post("evaluate","198.51.100.2"),400);
+        status(post("/api/skate/board-studio/recommend","198.51.100.3"),429);
         assertThat(counters).containsOnlyKeys("rate-limit:board:ip:127.0.0.1");
     }
     @Test void verifiedLoopbackProxyUsesFirstUntrustedHopAndNormalizesIpv6(){

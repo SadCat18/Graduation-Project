@@ -301,7 +301,7 @@ onBeforeUnmount(() => {
           <h1 id="home-title" tabindex="-1">第一脚，<br />滑出自己的路。</h1>
           <p class="home-intro-copy">先练会停下，再去找同城板友。<span class="hero-desktop-copy"><br />动作、训练与装备，都从下一步开始。</span></p>
           <div class="home-intro-actions">
-            <RouterLink class="home-pill primary" to="/skate?tab=tricks">开始第一次练习 <span aria-hidden="true">↗</span></RouterLink>
+            <RouterLink class="home-pill primary" to="/skate?tab=tricks">开始第一次练习</RouterLink>
             <RouterLink class="home-pill" :to="venueUrl">看同城场地</RouterLink>
           </div>
         </div>
@@ -320,10 +320,11 @@ onBeforeUnmount(() => {
             </button>
           </div>
           <div class="hero-caption">
-            <a v-if="bannerLink.startsWith('http')" :href="bannerLink" target="_blank" rel="noopener noreferrer">
-              {{ currentBanner.title || '查看推荐' }} <span aria-hidden="true">↗</span>
+            <a v-if="bannerLink.startsWith('http')" :href="bannerLink" target="_blank" rel="noopener noreferrer"
+              :aria-label="(currentBanner.title || '查看推荐') + '（在新标签页打开）'">
+              {{ currentBanner.title || '查看推荐' }}
             </a>
-            <RouterLink v-else-if="bannerLink" :to="bannerLink">{{ currentBanner.title || '查看推荐' }} <span aria-hidden="true">↗</span></RouterLink>
+            <RouterLink v-else-if="bannerLink" :to="bannerLink">{{ currentBanner.title || '查看推荐' }}</RouterLink>
             <span v-else>{{ currentBanner.title }}</span>
             <div v-if="activeBanners.length > 1" class="dots">
               <button v-for="(banner, index) in activeBanners" :key="banner.bannerId ?? index"
@@ -358,13 +359,13 @@ onBeforeUnmount(() => {
           </div>
           <p class="practice-description">从慢滑开始，练习用后脚轻触地面，让滑板稳稳停下。</p>
           <RouterLink class="home-pill practice-action" to="/skate?tab=tricks&stage=braking">
-            练习脚刹 <AppIcon name="arrow-right" :size="16" />
+            练习脚刹
           </RouterLink>
         </article>
         <section class="surface digest" aria-labelledby="digest-title">
           <div class="digest-heading">
             <h3 id="digest-title">板友在聊</h3>
-            <RouterLink class="more-link" to="/community">更多讨论 <AppIcon name="arrow-right" :size="15" /></RouterLink>
+            <RouterLink class="more-link" to="/community">更多讨论</RouterLink>
           </div>
           <ContentSkeleton v-if="feeds.posts.state === 'loading'" label="正在加载社区帖子" />
           <div v-else-if="feeds.posts.state === 'error'" class="digest-feedback">
@@ -373,7 +374,7 @@ onBeforeUnmount(() => {
           </div>
           <div v-else-if="!featured.length" class="digest-feedback">
             <p>还没有帖子。</p>
-            <RouterLink class="more-link" to="/community/publish">分享一次练习 <AppIcon name="arrow-right" :size="15" /></RouterLink>
+            <RouterLink class="more-link" to="/community/publish">分享一次练习</RouterLink>
           </div>
           <ul v-else class="digest-list" role="list">
             <li v-for="post in featured" :key="post.postId">
@@ -384,16 +385,15 @@ onBeforeUnmount(() => {
                   <strong>{{ post.title }}</strong>
                   <span v-if="post.digestMeta" class="meta">{{ post.digestMeta }}</span>
                 </span>
-                <AppIcon class="digest-arrow" name="arrow-right" :size="15" />
               </RouterLink>
             </li>
           </ul>
         </section>
       </div>
       <div class="shortcuts">
-        <RouterLink to="/board-assistant">选板与护具 <span aria-hidden="true">↗</span></RouterLink>
-        <RouterLink to="/ai-coach">问 AI 滑板老师 <span aria-hidden="true">↗</span></RouterLink>
-        <RouterLink to="/activities">找同城板友 <span aria-hidden="true">↗</span></RouterLink>
+        <RouterLink to="/board-assistant">选板与护具</RouterLink>
+        <RouterLink to="/ai-coach">问 AI 滑板老师</RouterLink>
+        <RouterLink to="/activities">找同城板友</RouterLink>
       </div>
     </section>
 
@@ -401,7 +401,7 @@ onBeforeUnmount(() => {
       <section v-for="section in reading" :key="section.id" :class="section.key + '-stage'" :aria-labelledby="section.anchor">
         <div class="home-heading">
           <h2 :id="section.anchor" tabindex="-1">{{ section.title }}</h2>
-          <RouterLink v-if="section.key === 'bulletins'" class="more-link" to="/bulletins">全部快讯 ↗</RouterLink>
+          <RouterLink v-if="section.key === 'bulletins'" class="more-link" to="/bulletins">全部快讯</RouterLink>
         </div>
         <div class="reading-list">
           <ContentSkeleton v-if="feeds[section.key].state === 'loading'" :label="`正在加载${section.title}`" :count="2" />
@@ -428,12 +428,12 @@ onBeforeUnmount(() => {
     <section class="home-events" aria-labelledby="home-events-title">
       <div class="home-heading">
         <h2 id="home-events-title">同城约板</h2>
-        <RouterLink class="more-link" to="/activities">查看活动 ↗</RouterLink>
+        <RouterLink class="more-link" to="/activities">查看活动</RouterLink>
       </div>
       <ContentSkeleton v-if="feeds.activities.state === 'loading'" label="正在加载约板活动" variant="card" :count="2" />
       <p v-else-if="feeds.activities.state === 'error'" role="alert">暂时无法加载活动。<button @click="loadFeed('activities')">重试</button></p>
       <div v-else-if="!activities.length" class="home-compact-empty">
-        <p>还没有约板活动。</p><RouterLink to="/activities/publish">发起约板 ↗</RouterLink>
+        <p>还没有约板活动。</p><RouterLink to="/activities/publish">发起约板</RouterLink>
       </div>
       <RouterLink v-for="item in activities" :key="item.activityId" :to="'/activities/' + item.activityId" class="event-row">
         <span><strong>{{ item.title }}</strong>
@@ -689,7 +689,7 @@ onBeforeUnmount(() => {
 .first-ride h3 { margin-block-start: 5px; font-size: clamp(20px, 2vw, 25px); line-height: 1.22; font-weight: 740; letter-spacing: -.02em; }
 .first-ride .practice-description { margin-top: 10px; max-width: 34ch; color: var(--lg-muted); font-size: 14px; line-height: 1.65; }
 .practice-action { margin-top: 14px; background: var(--lg-primary); color: var(--lg-on-primary); border-color: var(--lg-primary-border, transparent); }
-.practice-action:hover { background: var(--lg-primary-hover, var(--lg-primary)); }
+.practice-action:is(:hover, :focus-visible) { background: var(--lg-primary-hover, var(--lg-primary)); text-decoration: underline; text-underline-offset: 4px; }
 .practice-visual { position: relative; display: grid; align-items: center; isolation: isolate; pointer-events: none; }
 .practice-board {
   width: 100%;
@@ -710,7 +710,6 @@ onBeforeUnmount(() => {
 .digest-heading { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0 12px; }
 .digest-heading h3 { font-size: 18px; font-weight: 740; line-height: 1.3; }
 .digest :deep(.skeleton-row) { min-height: 68px; }
-.digest .more-link { gap: 4px; }
 .digest-list { list-style: none; margin: 0; padding: 0; }
 .digest-list li + li { border-top: 1px solid var(--lg-border); }
 .digest-row { display: flex; align-items: center; gap: 10px; min-height: 68px; padding-block: 8px; }
@@ -727,13 +726,11 @@ onBeforeUnmount(() => {
   font-weight: 680;
   line-height: 1.4;
 }
-.digest-arrow { flex: none; color: var(--lg-accent); }
 .digest-feedback { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 12px; min-height: 64px; color: var(--lg-muted); }
 .practice-grid :is(a, button):focus-visible { outline: 2px solid var(--lg-focus); outline-offset: 3px; border-radius: 8px; }
 @media (any-hover: hover) and (prefers-reduced-motion: no-preference) {
-  .practice-board, .digest-arrow { transition: transform 200ms cubic-bezier(.2,.8,.3,1); }
+  .practice-board { transition: transform 200ms cubic-bezier(.2,.8,.3,1); }
   .first-ride:has(.practice-action:hover) .practice-board { transform: translateX(3px) rotate(3deg); }
-  .digest-row:hover .digest-arrow { transform: translateX(3px); }
 }
 .shortcuts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 14px; }
 .shortcuts a { min-height: 61px; border-top: 1px solid var(--lg-border); font-size: 16px; font-weight: 650; }
@@ -755,8 +752,8 @@ onBeforeUnmount(() => {
 .recommended-post img { width: 88px; height: 68px; object-fit: cover; border-radius: 12px; }
 .feed-item-no-cover { grid-template-columns: 1fr; }
 .home-wrap :is(.more-link, .shortcuts a, .reading-row strong, .digest-row strong, .event-row strong, .recommended-post strong, .home-compact-empty a) { text-underline-offset: 4px; }
-.home-wrap :is(.more-link, .shortcuts a, .home-compact-empty a):hover,
-.home-wrap :is(.reading-row, .digest-row, .event-row, .recommended-post):hover strong { color: var(--lg-accent); text-decoration: underline; }
+.home-wrap :is(.more-link, .shortcuts a, .home-compact-empty a):is(:hover, :focus-visible),
+.home-wrap :is(.reading-row, .digest-row, .event-row, .recommended-post):is(:hover, :focus-visible) strong { color: var(--lg-accent); text-decoration: underline; }
 @media (max-width: 980px) {
   .home-wrap { gap: 32px; }
   .hero-stage { min-height: auto; }

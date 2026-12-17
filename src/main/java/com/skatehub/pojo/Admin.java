@@ -1,5 +1,6 @@
 package com.skatehub.pojo;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.Setter;
@@ -34,6 +35,10 @@ public class Admin {
     @Column(length = 1)
     private String role = "1";
 
+    @JsonIgnore
+    @Column(nullable = false)
+    private Integer tokenVersion = 0;
+
     private LocalDateTime createTime;
 
     @PrePersist
@@ -41,6 +46,7 @@ public class Admin {
         if (createTime == null) {
             createTime = LocalDateTime.now();
         }
+        if (tokenVersion == null) tokenVersion = 0;
         if (role == null) {
             role = "1";
         }

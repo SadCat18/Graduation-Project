@@ -1,5 +1,6 @@
 package com.skatehub.pojo;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.persistence.*;
 import lombok.Getter;
@@ -44,6 +45,10 @@ public class User {
 
     @Column(length = 200)
     private String bio;
+
+    @JsonIgnore
+    @Column(name = "managed_admin_id", unique = true)
+    private Long managedAdminId;
 
     private Integer tokenVersion = 0;
 

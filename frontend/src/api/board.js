@@ -6,19 +6,24 @@ export const boardHttp = axios.create({ baseURL: '/', timeout: 15000 })
 export class BoardError extends Error {
   constructor(message, status, data) { super(message); this.status = status; this.data = data; this.errorCode = data?.errorCode }
 }
+function expireRequestSession(config) {
+  const token = getToken()
+  if (token && config?.headers?.Authorization === `Bearer ${token}`) clearAuth()
+}
 boardHttp.interceptors.request.use(config => {
   const token = getToken()
   if (token) config.headers.Authorization = `Bearer ${token}`
   return config
-})
+}, undefined, { synchronous: true })
 boardHttp.interceptors.response.use(response => {
   const body = response.data
+  if (body?.code === 401) expireRequestSession(response.config)
   if (body?.code !== 200) throw new BoardError(body?.message || '请求失败', body?.code, body?.data)
   if (body.data?.errorCode) throw new BoardError(body.data.errorCode, 200, body.data)
   return body.data
 }, error => {
   const status = error.response?.status
-  if (status === 401) clearAuth()
+  if (status === 401) expireRequestSession(error.config || error.response?.config)
   throw new BoardError(status === 401 ? '登录已失效，请重新登录' : status === 403 ? '当前身份没有此操作权限' : error.response?.data?.message || '请求未完成，请重试', status, error.response?.data?.data)
 })
 const publicRoot = '/api/skate/board-assistant'

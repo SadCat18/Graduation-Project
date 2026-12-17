@@ -76,7 +76,7 @@ async function submitLogin() {
       : await api.userLogin({ ...loginForm.value, account, loginType })
     if (requestId !== id) return
     setAuth(data.token, data.role, data.name)
-    await router.replace(data.role === 'ADMIN' ? '/admin' : returnTo.value || '/')
+    await router.replace(returnTo.value || (data.role === 'ADMIN' ? '/admin' : '/'))
   } catch (e) {
     if (requestId !== id) return
     error.value = e.message || '登录失败，请检查账号、密码和验证码。'

@@ -28,7 +28,6 @@ import java.util.regex.Pattern;
 public class AuthService {
 
     private static final Pattern PHONE_PATTERN = Pattern.compile("^1\\d{10}$");
-    private static final String LEGACY_DEFAULT_ADMIN_PASSWORD = "SkateHub@2026";
 
     private final UserRepository userRepository;
     private final AdminRepository adminRepository;
@@ -93,6 +92,9 @@ public class AuthService {
         }
 
         User user = userOptional.orElseThrow(() -> new BizException("账号或密码错误"));
+        if (user.getManagedAdminId() != null) {
+            throw new BizException("账号或密码错误");
+        }
         if (!"0".equals(user.getStatus())) {
             throw new BizException("账号已被禁用");
         }
@@ -109,7 +111,7 @@ public class AuthService {
         if (!passwordEncoder.matches(request.getPassword(), admin.getPassword())) {
             throw new BizException("账号或密码错误");
         }
-        String token = jwtTokenService.createToken(admin.getAdminId(), "ADMIN", admin.getAccount());
+        String token = jwtTokenService.createToken(admin.getAdminId(), "ADMIN", admin.getAccount(), admin.getTokenVersion());
         return new LoginResponse(token, "ADMIN", admin.getAccount());
     }
 
@@ -121,7 +123,8 @@ public class AuthService {
         if (defaultAdminPassword == null || defaultAdminPassword.isBlank()) {
             throw new BizException("ADMIN_DEFAULT_PASSWORD must be provided when admin bootstrap is enabled");
         }
-        if (LEGACY_DEFAULT_ADMIN_PASSWORD.equals(defaultAdminPassword)) {
+        // Reject passwords derived from the product name without retaining a known prior password.
+        if (defaultAdminPassword.toLowerCase(Locale.ROOT).contains("skatehub")) {
             throw new BizException("Legacy default admin password is not allowed in bootstrap");
         }
         Admin admin = new Admin();

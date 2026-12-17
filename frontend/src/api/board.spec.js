@@ -15,10 +15,27 @@ describe('board adapter structured outcomes',()=>{
   })
   it('403 preserves auth; 401 clears auth but preserves board continuation',async()=>{
     setAuth('test','USER','n'); storeContinuation({demand:{budgetCents:100},selection:{items:[]},name:'n'})
-    boardHttp.defaults.adapter=async()=>{throw {response:{status:403,data:{message:'denied'}}}}
+    boardHttp.defaults.adapter=async config=>{throw {config,response:{status:403,data:{message:'denied'}}}}
     await expect(boardApi.plans({})).rejects.toMatchObject({status:403}); expect(getToken()).toBe('test')
-    boardHttp.defaults.adapter=async()=>{throw {response:{status:401,data:{message:'expired'}}}}
+    boardHttp.defaults.adapter=async config=>{throw {config,response:{status:401,data:{message:'expired'}}}}
     await expect(boardApi.plans({})).rejects.toMatchObject({status:401}); expect(getToken()).toBe(''); expect(readContinuation()?.name).toBe('n')
+  })
+  it.each([401, 200])('a delayed 401 with HTTP %i cannot sign out a newly logged-in account', async (transport) => {
+    setAuth('old-user', 'USER', 'old')
+    let respond
+    boardHttp.defaults.adapter = config => new Promise((resolve, reject) => {
+      expect(config.headers.Authorization).toBe('Bearer old-user')
+      respond = () => {
+        const response = { data: { code: 401 }, status: transport, config }
+        if (transport === 401) reject({ response, config })
+        else resolve(response)
+      }
+    })
+    const pending = boardApi.plans({})
+    setAuth('new-admin', 'ADMIN', 'new')
+    respond()
+    await expect(pending).rejects.toMatchObject({ status: 401 })
+    expect(getToken()).toBe('new-admin')
   })
   it('uses auth header and encodes resource keys',async()=>{
     setAuth('test','USER','n'); let sent

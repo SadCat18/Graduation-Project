@@ -90,3 +90,14 @@ test('unknown feedback retries exact original body; current discomfort suggestio
 test('admin JSON save/new version/publication/disable safety correction are connected',async({page})=>{
  const observed=await setup(page,{admin:true});await page.goto('/admin/training-guidance');await page.getByRole('button',{name:'查看并编辑此版本'}).click();await page.getByRole('button',{name:'以当前文档另建模板'}).click();await page.getByRole('button',{name:'保存新草稿',exact:true}).click();await expect(page.getByRole('heading',{name:/所读版本 1/})).toBeVisible();await page.getByRole('button',{name:'保存为新版本草稿'}).click();await expect(page.getByRole('heading',{name:/所读版本 2/})).toBeVisible();await page.getByRole('button',{name:'检查JSON语法并预览'}).click();await expect(page.getByLabel('文档发布前预览')).toBeVisible();await page.getByLabel('操作理由').fill('已核对登记来源与版本');await page.getByLabel(/我已核对已保存版本/).check();await page.getByRole('button',{name:'确认发布已保存版本'}).click();await expect(page.getByRole('heading',{name:/所读版本 2 · 已发布/})).toBeVisible();await page.getByLabel('目标状态').selectOption('DISABLED');await page.getByLabel('操作理由').fill('安全纠正');await page.getByLabel(/这是安全纠正/).check();await page.getByLabel(/我已核对已保存版本/).check();await page.getByRole('button',{name:'确认停用已保存版本'}).click();await expect(page.getByRole('heading',{name:/所读版本 2 · 已停用/})).toBeVisible();expect(observed.calls.filter(c=>c.p.endsWith('/publication')).at(-1).body.safetyCorrection).toBe(true);expect(observed.errors).toEqual([])
 })
+
+test('an administrator can open the same personal training workspace without switching accounts', async ({page})=>{
+ const observed=await setup(page,{admin:true})
+ await page.goto('/training-guidance')
+ await expect(page.getByRole('heading',{name:'今天还没有训练安排'})).toBeVisible()
+ await page.getByRole('button',{name:'建立个人计划',exact:true}).click()
+ await expect(page.getByRole('combobox',{name:'训练模板',exact:true})).toBeVisible()
+ expect(observed.calls.some(call=>call.p===USER+'/current')).toBe(true)
+ expect(observed.calls.some(call=>call.p.startsWith(ADMIN))).toBe(false)
+ expect(observed.errors).toEqual([])
+})

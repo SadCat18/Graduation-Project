@@ -1,6 +1,9 @@
 // APIs are mocked. F01 uses synthetic fixtures; REFERENCE-01 replays recorded H2 examples
 // with explicit synthetic controls. This suite never validates live prices or server permissions.
 const { test, expect } = require('@playwright/test')
+test.beforeEach(async ({ page }, info) => {
+  if (!info.title.startsWith('first search notice')) await page.addInitScript(() => sessionStorage.setItem('skate-board-search-notice-v1','accepted'))
+})
 const fs = require('fs')
 const path = require('path')
 const fixtures = path.resolve(__dirname, '../tests/fixtures/board')
@@ -73,7 +76,7 @@ test('SYNTHETIC anonymous → login → recalculate → explicit save; conflict 
 test('SYNTHETIC category gaps, budget/truncation and maximum three cross-category comparisons',async({page})=>{
   const observed=calls();const response=recommend(), additional=clone(response.assembly.plans[0]);additional.selection.items[0].variantKey='SYN-ALTERNATIVE';additional.calculationVersion='SYN-ALTERNATIVE';response.assembly.plans.push(additional);response.searchTruncated=true
   await mockApi(page,observed,({p})=>p.endsWith('/recommend') ? response : undefined)
-  await findPlans(page);await expect(page.getByText('这里只展示了部分方案，最低价仅限本次结果。')).toBeVisible();await page.getByRole('button',{name:'加入对比',exact:true}).first().click();await page.getByRole('tab',{name:/配件组装/}).click();await page.getByRole('button',{name:'加入对比',exact:true}).first().click();await page.getByRole('button',{name:'加入对比',exact:true}).first().click();await page.getByRole('button',{name:'加入对比',exact:true}).click();await expect(page.getByRole('alert')).toContainText('最多比较三套');await page.getByRole('button',{name:'重新计算并对比'}).click();await expect(page.getByRole('table')).toBeVisible();expect(observed.compare[0].plans).toHaveLength(3);expect(new Set(observed.compare[0].plans.map(p=>p.selection.kind)).size).toBe(2)
+  await findPlans(page);await expect(page.getByText('本次检索未列全。')).toBeHidden();await page.getByText('查看结果说明',{exact:true}).click();await expect(page.getByText('本次检索未列全。')).toBeVisible();await page.getByRole('button',{name:'加入对比',exact:true}).first().click();await page.getByRole('tab',{name:/配件组装/}).click();await page.getByRole('button',{name:'加入对比',exact:true}).first().click();await page.getByRole('button',{name:'加入对比',exact:true}).first().click();await page.getByRole('button',{name:'加入对比',exact:true}).click();await expect(page.getByRole('alert')).toContainText('最多比较三套');await page.getByRole('button',{name:'重新计算并对比'}).click();await expect(page.getByRole('table')).toBeVisible();expect(observed.compare[0].plans).toHaveLength(3);expect(new Set(observed.compare[0].plans.map(p=>p.selection.kind)).size).toBe(2)
   await shot(page,'comparison')
 })
 
@@ -132,11 +135,43 @@ test('SYNTHETIC all five resource draft forms submit structured data; mobile adm
   await page.setViewportSize({width:390,height:844});await page.getByRole('tab',{name:'报价',exact:true}).click();await page.getByRole('button',{name:'新增报价草稿',exact:true}).click();const key=page.getByLabel('稳定编号',{exact:true});await key.focus();await page.keyboard.press('Tab');await expect(page.getByLabel('来源产品编号',{exact:true})).toBeFocused();expect(await page.evaluate(()=>document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);await shot(page,'admin-mobile-keyboard')
 })
 
-test('SYNTHETIC failed evaluation and save never show success; admin cannot save personal plans',async({page})=>{
-  const observed=calls();await signIn(page);await mockApi(page,observed,async({p,route})=>{
-    if(p.endsWith('/evaluate')) {await route.fulfill({status:500,json:{code:500,message:'合成失败响应'}});return true}
-  });await findPlans(page);await assembly(page);await page.getByRole('button',{name:'保存方案',exact:true}).click();await expect(page.getByRole('alert')).toContainText('合成失败响应');await expect(page.getByRole('button',{name:'确认保存当前结果',exact:true})).toHaveCount(0);expect(observed.save).toHaveLength(0)
-  await page.evaluate(()=>localStorage.setItem('skate_role','ADMIN'));await page.getByRole('button',{name:'保存方案',exact:true}).click();await expect(page.getByRole('alert')).toContainText('仅限用户身份');expect(observed.save).toHaveLength(0)
+test('SYNTHETIC admin can explicitly save a personal plan after recoverable evaluation and save failures', async ({page}) => {
+  const observed = calls()
+  let firstEvaluation = true, firstSave = true
+  await signIn(page, 'ADMIN')
+  await mockApi(page, observed, async ({p, body, req, route}) => {
+    if (p.endsWith('/evaluate') && firstEvaluation) {
+      firstEvaluation = false
+      await route.fulfill({status:500,json:{code:500,message:'合成核算失败响应'}})
+      return true
+    }
+    if (p === '/api/user/board-plans' && req.method() === 'POST' && firstSave) {
+      firstSave = false
+      observed.save.push(body)
+      await route.fulfill({status:400,json:{code:400,message:'合成保存校验失败'}})
+      return true
+    }
+  })
+  await findPlans(page)
+  await assembly(page)
+  const prepare = page.getByRole('button', {name:'保存方案',exact:true})
+  const confirm = page.getByRole('button', {name:'确认保存当前结果',exact:true})
+  await prepare.click()
+  await expect(page.getByRole('alert')).toContainText('合成核算失败响应')
+  await expect(confirm).toHaveCount(0)
+  expect(observed.save).toHaveLength(0)
+  await prepare.click()
+  await expect(confirm).toBeVisible()
+  expect(observed.save).toHaveLength(0)
+  await confirm.click()
+  await expect(page.getByRole('alert')).toContainText('合成保存校验失败')
+  await expect(page.getByText('已保存方案，可在我的方案查看。')).toHaveCount(0)
+  await expect(confirm).toHaveCount(0)
+  await prepare.click()
+  await confirm.click()
+  await expect(page.getByText('已保存方案，可在我的方案查看。')).toBeVisible()
+  await expect(page).toHaveURL(/board-assistant$/)
+  expect(observed.save).toHaveLength(2)
 })
 
 test('SYNTHETIC FIX R1 failed recompare clears old table; removal discards in-flight collection',async({page})=>{
@@ -175,11 +210,23 @@ test('REFERENCE-01 mock replay: 600 references, dates/fees, compare, explicit sa
   })
   await findReferences(page)
   for(const amount of ['580.00','323.00','446.00'])await expect(page.getByText(`参考估价 ¥${amount}`,{exact:true})).toBeVisible()
-  await expect(page.getByText(referenceNotice,{exact:true})).toHaveCount(1);await expect(page.getByText(referenceNotice,{exact:true})).toBeVisible();await expect(page.locator('.board-result-card')).toHaveCount(3);await page.getByText('查看配件来源',{exact:true}).first().click();await expect(page.getByText(/采集 2026-10-09/).first()).toBeVisible();await expect(page.locator('a[href="https://www.dobyheart.com/"]').first()).toBeVisible()
+  await expect(page.getByText(referenceNotice,{exact:true})).toHaveCount(0)
+  const cards=page.locator('.board-result-card')
+  await expect(cards).toHaveCount(3)
+  await expect(cards.first().getByRole('heading')).toHaveText('PRO套装')
+  for (const card of await cards.all()) {
+    await expect(card.locator('details, .board-source, a')).toHaveCount(0)
+    await expect(card.getByRole('button')).toHaveCount(2)
+    await expect(card).not.toContainText(/采集|2026-10-09|待核实/)
+  }
   await page.screenshot({path:path.join(evidence,'REFERENCE-01-frontend-600-desktop.png'),fullPage:true})
   await page.getByRole('button',{name:'加入对比',exact:true}).first().click();await page.getByRole('tab',{name:/配件组装/}).click();await page.getByRole('button',{name:'加入对比',exact:true}).first().click();await page.getByRole('button',{name:'重新计算并对比',exact:true}).click()
   await expect(page.getByRole('table')).toContainText('参考估价 ¥580.00');await expect(page.getByRole('table')).toContainText('已知参考小计 ¥786.20');await page.getByRole('table').screenshot({path:path.join(evidence,'REFERENCE-01-frontend-comparison.png')})
   await page.getByRole('tab',{name:/成品整板/}).click();await page.getByRole('button',{name:'查看方案 1',exact:true}).click();await expect(page.getByTestId('selected-plan')).toContainText('运费 未知，未计入');await expect(page.getByTestId('selected-plan')).toContainText('税费 未知，未计入')
+  const sourceDetail=page.getByTestId('selected-plan')
+  await sourceDetail.getByText('查看配件规格、包装与来源',{exact:true}).click()
+  await expect(sourceDetail.getByText(/采集 2026-10-09/).first()).toBeVisible()
+  await expect(sourceDetail.locator('a[href="https://www.dobyheart.com/"]').first()).toBeVisible()
   await page.getByRole('button',{name:'保存方案',exact:true}).click();await expect(page.getByRole('button',{name:'确认保存当前结果',exact:true})).toBeVisible();expect(observed.save).toHaveLength(0);await page.getByRole('button',{name:'确认保存当前结果',exact:true}).click();await expect(page.getByText('已保存参考估价方案，可在我的方案查看。')).toBeVisible();expect(observed.save[0].expectedCalculationVersion).toBe(complete.calculationVersion);expect(observed.save[0]).not.toHaveProperty('pricingMode')
   await page.goto('/profile/board-plans');await page.getByRole('button',{name:`查看${referenceSnapshots.saveResponse.name}`,exact:true}).click();await expect(page.getByTestId('saved-snapshot')).toContainText('参考估价 ¥580.00');await expect(page.getByTestId('latest-evaluation')).toContainText('参考估价 ¥580.01');await page.screenshot({path:path.join(evidence,'REFERENCE-01-frontend-snapshot-synthetic-cent.png'),fullPage:true})
 })
@@ -192,7 +239,7 @@ test('REFERENCE-01 mock replay: synthetic 100 budget control and incomplete mobi
     if(p==='/api/user/board-plans'&&req.method()==='POST')return {...referenceResponse().assembly.plans[1],key:'SYNTHETIC-REFERENCE-DRAFT',snapshotState:'DRAFT'}
   })
   await findReferences(page,'100');await expect(page.getByText('参考估价 ¥323.00',{exact:true})).toBeVisible();await expect(page.getByText('参考预算差额 ¥223.00',{exact:true})).toBeVisible();await page.screenshot({path:path.join(evidence,'REFERENCE-01-frontend-100-synthetic-mobile.png'),fullPage:true})
-  await page.getByLabel('人民币预算（元）').fill('600');await page.getByRole('button',{name:'查找方案',exact:true}).click();await expect(page.getByRole('tab',{name:/成品整板（3）/})).toBeVisible();await page.getByRole('tab',{name:/配件组装/}).click();await expect(page.getByText('已知参考小计 ¥786.20',{exact:true})).toHaveCount(3);expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);await page.screenshot({path:path.join(evidence,'REFERENCE-01-frontend-partial-mobile.png'),fullPage:true})
+  await page.getByLabel('人民币预算（元）').fill('600');await page.getByRole('button',{name:'查找方案',exact:true}).click();await expect(page.getByRole('tab',{name:/成品整板（3）/})).toBeVisible();await page.getByRole('tab',{name:/配件组装/}).click();await expect(page.getByText('已知参考小计 ¥786.20',{exact:true})).toHaveCount(3);await expect(page.locator('.board-result-card .board-budget-label')).toHaveCount(3);await expect(page.locator('.board-result-card details')).toHaveCount(0);await expect(page.locator('.board-result-card').first()).toContainText('完整总价未知');await expect(page.locator('.board-result-card').first()).not.toContainText('预算剩余');expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);await page.screenshot({path:path.join(evidence,'REFERENCE-01-frontend-partial-mobile.png'),fullPage:true})
   await page.getByRole('button',{name:'查看方案 1',exact:true}).click();await expect(page.getByTestId('selected-plan')).toContainText('仅保存为草稿');await expect(page.getByTestId('selected-plan')).not.toContainText('¥0.00');await page.getByRole('button',{name:'替换轮子',exact:true}).click();await page.getByRole('button',{name:'检查替换 1',exact:true}).click();expect(observed.evaluate).toHaveLength(0)
   await page.getByRole('button',{name:'确认单项替换并重算',exact:true}).click();await expect(page.getByText('已重新计算整套方案，请检查结果。')).toBeVisible();expect(observed.evaluate[0].expectedCalculationVersion).toBe(referenceResponse().assembly.plans[1].calculationVersion);await page.getByRole('button',{name:'保存方案',exact:true}).click();await page.getByRole('button',{name:'确认保存当前结果',exact:true}).click();await expect(page.getByText('已保存资料不足草稿，可在我的方案查看。')).toBeVisible()
 })
@@ -254,8 +301,12 @@ for (const [width, mode, motion] of [[1440,'light','no-preference'], [390,'dark'
     release()
     await expect(page.getByRole('heading', { name: '推荐结果', exact: true })).toBeFocused()
     await expect(pending).toHaveCount(0)
-    await expect(page.locator('.board-result-card').first()).toContainText('预计剩余 ¥220.00')
-    await expect(page.getByText(referenceNotice, { exact: true })).toHaveCount(1)
+    const resultCard = page.locator('.board-result-card').first()
+    await expect(resultCard).toContainText('预计剩余 ¥220.00')
+    await expect(resultCard.locator('details')).toHaveCount(0)
+    await expect(page.getByTestId('board-budget-summary')).toBeHidden()
+    expect((await resultCard.boundingBox()).height).toBeLessThan(210)
+    await expect(page.getByText(referenceNotice, { exact: true })).toHaveCount(0)
     await fits()
     await page.screenshot({ path: info.outputPath('results.png') })
     const source = page.getByRole('button', { name: '查看方案 1', exact: true })
@@ -264,7 +315,7 @@ for (const [width, mode, motion] of [[1440,'light','no-preference'], [390,'dark'
     await expect(detail.locator('h3').first()).toContainText('PRO套装（马戏团/动物园派对/PJ洛杉矶/lucas联名等多图案）')
     await expect(detail.locator('.gear-figures')).toContainText('¥580.00')
     await expect(detail.locator('.gear-figures')).toContainText('参考预算剩余 ¥220.00')
-    await expect(detail.getByText(referenceNotice)).toBeVisible()
+    await expect(detail.getByText(referenceNotice)).toHaveCount(0)
     await expect(detail.locator('.gear-notes')).not.toBeVisible()
     await expect(detail.locator('.gear-back')).toBeInViewport()
     await fits()
@@ -291,5 +342,58 @@ for (const [width, mode, motion] of [[1440,'light','no-preference'], [390,'dark'
     await detail.getByRole('button', { name: '返回推荐结果' }).click()
     await expect(source).toBeFocused()
     await fits()
+  })
+}
+
+for (const [width, height] of [[1440, 900], [320, 675]]) {
+  test('first search notice can cancel without traffic and only confirms once at ' + width, async ({ page }, info) => {
+    await page.setViewportSize({ width, height })
+    const bodies = []
+    await mockApi(page, calls(), ({ p, body }) => {
+      if (p.endsWith('/recommend')) { bodies.push(body); return referenceResponse() }
+    })
+    await page.goto('/board-assistant')
+    const budget = page.getByRole('textbox', { name: '人民币预算（元）' })
+    const submit = page.getByRole('button', { name: '查找方案', exact: true })
+    const dialog = page.getByRole('dialog', { name: '温馨提示' })
+    const back = dialog.getByRole('button', { name: '返回修改', exact: true })
+    const confirm = dialog.getByRole('button', { name: '继续查找', exact: true })
+    await budget.fill('600')
+    await budget.press('Enter')
+    await expect(dialog).toBeVisible()
+    await expect(dialog).toContainText('最低价仅限本次结果')
+    await expect(dialog).toContainText('库存、运费和到手价请向商家确认')
+    await expect(back).toBeFocused()
+    expect(bodies).toHaveLength(0)
+    const bounds = await dialog.boundingBox()
+    expect(bounds.x).toBeGreaterThanOrEqual(0)
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(width)
+    expect(bounds.y + bounds.height).toBeLessThanOrEqual(height)
+    expect((await confirm.boundingBox()).height).toBeGreaterThanOrEqual(44)
+    await page.screenshot({ path: info.outputPath('search-notice.png') })
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    await expect(budget).toBeFocused()
+    expect(bodies).toHaveLength(0)
+    await submit.press('Enter')
+    await back.click()
+    await expect(dialog).toHaveCount(0)
+    expect(bodies).toHaveLength(0)
+    await budget.fill('800')
+    await submit.press('Enter')
+    await expect(back).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(confirm).toBeFocused()
+    await confirm.press('Enter')
+    await expect(dialog).toHaveCount(0)
+    await expect(page.getByRole('heading', { name: '推荐结果', exact: true })).toBeFocused()
+    expect(bodies.map(item => item.budgetCents)).toEqual([80000])
+    await page.reload()
+    await budget.fill('900')
+    await submit.click()
+    await expect(page.getByRole('heading', { name: '推荐结果', exact: true })).toBeFocused()
+    await expect(dialog).toHaveCount(0)
+    expect(bodies.map(item => item.budgetCents)).toEqual([80000, 90000])
+    await expect(page.getByText(referenceNotice,{exact:true})).toHaveCount(0)
   })
 }

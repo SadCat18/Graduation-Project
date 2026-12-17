@@ -34,8 +34,12 @@ public class BoardCalculationService {
     static void bad(String message){throw new BoardRequestException(400,message);}
     static String key(JsonNode n,String field){String s=text(n,field);if(s==null||!stableKey(s))bad("标识格式错误："+field);return s;}
     public ObjectNode demand(JsonNode n) {
-        fields(n,"budgetCents purpose preference recommendationType shoeSize");
-        if(!integer(n.get("budgetCents"),1)||n.path("budgetCents").longValue()>1_000_000_000_000L)bad("预算须为正整数分且不超过上限");
+        fields(n,"budgetCents purpose preference recommendationType shoeSize pricingPolicy studioSurface");
+        if(!n.has("budgetCents")||n.hasNonNull("budgetCents")&&
+                (!integer(n.get("budgetCents"),1)||n.path("budgetCents").longValue()>1_000_000_000_000L))bad("预算须为正整数分且不超过上限，或明确留空");
+        if(n.has("pricingPolicy")&&!"KNOWN_PACKAGES".equals(text(n,"pricingPolicy")))bad("报价口径无效");
+        if(n.has("studioSurface")&&(!"KNOWN_PACKAGES".equals(text(n,"pricingPolicy"))||
+                !words("MIXED SMOOTH ROUGH").contains(text(n,"studioSurface"))))bad("工作室路面类型无效");
         for(var entry:Map.of("purpose","ACTION CRUISE BALANCED","preference","EASY_START COMFORT VALUE UNSURE","recommendationType","COMPLETE ASSEMBLY BOTH").entrySet())if(!words(entry.getValue()).contains(text(n,entry.getKey())))bad("需求枚举错误："+entry.getKey());
         ObjectNode result=n.deepCopy();if(!result.has("shoeSize"))result.putNull("shoeSize");
         if(result.hasNonNull("shoeSize")) {
@@ -59,7 +63,7 @@ public class BoardCalculationService {
     }
     public static void versionToken(JsonNode n,String field){if(text(n,field)==null||!text(n,field).matches("[a-f0-9]{64}"))bad("版本摘要必填："+field);}
     private Map<String,JsonNode> rows(JsonNode data,String group){Map<String,JsonNode> m=new TreeMap<>();for(JsonNode n:data.path(group))m.put(text(n,"key"),n);return m;}
-    private boolean enabled(JsonNode n){if(n==null||!n.path("active").asBoolean())return false;if(reference(n))return recordedSources(n)&&(!n.has("verificationStatus")||words("RECORDED VERIFIED").contains(text(n,"verificationStatus")));if(n.has("verificationStatus")&&!"VERIFIED".equals(text(n,"verificationStatus")))return false;if(n.path("sources").isEmpty())return false;for(JsonNode s:n.path("sources"))if(!"VERIFIED".equals(text(s,"verificationStatus")))return false;return true;}
+    boolean enabled(JsonNode n){if(n==null||!n.path("active").asBoolean())return false;if(reference(n))return recordedSources(n)&&(!n.has("verificationStatus")||words("RECORDED VERIFIED").contains(text(n,"verificationStatus")));if(n.has("verificationStatus")&&!"VERIFIED".equals(text(n,"verificationStatus")))return false;if(n.path("sources").isEmpty())return false;for(JsonNode s:n.path("sources"))if(!"VERIFIED".equals(text(s,"verificationStatus")))return false;return true;}
     private boolean quoteEligible(JsonNode q,String category,Instant now) {
         boolean exactMarket=!reference(q)&&enabled(q)&&"EXACT".equals(text(q,"priceKind"))&&"CN".equals(text(q,"market"))&&"CNY".equals(text(q,"currency"));
         boolean knownCosts=q.path("landedPriceConfirmed").asBoolean()&&integer(q.get("amountCents"),0)&&integer(q.get("shippingCents"),0)&&integer(q.get("taxCents"),0);
@@ -71,9 +75,14 @@ public class BoardCalculationService {
         return exactMarket&&knownCosts&&physicalPackage&&current&&currentReferenceTime(q,now);
     }
     ObjectNode evaluate(ObjectNode demand,ObjectNode selection,JsonNode data) {
+        return evaluateAt(demand,selection,data,clock.instant());
+    }
+    Instant calculationTime() { return clock.instant(); }
+    ObjectNode evaluateAt(ObjectNode demand,ObjectNode selection,JsonNode data,Instant now) {
         Map<String,JsonNode> products=rows(data,"products"),variants=rows(data,"variants"),templates=rows(data,"templates");
         Map<String,JsonNode> picked=new TreeMap<>();ArrayNode missing=json.array(),checks=json.array(),items=json.array(),used=json.array(),quotes=json.array();
         boolean assembly=selection.path("kind").asText().equals("ASSEMBLY"),referenceMode=false;ArrayNode assumptions=json.array();JsonNode template=selection.hasNonNull("templateKey")?templates.get(text(selection,"templateKey")):null;
+        boolean studioPolicy="KNOWN_PACKAGES".equals(text(demand,"pricingPolicy"));
         if(selection.hasNonNull("templateKey")&&(!enabled(template)||!assembly))bad("模板不可用");
         if(template!=null){used.add(template);referenceMode|=reference(template);if(!Objects.equals(text(template,"purpose"),text(demand,"purpose")+"_BEGINNER"))missing.add("TEMPLATE_PURPOSE_MISMATCH");}
         for(JsonNode ref:selection.path("items")) {
@@ -90,10 +99,20 @@ public class BoardCalculationService {
         for(JsonNode r:ruleList)referenceMode|=reference(r);ruleList.sort(Comparator.comparing(r->text(r,"key")));
         if(assembly)for(String type:HARD) {
             List<JsonNode> matched=ruleList.stream().filter(r->type.equals(text(r,"type"))).filter(r->covers(r,picked)).toList();
+            if(studioPolicy)matched=studioApplicableRules(matched,type);
             if(matched.isEmpty()){checks.add(check(null,type,"INSUFFICIENT_DATA","缺少适用规则或输入范围依据"));continue;}
             Set<String> definitions=new HashSet<>();for(JsonNode r:matched)definitions.add(json.canonical(r.path("conditions")));
             if(definitions.size()>1){for(JsonNode r:matched)checks.add(check(r,type,"INSUFFICIENT_DATA","RULE_CONFLICT：匹配规则条件冲突"));missing.add("RULE_CONFLICT:"+type);continue;}
-            for(JsonNode r:matched)checks.add(check(r,type,reference(r)?referenceRuleState(r,picked):ruleState(r,picked),r.path("explanation").asText()));
+            for(JsonNode r:matched) {
+                String state=reference(r)?referenceRuleState(r,picked):ruleState(r,picked);
+                String explanation=r.path("explanation").asText();
+                if(studioPolicy&&advisoryDeckRange(r,state)) {
+                    state="INSUFFICIENT_DATA";
+                    explanation="此板宽超出这份资料的选配建议，不代表无法安装。请核对同款桥和尺寸的厂家资料。";
+                    missing.add("TRUCK:REFERENCE_DECK_FIT_REVIEW");
+                }
+                checks.add(check(r,type,state,explanation));
+            }
         }
         // Usage advice applies to manufacturer completes too; it never fabricates internal hard checks.
         if(!assembly)for(JsonNode r:data.path("rules"))if(enabled(r)&&"USAGE_ADVICE".equals(text(r,"type"))&&scope(r,picked,variants,products)) {ruleList.add(r);used.add(r);}
@@ -108,15 +127,15 @@ public class BoardCalculationService {
             purposeScore++;if(!words("UNSURE VALUE").contains(text(demand,"preference"))&&Objects.equals(text(demand,"preference"),text(r.path("conditions"),"preference")))preferenceScore++;
             checks.add(check(r,"USAGE_ADVICE","ADVICE",r.path("conditions").path("message").asText()));
         }
-        long subtotal=0;boolean priceComplete=true;Instant now=clock.instant();
+        long subtotal=0;boolean priceComplete=true;
         for(var entry:picked.entrySet()) {
             String c=entry.getKey();JsonNode v=entry.getValue(),p=products.get(text(v,"productKey"));int quantity=QUANTITY.get(c);
             ObjectNode line=json.object().put("category",c).put("variantKey",text(v,"key")).put("productKey",text(v,"productKey")).put("label",v.path("label").asText()).put("requiredQuantity",quantity);line.set("specs",v.path("specs"));line.set("sources",v.path("sources"));
             for(String field:List.of("identity","fieldEvidence","compatibilityAdvice","packaging","historicalOnly","replacements"))if(v.has(field))line.set(field,v.get(field));
             JsonNode best=null;long cost=Long.MAX_VALUE;
-            for(JsonNode q:data.path("quotes"))if((Objects.equals(text(q,"variantKey"),text(v,"key"))||reference(q)&&!q.hasNonNull("variantKey"))&&Objects.equals(text(q,"sourceProductKey"),text(p,"key"))) {
+            for(JsonNode q:data.path("quotes"))if(quoteMatches(q,v,studioPolicy)) {
                 used.add(q);
-                if(enabled(v)&&enabled(p)&&(quoteEligible(q,c,now)||referenceQuote(q,now)))try{long value=lineCost(q,quantity);if(best==null||value<cost||value==cost&&text(q,"key").compareTo(text(best,"key"))<0){best=q;cost=value;}}catch(ArithmeticException ignored){missing.add(c+":PRICE_OVERFLOW");}
+                if(enabled(v)&&enabled(p)&&usableQuote(q,c,now,studioPolicy))try{long value=lineCost(q,quantity);if(best==null||value<cost||value==cost&&text(q,"key").compareTo(text(best,"key"))<0){best=q;cost=value;}}catch(ArithmeticException ignored){missing.add(c+":PRICE_OVERFLOW");}
             }
             if(best==null){priceComplete=false;missing.add(c+":VALID_QUOTE_REQUIRED");for(String f:List.of("packageQuantity","packageCount","quoteKey","quoteVersion","amountCents","lineTotalCents","shippingCents","taxCents"))line.putNull(f);}
             else {
@@ -131,7 +150,8 @@ public class BoardCalculationService {
         String state=incompatible?"INCOMPATIBLE":insufficient||!priceComplete?"INSUFFICIENT_DATA":referenceMode?"REFERENCE_ESTIMATE":assembly?"VERIFIED":"MANUFACTURER_COMPLETE";
         ObjectNode out=json.object().put("pricingMode",referenceMode?"REFERENCE":"EXACT");out.set("priceAssumptions",assumptions);out.set("selection",selection);out.set("demand",demand);out.put("catalogVersion",data.path("catalogVersion").asText());out.put("kind",text(selection,"kind"));out.set("templateKey",selection.path("templateKey"));if(template==null)out.putNull("templateVersion");else out.put("templateVersion",version(template));
         out.set("items",items);out.set("checks",checks);out.set("missing",missing);out.set("reasons",template==null?json.array():template.path("reasonCodes"));out.put("knownSubtotalCents",subtotal).put("priceComplete",priceComplete).put("validationState",state).put("requiresConfirmation",false);out.set("proposedAdjustments",json.array());
-        if(priceComplete){out.put("totalCents",subtotal).put("budgetDeltaCents",demand.path("budgetCents").longValue()-subtotal);}else{out.putNull("totalCents");out.putNull("budgetDeltaCents");}
+        if(priceComplete)out.put("totalCents",subtotal);else out.putNull("totalCents");
+        if(priceComplete&&demand.hasNonNull("budgetCents"))out.put("budgetDeltaCents",demand.path("budgetCents").longValue()-subtotal);else out.putNull("budgetDeltaCents");
         ObjectNode fingerprint=json.object();fingerprint.set("demand",demand);fingerprint.set("selection",selection);fingerprint.set("used",used);fingerprint.set("checks",checks);fingerprint.set("items",items);fingerprint.put("algorithmVersion",2);out.put("calculationVersion",json.hash(fingerprint));
         // Saved privately in snapshots; public controller strips this evidence bundle.
         ObjectNode templateVersions=json.object(),ruleVersions=json.object();if(template!=null)templateVersions.put(text(template,"key"),version(template));for(JsonNode r:ruleList)ruleVersions.put(text(r,"key"),version(r));out.set("templateVersions",templateVersions);out.set("ruleVersions",ruleVersions);
@@ -140,6 +160,44 @@ public class BoardCalculationService {
     private String priceDigest(JsonNode e){ObjectNode p=json.object();p.set("quotes",e.path("quoteSnapshots"));p.set("total",e.path("totalCents"));p.put("priceComplete",e.path("priceComplete").asBoolean());return json.hash(p);}
     String changeCode(String expected,JsonNode current){String previous=recentPrices.get(expected);return previous!=null&&!previous.equals(priceDigest(current))?"PRICE_CHANGED":"CATALOG_CHANGED";}
     private static long lineCost(JsonNode q,int quantity){if(reference(q)){long pack=q.path("packageQuantity").asLong(0),count=pack>0?1+(quantity-1)/pack:1;return Math.multiplyExact(count,q.path("amountCents").longValue());}long count=1+(quantity-1)/q.path("packageQuantity").longValue();return Math.addExact(Math.addExact(Math.multiplyExact(count,q.path("amountCents").longValue()),q.path("shippingCents").longValue()),q.path("taxCents").longValue());}
+    private static boolean quoteMatches(JsonNode quote,JsonNode variant,boolean knownPackages) {
+        return Objects.equals(text(quote,"sourceProductKey"),text(variant,"productKey"))&&
+                (Objects.equals(text(quote,"variantKey"),text(variant,"key"))||
+                        !knownPackages&&reference(quote)&&!quote.hasNonNull("variantKey"));
+    }
+    private boolean usableQuote(JsonNode quote,String category,Instant now,boolean knownPackages) {
+        if(quoteEligible(quote,category,now))return true;
+        if(!referenceQuote(quote,now))return false;
+        if(!knownPackages)return true;
+        String unit=text(quote,"packageUnit");
+        String expected=category.equals("HARDWARE")?"BOLT_NUT_PAIR":category.equals("GRIP")?"SHEET":category.equals("DECK")?"PIECE":category;
+        return integer(quote.get("packageQuantity"),1)&&(Objects.equals(expected,unit)||"PIECE".equals(unit)&&!category.equals("HARDWARE"));
+    }
+    OptionalLong studioLinePrice(JsonNode variant,String category,List<JsonNode> quotes,Instant now) {
+        long best=Long.MAX_VALUE;boolean found=false;
+        for(JsonNode quote:quotes)if(quoteMatches(quote,variant,true)&&usableQuote(quote,category,now,true))try {
+            best=Math.min(best,lineCost(quote,QUANTITY.get(category)));found=true;
+        }catch(ArithmeticException ignored){/* malformed amount cannot rank like a free part */}
+        return found?OptionalLong.of(best):OptionalLong.empty();
+    }
+    String studioRuleState(JsonNode data,Map<String,JsonNode> products,Map<String,JsonNode> variants,
+                           Map<String,JsonNode> picked,String type) {
+        List<JsonNode> rules=new ArrayList<>();
+        for(JsonNode rule:data.path("rules"))if(type.equals(text(rule,"type"))&&enabled(rule)&&scope(rule,picked,variants,products)&&covers(rule,picked))rules.add(rule);
+        rules=studioApplicableRules(rules,type);
+        if(rules.isEmpty()||rules.stream().map(rule->json.canonical(rule.path("conditions"))).distinct().count()>1)return "INSUFFICIENT_DATA";
+        JsonNode rule=rules.get(0);
+        String outcome=reference(rule)?referenceRuleState(rule,picked):ruleState(rule,picked);
+        return advisoryDeckRange(rule,outcome)?"INSUFFICIENT_DATA":outcome;
+    }
+    private static boolean advisoryDeckRange(JsonNode rule,String outcome) {
+        return reference(rule)&&"DECK_TRUCK_FIT".equals(text(rule,"type"))&&"INCOMPATIBLE".equals(outcome);
+    }
+    private static List<JsonNode> studioApplicableRules(List<JsonNode> rules,String type) {
+        if(!"DECK_TRUCK_FIT".equals(type))return rules;
+        List<JsonNode> authoritative=rules.stream().filter(rule->!reference(rule)).toList();
+        return authoritative.isEmpty()?rules:authoritative;
+    }
     private static boolean contains(JsonNode list,String s){for(JsonNode n:list)if(n.isTextual()&&Objects.equals(n.asText(),s))return true;return false;}
     private boolean scope(JsonNode r,Map<String,JsonNode> selected,Map<String,JsonNode> variants,Map<String,JsonNode> products) {
         JsonNode s=r.path("scope");if("COMPLETENESS".equals(text(r,"type"))&&s.path("productKeys").isEmpty()&&s.path("variantKeys").isEmpty())return true;
@@ -243,8 +301,8 @@ public class BoardCalculationService {
     private ObjectNode bucket(List<ObjectNode> all,boolean truncated,ObjectNode d,String forced) {
         Comparator<ObjectNode> byPrice=Comparator.comparingLong((ObjectNode e)->e.path("totalCents").longValue()).thenComparing(e->json.canonical(e.path("selection")));
         List<ObjectNode> valid=all.stream().filter(this::feasible).sorted(Comparator.comparingInt((ObjectNode e)->e.path("purposeScore").asInt()).reversed().thenComparing(Comparator.comparingInt((ObjectNode e)->e.path("preferenceScore").asInt()).reversed()).thenComparing(byPrice)).toList();
-        ObjectNode counts=json.object();for(ObjectNode e:all)if(!feasible(e)){String code=text(e,"validationState");counts.put(code,counts.path(code).asInt()+1);}else if(e.path("totalCents").longValue()>d.path("budgetCents").longValue())counts.put("OVER_BUDGET",counts.path("OVER_BUDGET").asInt()+1);
-        ArrayNode plans=json.array();Set<String> identities=new HashSet<>();for(ObjectNode e:valid)if(e.path("totalCents").longValue()<=d.path("budgetCents").longValue()&&identities.add(identity(e))&&plans.size()<3)plans.add(e);
+        ObjectNode counts=json.object();for(ObjectNode e:all)if(!feasible(e)){String code=text(e,"validationState");counts.put(code,counts.path(code).asInt()+1);}else if(d.hasNonNull("budgetCents")&&e.path("totalCents").longValue()>d.path("budgetCents").longValue())counts.put("OVER_BUDGET",counts.path("OVER_BUDGET").asInt()+1);
+        ArrayNode plans=json.array();Set<String> identities=new HashSet<>();for(ObjectNode e:valid)if((!d.hasNonNull("budgetCents")||e.path("totalCents").longValue()<=d.path("budgetCents").longValue())&&identities.add(identity(e))&&plans.size()<3)plans.add(e);
         if(plans.isEmpty()&&valid.isEmpty())all.stream().filter(e->"REFERENCE".equals(text(e,"pricingMode"))&&"INSUFFICIENT_DATA".equals(text(e,"validationState"))).sorted(Comparator.comparingLong((ObjectNode e)->pricedItems(e)).reversed().thenComparingLong(e->e.path("knownSubtotalCents").longValue()).thenComparing(e->json.canonical(e.path("selection")))).limit(3).forEach(plans::add);
         String state=forced!=null?forced:!plans.isEmpty()&&!valid.isEmpty()?"OK":!valid.isEmpty()?"BUDGET_INSUFFICIENT":all.stream().anyMatch(e->"INSUFFICIENT_DATA".equals(text(e,"validationState")))?"DATA_INSUFFICIENT":"NO_CANDIDATE";
         ObjectNode result=json.object().put("state",state).put("searchTruncated",truncated);result.set("plans",plans);result.set("excludedCounts",counts);ArrayNode missing=json.array();Set<String> seen=new TreeSet<>();for(ObjectNode e:all)for(JsonNode m:e.path("missing"))seen.add(m.asText());seen.forEach(missing::add);if("DATA_INSUFFICIENT".equals(state)&&missing.isEmpty())missing.add("ACTIVE_TEMPLATE_OR_VERIFIED_DATA_REQUIRED");result.set("missing",missing);

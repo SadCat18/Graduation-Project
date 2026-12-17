@@ -1,6 +1,7 @@
 package com.skatehub.controller;
 import com.skatehub.config.SecurityConfig;
 import com.skatehub.dao.*;
+import com.skatehub.service.MemberIdentityService;
 import com.skatehub.service.training.*;
 import com.skatehub.util.*;
 import org.junit.jupiter.api.Test;
@@ -19,7 +20,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 
 @WebMvcTest({TrainingGuidanceController.class,AdminTrainingGuidanceController.class})
-@Import({SecurityConfig.class,JwtAuthenticationFilter.class,GuidanceExceptionAdvice.class,GuidanceInputAdvice.class})
+@Import({SecurityConfig.class,JwtAuthenticationFilter.class,GuidanceExceptionAdvice.class,GuidanceInputAdvice.class,MemberIdentityService.class})
 class TrainingGuidanceControllerTest {
  @Autowired MockMvc mvc;
  @MockBean TrainingGuidanceService training;

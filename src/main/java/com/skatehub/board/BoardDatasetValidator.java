@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.node.*;
 import org.springframework.stereotype.Component;
 import java.io.InputStream;
 import java.math.BigDecimal;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.*;
@@ -216,6 +217,7 @@ public class BoardDatasetValidator {
             if(!products.containsKey(pk)|| (q.hasNonNull("variantKey")&&!variants.containsKey(vk))) add(errors,id,"DANGLING_REFERENCE","quote product/variant");
             if(vk!=null&&variants.containsKey(vk)&&!Objects.equals(pk,text(variants.get(vk),"productKey"))) add(errors,id,"QUOTE_PRODUCT_MISMATCH","source differs from variant");
             if(knownMismatchedQuote(id) && vk!=null) add(errors,id,"MODEL_MISMATCH","139 Mid source is not Standard");
+            purchaseChannel(q,id,products.get(pk),errors);
             for(String f:List.of("amountCents","shippingCents","taxCents")) if(q.hasNonNull(f)&&!integer(q.get(f),0)) add(errors,id,"INVALID_CENTS",f);
             if(q.hasNonNull("packageQuantity")&&!integer(q.get("packageQuantity"),1)) add(errors,id,"INVALID_PACKAGE","positive Long");
             String kind=text(q,"priceKind");
@@ -319,6 +321,70 @@ public class BoardDatasetValidator {
             if(!truck)add(errors,id,"RULE_SCOPE_MISSING","installation rule must explicitly scope a truck");
         }
     }
+    /** Channel publication and verification are independent of quote estimation. */
+    private static void purchaseChannel(JsonNode quote, String id, JsonNode product, List<Issue> errors) {
+        if (!quote.hasNonNull("purchaseChannel")) return;
+        JsonNode channel = quote.path("purchaseChannel");
+        String path = id+".purchaseChannel";
+        if(!channel.isObject()){add(errors,path,"INVALID_PURCHASE_CHANNEL","expected object");return;}
+        String fields = "url targetType displayName market variantLabel externalSku availability checkedAt expiresAt evidenceRef published";
+        allowed(channel,fields,path,errors);
+        require(channel,"url targetType displayName market availability checkedAt expiresAt evidenceRef published",path,errors);
+        String type = text(channel,"targetType"), market = text(channel,"market"), url = text(channel,"url");
+        if (type==null || !words("VARIANT_PAGE PRODUCT_PAGE STORE_PAGE").contains(type)
+                || market==null || !words("CN OVERSEAS UNKNOWN").contains(market)
+                || !words("IN_STOCK OUT_OF_STOCK UNKNOWN").contains(channel.path("availability").asText())
+                || !channel.path("published").isBoolean()) {
+            add(errors,path,"INVALID_PURCHASE_CHANNEL","target, market, availability and explicit publishing flag required");
+        }
+        URI target = purchaseUri(url);
+        if (target==null || (!"STORE_PAGE".equals(type) && (target.getRawPath()==null||target.getRawPath().isBlank()||"/".equals(target.getRawPath()))))
+            add(errors,path,"INVALID_PURCHASE_URL","HTTPS listing or explicitly labelled store URL required");
+        for(String field:List.of("displayName","variantLabel","externalSku","evidenceRef")) {
+            boolean required="displayName".equals(field)||"evidenceRef".equals(field)
+                    ||("VARIANT_PAGE".equals(type)&&List.of("variantLabel","externalSku").contains(field));
+            String value = text(channel,field);
+            if ((required&&(value==null||value.isBlank())) || (channel.hasNonNull(field) &&
+                    (value==null||value.length()>200||value.codePoints().anyMatch(Character::isISOControl))))
+                add(errors,path,"INVALID_PURCHASE_CHANNEL",field);
+        }
+        if (market!=null && !"UNKNOWN".equals(text(quote,"market")) && !Objects.equals(market,text(quote,"market")))
+            add(errors,path,"PURCHASE_MARKET_MISMATCH","channel market cannot replace the quote market");
+        Instant checked = time(channel.get("checkedAt")), expiry = time(channel.get("expiresAt"));
+        if (checked==null||expiry==null||!expiry.isAfter(checked)||checked.isAfter(Instant.now()))
+            add(errors,path,"INVALID_PURCHASE_CHECK_TIME","checked date/time and later expiration required");
+        String evidence = text(channel,"evidenceRef");
+        if (channel.path("published").asBoolean() && (
+                evidence==null||evidence.matches("(?:equipment\\.json|sources\\.md)(?:#.*)?")
+                || quote.path("sources").isEmpty() || !quote.path("sources").isArray()))
+            add(errors,path,"MISSING_CHANNEL_EVIDENCE","publication needs independently reviewed evidence");
+        if ("VARIANT_PAGE".equals(type)) {
+            String category=product==null?null:text(product,"category");
+            String unit=text(quote,"packageUnit");
+            String expected="DECK".equals(category)?"PIECE":"GRIP".equals(category)?"SHEET":"HARDWARE".equals(category)?"BOLT_NUT_PAIR":category;
+            boolean packageMatches=unit!=null&&(Objects.equals(unit,expected)||"PIECE".equals(unit)&&!"HARDWARE".equals(category));
+            if (text(quote,"variantKey")==null||"UNKNOWN".equals(market)||!integer(quote.get("packageQuantity"),1)||!packageMatches
+                    || knownMismatchedQuote(id))
+                add(errors,path,"PURCHASE_VARIANT_UNPROVEN","variant, known market, matching package and retailer SKU required");
+        }
+    }
+
+    private static URI purchaseUri(String raw) {
+        if (raw==null||raw.length()>1024||raw.chars().anyMatch(Character::isISOControl)) return null;
+        try {
+            URI url=URI.create(raw); String host=url.getHost();
+            if (!"https".equalsIgnoreCase(url.getScheme()) || host==null || !host.contains(".")
+                    || !Character.isLetter(host.charAt(host.lastIndexOf('.')+1)) || host.endsWith(".local")
+                    || host.endsWith(".localhost") || host.endsWith(".internal")
+                    || url.getUserInfo()!=null || (url.getPort()!=-1&&url.getPort()!=443)) return null;
+            // Follow evidence to product/listing pages, never a one-click cart/checkout action.
+            String path=url.getPath()==null?"":url.getPath().toLowerCase(Locale.ROOT);
+            if(Arrays.stream(path.split("/")).anyMatch(part->words("cart checkout order buy-now add-to-cart purchase").contains(part)))
+                return null;
+            return url;
+        } catch (IllegalArgumentException invalid) { return null; }
+    }
+
     private void template(String id,JsonNode t,Map<String,Map<String,JsonNode>> data,List<Issue> errors) {
         if(!words("ACTION_BEGINNER CRUISE_BEGINNER BALANCED_BEGINNER").contains(text(t,"purpose")))add(errors,id,"INVALID_TEMPLATE_PURPOSE","purpose");
         JsonNode cond=t.path("selectionConditions");if(!cond.isObject()){add(errors,id,"INVALID_TEMPLATE_CONDITIONS","object");return;}

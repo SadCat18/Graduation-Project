@@ -1,6 +1,7 @@
 package com.skatehub.board;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.skatehub.service.MemberIdentityService;
 import com.skatehub.util.*;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
@@ -8,11 +9,12 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.security.access.prepost.PreAuthorize;
 import java.io.IOException;
 
-@RestController @RequestMapping("/api/user/board-plans") @RequiredArgsConstructor @PreAuthorize("hasRole('USER')")
+@RestController @RequestMapping("/api/user/board-plans") @RequiredArgsConstructor @PreAuthorize("hasAnyRole('USER', 'ADMIN')")
 public class BoardPlanController {
+    private final MemberIdentityService identity;
     private final BoardPlanService service;
     private final BoardDatasetValidator json;
-    private Long owner(){return SecurityUtils.currentUser().id();}
+    private Long owner(){return identity.current().id();}
     @GetMapping public ApiResponse<PageResult<JsonNode>> list(@RequestParam(defaultValue="1")int page,@RequestParam(defaultValue="20")int size){return ApiResponse.success(service.list(owner(),page,size));}
     @PostMapping(consumes="application/json") public ApiResponse<JsonNode> save(HttpServletRequest r)throws IOException{return ApiResponse.success(service.save(owner(),json.read(r.getInputStream())));}
     @GetMapping("/{key}") public ApiResponse<JsonNode> detail(@PathVariable String key){return ApiResponse.success(service.detail(owner(),key));}

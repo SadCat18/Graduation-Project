@@ -19,11 +19,23 @@ http.interceptors.request.use((config) => {
     config.headers.Authorization = `Bearer ${token}`
   }
   return config
-})
+}, undefined, { synchronous: true })
+
+// A permission error is not a sign-out. A delayed 401 also belongs only
+// to the bearer token sent with that request, not a later login.
+function expireRequestSession(config) {
+  const token = getToken()
+  if (!token || config?.headers?.Authorization !== `Bearer ${token}`) return
+  clearAuth()
+  if (!['/login', '/register'].includes(window.location.pathname)) {
+    window.location.href = '/login'
+  }
+}
 
 http.interceptors.response.use(
   (response) => {
     const body = response.data
+    if (body.code === 401) expireRequestSession(response.config)
     if (body.code !== 200) {
       return Promise.reject(new Error(body.message || '请求失败'))
     }
@@ -36,12 +48,7 @@ http.interceptors.response.use(
     const status = error?.response?.status
     const responseBody = error?.response?.data
     const message = getResponseMessage(responseBody) || error?.message || '请求失败'
-    if ((status === 401 || status === 403) && getToken()) {
-      clearAuth()
-      if (!['/login', '/register'].includes(window.location.pathname)) {
-        window.location.href = '/login'
-      }
-    }
+    if (status === 401) expireRequestSession(error.config || error.response?.config)
     return Promise.reject(new Error(message))
   }
 )

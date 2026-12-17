@@ -78,7 +78,20 @@ class GearUpdatesHttpTest {
                 .andExpect(jsonPath("$.data.total").value(1))
                 .andExpect(jsonPath("$.data.list[0].id").value(own));
         assertThat(internal.id()).isNotEqualTo(own);
-        mvc.perform(get(RIDER).header("Authorization", "Bearer " + adminToken)).andExpect(status().isForbidden());
+        mvc.perform(get(RIDER).header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(0));
+        mvc.perform(get("/api/user/training-guidance/current").header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.code").value(200));
+        mvc.perform(get("/api/user/training-plans/current").header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.code").value(200));
+        long adminMemberProposal = data(send(RIDER, adminToken,
+                submission("NEW_MODEL").put("title", "Admin member draft " + key))).path("id").asLong();
+        mvc.perform(get(RIDER).header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(1))
+                .andExpect(jsonPath("$.data.list[0].id").value(adminMemberProposal));
+        mvc.perform(get(RIDER).header("Authorization", "Bearer " + riderToken))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(1))
+                .andExpect(jsonPath("$.data.list[0].id").value(own));
     }
 
     @Test void pendingAndRejectedChangesNeverReachPublicKnowledge() throws Exception {

@@ -27,6 +27,8 @@ const SkateProfessionalPage = () => import(/* webpackChunkName: "view-skate" */ 
 const routes = [
   { path: '/training-guidance', component: () => import('../views/TrainingGuidancePage.vue'), meta: { requiresAuth: true } },
   { path: '/admin/training-guidance', component: () => import('../views/admin/TrainingGuidanceAdminPage.vue'), meta: { requiresAuth: true, adminOnly: true, wideLayout: true } },
+  { path: '/board-studio', component: () => import(/* webpackChunkName: "view-board-studio" */ '../views/BoardStudioPage.vue') },
+  { path: '/parts', component: () => import(/* webpackChunkName: "view-parts" */ '../views/StudioPartsPage.vue') },
   { path: '/board-assistant', component: () => import('../views/BoardAssistantPage.vue') },
   { path: '/profile/board-plans', component: () => import('../views/BoardPlansPage.vue'), meta: { requiresAuth: true } },
   { path: '/login', component: LoginPage },
@@ -51,6 +53,7 @@ const routes = [
   { path: '/messages/:conversationId', component: MessagesPage, meta: { requiresAuth: true, wideLayout: true } },
   { path: '/ai-coach', component: AiCoachPage, meta: { requiresAuth: true } },
   { path: '/profile', component: ProfilePage, meta: { requiresAuth: true } },
+  { path: '/admin/account', component: ProfilePage, meta: { requiresAuth: true, adminOnly: true } },
   { path: '/admin', component: AdminPage, meta: { requiresAuth: true, adminOnly: true, wideLayout: true } },
   { path: '/:pathMatch(.*)*', name: 'not-found', component: () => import('../views/NotFoundPage.vue') }
 ]
@@ -89,9 +92,10 @@ const pageTitles = {
   '/activities': '同城约板', '/activities/publish': '发布活动', '/activities/:id': '活动详情',
   '/news/:id': '滑板资讯', '/places/:id': '场地详情', '/videos/:id': '视频教学',
   '/training-guidance': '我的训练指导', '/ai-coach': 'AI 滑板老师',
+  '/board-studio': '装板工作室', '/parts': '滑板配件库',
   '/board-assistant': '选板助手', '/profile/board-plans': '我的选板方案',
   '/profile': '个人中心', '/users/:id': '板友主页', '/messages': '私信', '/messages/:conversationId': '私信对话',
-  '/admin': '后台管理', '/admin/training-guidance': '训练指导管理'
+  '/admin': '后台管理', '/admin/account': '管理账户设置', '/admin/training-guidance': '训练指导管理'
 }
 
 router.afterEach((to, from, failure) => {

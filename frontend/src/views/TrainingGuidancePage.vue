@@ -1,6 +1,5 @@
 <script setup>
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
-import { getRole } from '../utils/auth'
 import { useRoute } from 'vue-router'
 import { trainingApi, USER_TRAINING as root, pathKey } from '../api/training'
 import { useTrainingWork, clone } from '../training/work'
@@ -50,7 +49,7 @@ function panels() { if (!plan.value) return; const path = planPath(); work.read(
 async function refresh() {
   if (locked.value) return
   if (!work.ready.value) await work.init()
-  if (!work.ready.value || getRole() !== 'USER') return
+  if (!work.ready.value) return
   work.invalidate(); clearAi()
   work.read('templates', () => trainingApi.get(`${root}/templates`), data => { templates.value = data })
   const path = plan.value ? planPath() : `${root}/current`
@@ -139,7 +138,6 @@ onMounted(async () => { await work.init(); await refresh() })
 <template>
   <section class="training-page training-studio">
     <header class="training-studio-head"><h1>我的训练</h1><RouterLink to="/skate?tab=training" class="training-library-link">训练计划库</RouterLink></header>
-    <p v-if="getRole() !== 'USER'">本训练入口面向用户账号；管理员请使用训练内容管理入口。</p>
     <TrainingStatus v-if="hasOperationStatus" :work="work" :blocked="locked || !!work.busy.plan" @retry="retryWrite" @refresh="refresh" />
     <nav class="training-tabs" aria-label="训练区域"><button v-for="(name,key) in tabs" :key="key" type="button" :aria-current="tab === key ? 'page' : undefined" :disabled="locked || !work.ready.value" @click="setTab(key)">{{ name }}</button></nav>
     <p v-if="Object.values(work.busy).some(Boolean)" role="status">正在读取训练资料…</p>

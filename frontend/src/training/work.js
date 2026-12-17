@@ -18,7 +18,7 @@ export function useTrainingWork(prefix) {
   function invalidate() { epoch++; generations = {}; for (const key of Object.keys(busy)) busy[key] = false; for (const key of Object.keys(errors)) if (!['write','session'].includes(key)) errors[key] = ''; if (!pending.value) { errors.write = ''; failure.value = null } }
   async function init() {
     invalidate(); const generation = epoch, identity = auth(); ready.value = false; pending.value = null
-    if (getRole() !== (prefix.includes('/admin/') ? 'ADMIN' : 'USER')) { errors.session = '请使用对应的已登录身份进入此训练区域。'; return }
+    if (!getToken() || (prefix.includes('/admin/') && getRole() !== 'ADMIN')) { errors.session = '请使用有权访问此区域的账号登录。'; return }
     try {
       const tag = await ownerTag(identity)
       if (!current(generation, identity)) return

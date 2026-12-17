@@ -22,6 +22,7 @@ import com.skatehub.service.PlaceReviewService;
 import com.skatehub.service.RecommendationService;
 import com.skatehub.service.ReportService;
 import com.skatehub.util.CurrentUser;
+import com.skatehub.service.MemberIdentityService;
 import com.skatehub.util.SecurityUtils;
 import com.skatehub.service.UserService;
 import com.skatehub.service.UserGrowthService;
@@ -43,6 +44,7 @@ import java.util.Map;
 @RequiredArgsConstructor
 @Validated
 public class UserController {
+    private final MemberIdentityService identity;
 
     private final UserService userService;
     private final ReportService reportService;
@@ -55,17 +57,18 @@ public class UserController {
 
     @GetMapping("/profile")
     public ApiResponse<User> profile() {
-        CurrentUser currentUser = SecurityUtils.currentUser();
+        CurrentUser currentUser = identity.current();
         return ApiResponse.success(userService.profile(currentUser));
     }
 
     @PutMapping("/profile")
     public ApiResponse<User> updateProfile(@RequestBody @Valid UserProfileUpdateRequest request) {
-        CurrentUser currentUser = SecurityUtils.currentUser();
+        CurrentUser currentUser = identity.current();
         return ApiResponse.success(userService.updateProfile(currentUser, request));
     }
 
     @PutMapping("/password")
+    @PreAuthorize("hasRole('USER')")
     public ApiResponse<Void> updatePassword(@RequestBody @Valid PasswordUpdateRequest request) {
         CurrentUser currentUser = SecurityUtils.currentUser();
         userService.updatePassword(currentUser, request);
@@ -74,104 +77,104 @@ public class UserController {
 
     @GetMapping("/messages")
     public ApiResponse<List<Message>> messages() {
-        CurrentUser currentUser = SecurityUtils.currentUser();
+        CurrentUser currentUser = identity.current();
         return ApiResponse.success(userService.myMessages(currentUser));
     }
 
     @GetMapping("/notifications")
     public ApiResponse<List<Map<String, Object>>> notifications(@RequestParam(required = false) @Pattern(regexp = "(?i)all|[01]", message = "消息状态不合法") String readStatus,
                                                                  @RequestParam(required = false) @Pattern(regexp = "(?i)all|comment|like|activity|system", message = "消息类型不合法") String msgType) {
-        CurrentUser currentUser = SecurityUtils.currentUser();
+        CurrentUser currentUser = identity.current();
         return ApiResponse.success(userService.myNotifications(currentUser, readStatus, msgType));
     }
 
     @PutMapping("/messages/{id}/read")
     public ApiResponse<Void> readMessage(@PathVariable("id") @Positive(message = "id必须为正数") Long messageId) {
-        CurrentUser currentUser = SecurityUtils.currentUser();
+        CurrentUser currentUser = identity.current();
         userService.readMessage(currentUser, messageId);
         return ApiResponse.success();
     }
 
     @PutMapping("/messages/read-all")
     public ApiResponse<Void> readAllMessages() {
-        CurrentUser currentUser = SecurityUtils.currentUser();
+        CurrentUser currentUser = identity.current();
         userService.readAllMessages(currentUser);
         return ApiResponse.success();
     }
 
     @GetMapping("/dashboard")
     public ApiResponse<Map<String, Object>> dashboard() {
-        CurrentUser currentUser = SecurityUtils.currentUser();
+        CurrentUser currentUser = identity.current();
         return ApiResponse.success(userService.dashboard(currentUser));
     }
 
     @GetMapping("/my-content")
     public ApiResponse<Map<String, Object>> myContent() {
-        CurrentUser currentUser = SecurityUtils.currentUser();
+        CurrentUser currentUser = identity.current();
         return ApiResponse.success(userService.myContent(currentUser));
     }
 
     @PostMapping("/reports")
     public ApiResponse<ReportRecord> report(@RequestBody @Valid ReportCreateRequest request) {
-        CurrentUser currentUser = SecurityUtils.currentUser();
+        CurrentUser currentUser = identity.current();
         return ApiResponse.success(reportService.create(currentUser, request));
     }
 
     @PostMapping("/place-reviews")
     public ApiResponse<PlaceReview> createPlaceReview(@RequestBody @Valid PlaceReviewCreateRequest request) {
-        CurrentUser currentUser = SecurityUtils.currentUser();
+        CurrentUser currentUser = identity.current();
         return ApiResponse.success(placeReviewService.create(currentUser, request));
     }
 
     @GetMapping("/recommendations")
     public ApiResponse<Map<String, Object>> recommendations() {
-        CurrentUser currentUser = SecurityUtils.currentUser();
+        CurrentUser currentUser = identity.current();
         return ApiResponse.success(recommendationService.recommendForUser(currentUser.id()));
     }
 
     @PostMapping("/checkin")
-    @PreAuthorize("hasRole('USER')")
+    @PreAuthorize("hasAnyRole('USER', 'ADMIN')")
     public ApiResponse<CheckinResponse> checkin() {
-        CurrentUser currentUser = SecurityUtils.currentUser();
+        CurrentUser currentUser = identity.current();
         return ApiResponse.success(checkinService.checkin(currentUser.id()));
     }
 
     @GetMapping("/checkin/status")
-    @PreAuthorize("hasRole('USER')")
+    @PreAuthorize("hasAnyRole('USER', 'ADMIN')")
     public ApiResponse<CheckinStatusResponse> checkinStatus() {
-        CurrentUser currentUser = SecurityUtils.currentUser();
+        CurrentUser currentUser = identity.current();
         return ApiResponse.success(checkinService.status(currentUser.id()));
     }
 
     @GetMapping("/checkin/calendar")
-    @PreAuthorize("hasRole('USER')")
+    @PreAuthorize("hasAnyRole('USER', 'ADMIN')")
     public ApiResponse<CheckinCalendarResponse> checkinCalendar(
             @RequestParam @Pattern(regexp = "^\\d{4}-(0[1-9]|1[0-2])$") String month) {
-        CurrentUser currentUser = SecurityUtils.currentUser();
+        CurrentUser currentUser = identity.current();
         return ApiResponse.success(checkinService.calendar(currentUser.id(), YearMonth.parse(month)));
     }
 
     @GetMapping("/leaderboard")
-    @PreAuthorize("hasRole('USER')")
+    @PreAuthorize("hasAnyRole('USER', 'ADMIN')")
     public ApiResponse<LeaderboardResponse> leaderboard(
             @RequestParam @Pattern(regexp = "^(total|weekly|training|contribution|activity|creation)$") String type,
             @RequestParam(defaultValue = "1") @Positive @Max(10000) Integer page,
             @RequestParam(defaultValue = "20") @Positive @Max(50) Integer size) {
-        CurrentUser currentUser = SecurityUtils.currentUser();
+        CurrentUser currentUser = identity.current();
         return ApiResponse.success(leaderboardService.list(type, page, size, currentUser.id()));
     }
 
     @GetMapping("/badges")
-    @PreAuthorize("hasRole('USER')")
+    @PreAuthorize("hasAnyRole('USER', 'ADMIN')")
     public ApiResponse<List<BadgeView>> badges() {
-        CurrentUser currentUser = SecurityUtils.currentUser();
+        CurrentUser currentUser = identity.current();
         return ApiResponse.success(badgeService.evaluateAndList(currentUser.id()));
     }
 
     @GetMapping("/level-roadmap")
-    @PreAuthorize("hasRole('USER')")
+    @PreAuthorize("hasAnyRole('USER', 'ADMIN')")
     public ApiResponse<LevelRoadmapResponse> levelRoadmap() {
-        CurrentUser currentUser = SecurityUtils.currentUser();
+        CurrentUser currentUser = identity.current();
         return ApiResponse.success(userGrowthService.levelRoadmap(currentUser.id()));
     }
 }

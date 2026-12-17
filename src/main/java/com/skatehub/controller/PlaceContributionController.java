@@ -6,6 +6,7 @@ import com.skatehub.pojo.place.PlaceContributionReviewRequest;
 import com.skatehub.service.PlaceContributionService;
 import com.skatehub.util.ApiResponse;
 import com.skatehub.util.CurrentUser;
+import com.skatehub.service.MemberIdentityService;
 import com.skatehub.util.SecurityUtils;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Positive;
@@ -27,13 +28,14 @@ import java.util.List;
 @RequiredArgsConstructor
 @Validated
 public class PlaceContributionController {
+    private final MemberIdentityService identity;
 
     private final PlaceContributionService placeContributionService;
 
     @PostMapping("/user/places")
-    @PreAuthorize("hasRole('USER')")
+    @PreAuthorize("hasAnyRole('USER', 'ADMIN')")
     public ApiResponse<Place> submit(@RequestBody @Valid PlaceContributionRequest request) {
-        return ApiResponse.success(placeContributionService.submit(SecurityUtils.currentUser(), request));
+        return ApiResponse.success(placeContributionService.submit(identity.current(), request));
     }
 
     @GetMapping("/admin/places/pending")

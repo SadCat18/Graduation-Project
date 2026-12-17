@@ -30,6 +30,13 @@ async function setup(page,custom,logged=false){
  })
  return {calls,errors}
 }
+async function firstBoardSearch(page){
+ await page.getByRole('button',{name:'查找方案',exact:true}).click()
+ const notice=page.getByRole('dialog',{name:'温馨提示'})
+ await expect(notice).toBeVisible()
+ await notice.getByRole('button',{name:'继续查找',exact:true}).click()
+ await expect(notice).toHaveCount(0)
+}
 async function noOverflow(page){expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)}
 async function screenshot(page,testInfo,name){await page.screenshot({path:testInfo.outputPath(name+'.png'),fullPage:false})}
 
@@ -60,8 +67,8 @@ test('mobile group disclosure and category guides stay usable without overflow',
 test('long result details and return preserve stable card focus; optional inputs survive folding',async({page},info)=>{
  const current=clone(reference.sameCatalogAfterExpiry),plans=Array.from({length:18},(_,i)=>({...clone(current),selection:{...clone(current.selection),templateKey:'SYNTHETIC-'+i}}))
  const observed=await setup(page,({p})=>p.endsWith('/board-assistant/recommend')?{complete:{state:'NOT_REQUESTED',plans:[]},assembly:{state:'DATA_INSUFFICIENT',plans}}:undefined)
- await page.goto('/board-assistant');await page.getByText('补充信息（选填）',{exact:true}).click();await page.getByLabel('鞋码（选填）').fill('42');await page.getByLabel('尺码体系').selectOption('EU');await page.getByText('补充信息（选填）',{exact:true}).click();await page.getByLabel('人民币预算（元）').fill('600');await page.getByLabel('推荐类型').selectOption('ASSEMBLY');await page.getByRole('button',{name:'查找方案',exact:true}).click()
- const heading=page.getByRole('heading',{name:'推荐结果',exact:true});await expect(heading).toBeFocused();await expect(page.getByText(/仅已知部分已超预算 18 套/).first()).toBeVisible();expect(observed.calls.find(c=>c.p.endsWith('/recommend')).body.shoeSize).toEqual({value:42,system:'EU'})
+ await page.goto('/board-assistant');await page.getByText('补充信息（选填）',{exact:true}).click();await page.getByLabel('鞋码（选填）').fill('42');await page.getByLabel('尺码体系').selectOption('EU');await page.getByText('补充信息（选填）',{exact:true}).click();await page.getByLabel('人民币预算（元）').fill('600');await page.getByLabel('推荐类型').selectOption('ASSEMBLY');await firstBoardSearch(page)
+ const heading=page.getByRole('heading',{name:'推荐结果',exact:true});await expect(heading).toBeFocused();await page.getByText('查看结果说明',{exact:true}).click();await expect(page.getByText(/仅已知部分已超预算 18 套/).first()).toBeVisible();expect(observed.calls.find(c=>c.p.endsWith('/recommend')).body.shoeSize).toEqual({value:42,system:'EU'})
  const source=page.getByRole('button',{name:'查看方案 18',exact:true});await source.scrollIntoViewIfNeeded();await source.click();const detail=page.getByTestId('selected-plan');await expect(detail.getByRole('heading',{name:'Seal · 8″ · 8.0 · 52 mm 轮',level:3,exact:true})).toBeFocused();expect((await detail.getByRole('heading',{name:'Seal · 8″ · 8.0 · 52 mm 轮',level:3,exact:true}).boundingBox()).y).toBeGreaterThan(60)
  await expect(detail).toContainText('已知部分至少超预算71.00元');await expect(detail).toContainText('完整总价未知');await expect(detail).not.toContainText('OVER_BUDGET');await expect(detail).not.toContainText('purchase-variant-unresolved');await expect(detail).not.toContainText('quoteKey')
  await detail.getByText('查看配件规格、包装与来源',{exact:true}).click();await detail.getByRole('button',{name:'查看当前规格与历史报价'}).first().click();await expect(detail.getByText('当前来源资料（不会改写上方原方案）')).toBeVisible();await detail.getByText('参考与历史价格来源',{exact:true}).click();await expect(detail).toContainText('历史价格，不计入当前参考');await screenshot(page,info,'source-history')
@@ -117,8 +124,16 @@ test('home deferred, in-flight, error, retry and true empty states remain distin
 
 test('low budget and expired fixed selection stay separate from unknown total and historical notices',async({page},info)=>{
  const observed=await setup(page,({p,req})=>p.endsWith('/board-assistant/recommend')&&req.postDataJSON().budgetCents===100?{complete:{state:'BUDGET_INSUFFICIENT',plans:[]},assembly:{state:'BUDGET_INSUFFICIENT',plans:[]}}:undefined)
- await page.goto('/board-assistant');await page.getByLabel('人民币预算（元）').fill('1');await page.getByRole('button',{name:'查找方案',exact:true}).click();await expect(page.getByText('当前预算内没有完整可行方案。不会自动提高预算。')).toBeVisible();await expect(page.locator('[data-section]')).toHaveCount(0)
- await page.getByLabel('人民币预算（元）').fill('600');await page.getByLabel('推荐类型').selectOption('ASSEMBLY');await page.getByRole('button',{name:'查找方案',exact:true}).click();await expect(page.getByText('按当前参考明细，已知部分至少超预算71.00元')).toBeVisible();await screenshot(page,info,'partial-budget')
+ await page.goto('/board-assistant');await page.getByLabel('人民币预算（元）').fill('1');await firstBoardSearch(page);await expect(page.getByText('当前预算内没有完整可行方案。不会自动提高预算。')).toBeVisible();await expect(page.locator('[data-section]')).toHaveCount(0)
+ await page.getByLabel('人民币预算（元）').fill('600');await page.getByLabel('推荐类型').selectOption('ASSEMBLY');await page.getByRole('button',{name:'查找方案',exact:true}).click()
+ const result=page.getByRole('tabpanel').locator('.board-result-card').first()
+ await expect(result).toContainText('完整总价未知 · 已知部分至少超预算71.00元')
+ await expect(result).not.toContainText('预算剩余')
+ await expect(page.getByRole('dialog',{name:'温馨提示'})).toHaveCount(0)
+ await screenshot(page,info,'partial-budget')
+ await result.getByRole('button',{name:'查看方案 1',exact:true}).click()
+ await expect(page.getByTestId('selected-plan').getByText('按当前参考明细，已知部分至少超预算71.00元',{exact:true})).toBeVisible()
+ expect(observed.calls.filter(c=>c.p.endsWith('/recommend')).map(c=>c.body.budgetCents)).toEqual([100,60000])
  await page.goto('/activities');for(const width of [1165,768,390]){await page.setViewportSize({width,height:844});await noOverflow(page);if(width===1165)expect((await page.getByLabel('城市',{exact:true}).boundingBox()).width).toBeGreaterThan(140);await screenshot(page,info,'regions-'+width)}
  expect(observed.errors).toEqual([])
 })
@@ -136,12 +151,16 @@ test('R01 real review text is user-facing across list detail compare and replace
  plan.items=plan.items.map(item=>item.category==='WHEEL'?{...item,fieldEvidence:clone(wheel.fieldEvidence)}:item)
  const before=JSON.stringify(plan)
  const observed=await setup(page,({p})=>p.endsWith('/recommend')?{complete:{state:'NOT_REQUESTED',plans:[]},assembly:{state:'DATA_INSUFFICIENT',plans:[plan]}}:p.endsWith('/compare')?{evaluations:[plan]}:p.endsWith('/replacements')?{list:[plan],total:1}:undefined)
- await page.goto('/board-assistant');await page.getByLabel('人民币预算（元）').fill('600');await page.getByLabel('推荐类型').selectOption('ASSEMBLY');await page.getByRole('button',{name:'查找方案',exact:true}).click()
- await page.getByText(/查看检查依据/).first().click()
- await expect(page.getByText('已按方案所需配件数量核对；是否需要垫片及实际搭配是否适用，仍需确认。',{exact:false}).first()).toBeVisible()
- await page.getByRole('button',{name:'加入对比',exact:true}).first().click();await page.getByRole('button',{name:'重新计算并对比'}).click()
- await expect(page.locator('.board-comparison')).toContainText('不能据此确认搭配兼容')
- await page.getByRole('button',{name:'查看方案 1',exact:true}).click();const detail=page.getByTestId('selected-plan')
+ await page.goto('/board-assistant');await page.getByLabel('人民币预算（元）').fill('600');await page.getByLabel('推荐类型').selectOption('ASSEMBLY');await firstBoardSearch(page)
+ const result=page.getByRole('tabpanel').locator('.board-result-card').first()
+ await expect(result.locator('details')).toHaveCount(0)
+ await result.getByRole('button',{name:'加入对比',exact:true}).click();await page.getByRole('button',{name:'重新计算并对比'}).click()
+ const comparison=page.locator('.board-comparison')
+ await comparison.getByText(/查看检查依据/).first().click()
+ await expect(comparison.getByText(/不能据此确认搭配兼容/).first()).toBeVisible()
+ await result.getByRole('button',{name:'查看方案 1',exact:true}).click();const detail=page.getByTestId('selected-plan')
+ await detail.getByText(/^搭配检查与推荐依据/).click()
+ await expect(detail.getByText('已按方案所需配件数量核对；是否需要垫片及实际搭配是否适用，仍需确认。',{exact:false}).first()).toBeVisible()
  await detail.getByText('查看配件规格、包装与来源',{exact:true}).click()
  const wheelArticle=detail.locator('article.board-item').filter({has:page.getByRole('heading',{name:/轮子 ·/})})
  await wheelArticle.getByText('逐项核对来源与适用范围',{exact:true}).click()
