@@ -5,7 +5,7 @@ import com.skatehub.service.SkateEventService;
 import com.skatehub.service.TrainingPlanService;
 import com.skatehub.service.TrickService;
 import com.skatehub.util.ApiResponse;
-import com.skatehub.util.SecurityUtils;
+import com.skatehub.service.MemberIdentityService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/api/user")
 @RequiredArgsConstructor
 public class UserSkateController {
+    private final MemberIdentityService identity;
 
     private final TrickService trickService;
     private final TrainingPlanService trainingPlanService;
@@ -21,32 +22,32 @@ public class UserSkateController {
 
     @GetMapping("/trick-checkins")
     public ApiResponse<?> trickCheckins() {
-        return ApiResponse.success(trickService.myCheckins(SecurityUtils.currentUser()));
+        return ApiResponse.success(trickService.myCheckins(identity.current()));
     }
 
     @GetMapping("/training-plans/current")
     public ApiResponse<?> currentTrainingPlan() {
-        return ApiResponse.success(trainingPlanService.current(SecurityUtils.currentUser()));
+        return ApiResponse.success(trainingPlanService.current(identity.current()));
     }
 
     @PostMapping("/training-tasks/{taskId}/complete")
     public ApiResponse<?> completeTrainingTaskAlias(@PathVariable Long taskId,
                                                    @RequestBody @jakarta.validation.Valid com.skatehub.pojo.skate.TrainingTaskCompleteRequest request) {
-        return ApiResponse.success(trainingPlanService.completeTask(SecurityUtils.currentUser(), taskId, request));
+        return ApiResponse.success(trainingPlanService.completeTask(identity.current(), taskId, request));
     }
 
     @GetMapping("/training-records")
     public ApiResponse<?> trainingRecords() {
-        return ApiResponse.success(trainingPlanService.records(SecurityUtils.currentUser()));
+        return ApiResponse.success(trainingPlanService.records(identity.current()));
     }
 
     @GetMapping("/events")
     public ApiResponse<?> myEvents() {
-        return ApiResponse.success(skateEventService.myEvents(SecurityUtils.currentUser()));
+        return ApiResponse.success(skateEventService.myEvents(identity.current()));
     }
 
     @GetMapping("/equipment-favorites")
     public ApiResponse<?> equipmentFavorites() {
-        return ApiResponse.success(equipmentService.favorites(SecurityUtils.currentUser()));
+        return ApiResponse.success(equipmentService.favorites(identity.current()));
     }
 }

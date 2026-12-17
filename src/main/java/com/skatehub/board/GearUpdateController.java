@@ -3,6 +3,7 @@ package com.skatehub.board;
 import com.skatehub.util.ApiResponse;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.skatehub.util.PageResult;
+import com.skatehub.service.MemberIdentityService;
 import com.skatehub.util.SecurityUtils;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
@@ -16,20 +17,21 @@ import static com.skatehub.board.GearUpdateDtos.*;
 @RequestMapping("/api")
 @RequiredArgsConstructor
 public class GearUpdateController {
+    private final MemberIdentityService identity;
     private final GearUpdateService updates;
     private final BoardDatasetValidator json;
 
     @PostMapping(value = "/user/gear-updates", consumes = "application/json")
-    @PreAuthorize("hasRole('USER')")
+    @PreAuthorize("hasAnyRole('USER', 'ADMIN')")
     public ApiResponse<Proposal> submit(HttpServletRequest request) throws IOException {
-        return ApiResponse.success(updates.submit(SecurityUtils.currentUser().id(), json.read(request.getInputStream())));
+        return ApiResponse.success(updates.submit(identity.current().id(), json.read(request.getInputStream())));
     }
 
     @GetMapping("/user/gear-updates")
-    @PreAuthorize("hasRole('USER')")
+    @PreAuthorize("hasAnyRole('USER', 'ADMIN')")
     public ApiResponse<PageResult<Proposal>> own(@RequestParam(defaultValue = "1") int page,
                                                 @RequestParam(defaultValue = "20") int size) {
-        return ApiResponse.success(updates.own(SecurityUtils.currentUser().id(), page, size));
+        return ApiResponse.success(updates.own(identity.current().id(), page, size));
     }
 
     @GetMapping("/admin/gear-updates")

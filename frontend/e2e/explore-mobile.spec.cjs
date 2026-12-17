@@ -1,4 +1,6 @@
 const {test,expect}=require('@playwright/test')
+// Existing scenarios start after the one-time discovery notice.
+test.beforeEach(async ({page}) => { await page.addInitScript(() => sessionStorage.setItem('skate-board-search-notice-v1','accepted')) })
 const board=require('../tests/fixtures/public-remediation-20261023/reference-examples.json').sameCatalogAfterExpiry
 const wood={placeId:10,name:'WOOD PARK 滑板运动公园',address:'成都市武侯区交子大道399号',localReviewSummary:{score:null,count:0,source:'LOCAL_REVIEWS'}}
 const archived={activityId:6,title:'东郊慢滑',place:'东郊滑板公园',city:'成都市',district:'成华区',activityTime:'2026-01-01T15:00:00',activityStatus:'ENDED',longitude:104.12,latitude:30.67}

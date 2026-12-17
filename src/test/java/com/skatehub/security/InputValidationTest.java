@@ -8,6 +8,7 @@ import com.skatehub.dao.AdminRepository;
 import com.skatehub.dao.UserRepository;
 import com.skatehub.pojo.auth.RegisterRequest;
 import com.skatehub.service.ActivityService;
+import com.skatehub.service.MemberIdentityService;
 import com.skatehub.service.AdminAuditLogService;
 import com.skatehub.service.AdminService;
 import com.skatehub.service.NewsAiDiagnosticService;
@@ -47,6 +48,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @WebMvcTest(controllers = {PublicController.class, PostController.class, AdminController.class})
 @AutoConfigureMockMvc(addFilters = false)
 class InputValidationTest {
+    @MockBean private MemberIdentityService identity;
 
     @Autowired
     private MockMvc mockMvc;

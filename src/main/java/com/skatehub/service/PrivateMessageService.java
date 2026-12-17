@@ -56,9 +56,14 @@ public class PrivateMessageService {
         if (currentKey.equals(targetUserId)) {
             throw new BizException("不能给自己发送私信");
         }
-        userRepository.findById(targetUserId).orElseThrow(() -> new BizException("目标用户不存在"));
-        Long userAId = Math.min(currentKey, targetUserId);
-        Long userBId = Math.max(currentKey, targetUserId);
+        User target = userRepository.findById(targetUserId).orElseThrow(() -> new BizException("目标用户不存在"));
+        Long targetKey = target.getManagedAdminId() == null ? targetUserId : -target.getManagedAdminId();
+        if (currentKey.equals(targetKey)) {
+            throw new BizException("不能给自己发送私信");
+        }
+        if ("1".equals(target.getStatus())) throw new BizException("目标用户无法接收私信");
+        Long userAId = Math.min(currentKey, targetKey);
+        Long userBId = Math.max(currentKey, targetKey);
         return conversationRepository.findByUserAIdAndUserBId(userAId, userBId)
                 .orElseGet(() -> {
                     PrivateConversation conversation = new PrivateConversation();

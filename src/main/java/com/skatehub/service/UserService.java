@@ -31,7 +31,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 @Service
-@PreAuthorize("hasRole('USER')")
+@PreAuthorize("hasAnyRole('USER', 'ADMIN') and #currentUser.role() == 'USER'")
 @RequiredArgsConstructor
 public class UserService {
 
@@ -80,6 +80,9 @@ public class UserService {
 
     public void updatePassword(CurrentUser currentUser, PasswordUpdateRequest request) {
         User user = profile(currentUser);
+        if (user.getManagedAdminId() != null) {
+            throw new BizException("请在后台账户设置修改管理员密码");
+        }
         if (!passwordEncoder.matches(request.getOldPassword(), user.getPassword())) {
             throw new BizException("旧密码错误");
         }

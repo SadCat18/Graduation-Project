@@ -2,7 +2,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { boardApi } from '../api/board'
 import { studioApi } from '../api/studio'
-import { getAuthChangedEventName, getRole, getToken } from '../utils/auth'
+import { getAuthChangedEventName, getToken } from '../utils/auth'
 import { categories, demoSelection, studyParts, studioLabels, variantKeyValid } from './studioDemo'
 import { beginBrowseDraft, takeBrowseDraft } from './studioBrowseSession'
 import { packageSelection, readBuild, recipePath, studioPath, variantItem } from './studioRecipe'
@@ -208,7 +208,6 @@ export function useBoardStudio() {
       await router.push({path:'/login',query:{returnTo:studioPath}})
       return null
     }
-    if(getRole()!=='USER') { actionError.value='请使用普通用户账号保存搭配。'; return null }
     const name=buildName.value.trim(); if (!name || name.length>80){actionError.value='请填写 1–80 字的方案名称。';return null}
     const prev=evaluation.value?.calculationVersion
     const original=selection.value; const stableInput=JSON.stringify(currentBody()); const owner=getToken()
@@ -278,7 +277,7 @@ export function useBoardStudio() {
     opening.value=true
     try{
       if (plan) {
-        if(!getToken()||getRole()!=='USER'){actionError.value='这是个人方案，请在自己的账号登录后从「我的方案」打开。';return}
+        if(!getToken()){actionError.value='这是个人方案，请在自己的账号登录后从「我的方案」打开。';return}
         const {snapshot}=await boardApi.plan(plan)
         if(snapshot?.selection?.kind!=='ASSEMBLY')throw new Error('只有组装方案可以在装板工作室编辑。')
         keys=Object.fromEntries(snapshot.selection.items.map(x=>[x.category,x.variantKey]))

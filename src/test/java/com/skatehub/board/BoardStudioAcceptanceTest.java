@@ -4,7 +4,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.skatehub.SkateHubApplication;
+import com.skatehub.dao.AdminRepository;
 import com.skatehub.dao.UserRepository;
+import com.skatehub.pojo.Admin;
 import com.skatehub.pojo.User;
 import com.skatehub.util.JwtTokenService;
 import org.junit.jupiter.api.Test;
@@ -38,6 +40,7 @@ class BoardStudioAcceptanceTest {
     @Autowired TestRestTemplate http;
     @Autowired BoardCatalogService catalog;
     @Autowired UserRepository users;
+    @Autowired AdminRepository admins;
     @Autowired JwtTokenService tokens;
     @Autowired PasswordEncoder encoder;
 
@@ -76,6 +79,21 @@ class BoardStudioAcceptanceTest {
         assertThat(ok(HttpMethod.GET,PLANS+"/"+key,null,ownerToken).path("snapshot").path("key").asText()).isEqualTo(key);
         assertThat(http.exchange(PLANS+"/"+key,HttpMethod.GET,entity(null,otherToken),JsonNode.class).getStatusCode().value()).isEqualTo(404);
         assertThat(http.exchange(PLANS+"/"+key,HttpMethod.GET,entity(null,null),JsonNode.class).getStatusCode().value()).isEqualTo(401);
+
+        var admin = new Admin();
+        admin.setAccount("studio_admin");
+        admin.setPassword(encoder.encode("Isolated-Studio-Only-2026"));
+        admin = admins.saveAndFlush(admin);
+        String adminToken = tokens.createToken(admin.getAdminId(), "ADMIN", admin.getAccount(), admin.getTokenVersion());
+        assertThat(ok(HttpMethod.GET, PLANS, null, adminToken).path("total").asInt()).isZero();
+        assertThat(http.exchange(PLANS+"/"+key,HttpMethod.GET,entity(null,adminToken),JsonNode.class).getStatusCode().value()).isEqualTo(404);
+        var adminRequest = request.deepCopy().put("name", "管理员自己的本地方案");
+        String adminKey = ok(HttpMethod.POST, PLANS, adminRequest, adminToken).path("key").asText();
+        assertThat(adminKey).isNotBlank().isNotEqualTo(key);
+        assertThat(ok(HttpMethod.GET, PLANS+"/"+adminKey, null, adminToken).path("snapshot").path("name").asText())
+                .isEqualTo("管理员自己的本地方案");
+        assertThat(http.exchange(PLANS+"/"+adminKey,HttpMethod.GET,entity(null,ownerToken),JsonNode.class).getStatusCode().value()).isEqualTo(404);
+        assertThat(ok(HttpMethod.GET, PLANS, null, ownerToken).path("total").asInt()).isOne();
 
         var guidance=obj().put("purpose","CRUISE").put("surface","ROUGH").putNull("budgetCents");
         guidance.set("lockedSelection",obj().put("DECK",DECK));

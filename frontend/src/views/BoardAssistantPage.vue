@@ -2,16 +2,15 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { boardApi } from '../api/board'
-import { getRole, getToken } from '../utils/auth'
+import { getToken } from '../utils/auth'
 import AppIcon from '../components/AppIcon.vue'
 import BoardDemandForm from '../components/board/BoardDemandForm.vue'
-import BoardPlanTitle from '../components/board/BoardPlanTitle.vue'
 import BoardSearchPending from '../components/board/BoardSearchPending.vue'
 import BoardEvaluation from '../components/board/BoardEvaluation.vue'
 import { boardVariantTitle, replacementDifference, itemName, itemSpecs, planBudgetOutcome, planBudgetCounts, planSection } from '../board/presentation'
 import BoardChecks from '../components/board/BoardChecks.vue'
 import BoardPricing from '../components/board/BoardPricing.vue'
-import { categoryLabels, clearContinuation, clone, errorText, labelState, money, isReference, priceLabel, optionLabel, referenceNotice, reasonLabel, planIdentity, readContinuation, requestGate, selectionDiff, storeContinuation } from '../board/state'
+import { categoryLabels, clearContinuation, clone, errorText, labelState, money, isReference, priceLabel, optionLabel, reasonLabel, planIdentity, readContinuation, requestGate, selectionDiff, storeContinuation } from '../board/state'
 import '../board/board.css'
 import '../board/workspace.css'
 import { focusContent } from '../utils/pageFocus'
@@ -27,6 +26,11 @@ const searching = computed(() => busy.value && !selected.value && !!demand.value
 const checkingSave = computed(() => busy.value && action.value === 'check')
 const failedSave = computed(() => !!(error.value && selected.value && ['check', 'save'].includes(action.value)))
 const resultHeading = ref(null), detailPanel = ref(null)
+const demandPanel = ref(null), searchNotice = ref(null), searchNoticeDemand = ref(null), firstNoticeAction = ref(null)
+const searchNoticeKey = 'skate-board-search-notice-v1'
+const acknowledgedSearchNotice = ref(false)
+try { acknowledgedSearchNotice.value = sessionStorage.getItem(searchNoticeKey) === 'accepted' } catch {}
+let searchNoticeOpener = null
 let sourceIdentity = null
 function focusAfterRender(id, target) { nextTick(() => { if (gate.current(id)) focusContent(target()) }) }
 function focusDetail(id) {
@@ -63,27 +67,49 @@ const planSections = computed(() => {
     if (demand.value.preference === 'VALUE' && !['pending', 'incompatible'].includes(group.band)) {
       group.plans.sort((a, b) => a.totalCents - b.totalCents)
     }
-    return { ...group, plans: group.plans.map(plan => ({ plan, index: index++ })) }
+    return { ...group, plans: group.plans.map(plan => {
+      const price = resultPrice(plan)
+      return { plan, index: index++, price, budget: resultBudget(plan, price) }
+    }) }
   })
 })
 const allPlans = computed(() => [...(results.value?.complete?.plans || []), ...(results.value?.assembly?.plans || [])])
 const budgetCounts = computed(() => planBudgetCounts(allPlans.value, demand.value?.budgetCents))
-const budgetLabels = { exactWithin: '预算内 · 已知总价', referenceWithin: '参考估价在预算内', above: '完整总价超预算', subtotalAbove: '仅已知部分已超预算', unconfirmed: '预算待确认', incompatible: '不兼容' }
 const resultTitle = boardVariantTitle
-const hasEstimates = computed(() => bucket.value?.plans?.some(isReference))
-function resultBudget(plan) {
-  const outcome = planBudgetOutcome(plan, demand.value.budgetCents)
-  if (outcome === 'referenceWithin' || outcome === 'exactWithin') {
-    const delta = demand.value.budgetCents - plan.totalCents
-    return (outcome === 'referenceWithin' ? '预计剩余 ' : '预算剩余 ') + money(delta)
+const validCents = value => Number.isSafeInteger(value) && value >= 0
+function resultPrice(plan) {
+  if (validCents(plan.totalCents)) {
+    return { label: priceLabel(plan), amount: money(plan.totalCents), complete: true }
   }
-  return budgetLabels[outcome]
+  if (validCents(plan.knownSubtotalCents) && (plan.knownSubtotalCents > 0 || plan.items?.some(item => validCents(item.lineTotalCents)))) {
+    return { label: isReference(plan) ? '已知参考小计' : '已知小计', amount: money(plan.knownSubtotalCents), complete: false }
+  }
+  return { label: '暂无可核报价', amount: '', complete: false }
+}
+function resultBudget(plan, price) {
+  const budget = demand.value.budgetCents
+  const outcome = planBudgetOutcome(plan, budget)
+  let label = ''
+  if (outcome === 'incompatible') label = '明确不兼容'
+  else if (outcome === 'referenceWithin' || outcome === 'exactWithin') {
+    label = (outcome === 'referenceWithin' ? '预计剩余 ' : '预算剩余 ') + money(budget - plan.totalCents)
+  } else if (outcome === 'above') label = '超出预算 ' + money(plan.totalCents - budget)
+  else if (outcome === 'subtotalAbove') label = '完整总价未知 · 已知部分至少超预算' + ((plan.knownSubtotalCents - budget) / 100).toFixed(2) + '元'
+  else if (!price.complete && price.amount) label = '完整总价未知'
+  else if (price.complete) label = '搭配或预算待确认'
+  return { outcome, label }
+}
+function cardTitle(plan, index) {
+  const title = resultTitle(plan, index)
+  // Seller copy and unspecific graphic lists aren't model identifiers. Keep them in the detail heading.
+  return plan.kind === 'COMPLETE' ? title.replace(/（(?:京东自营|[^（）]+等多图案)）$/u, '') || title : title
 }
 const within = computed(() => budgetCounts.value.exactWithin + budgetCounts.value.referenceWithin)
 const expiredSearch = ref(false)
 const drawer = ref(null), comparisonTable = ref(null)
 let lastTrigger
 function editDemand() {
+  if (searchNoticeDemand.value) closeSearchNotice()
   if (saving.value || !demand.value) return
   invalidate()
   selected.value = null
@@ -121,12 +147,8 @@ function changeLabel(part) {
 function changePart(category, candidate) {
   return candidate?.items?.find(i => i.category === category)
 }
-function coverageText(plan) {
-  const items = plan.items || []
-  const coverage = [...new Set(items.map(item => categoryLabels[item.category]).filter(Boolean))]
-  return plan.kind === 'COMPLETE' ? '整板' : (coverage.join('、') || '配件信息待补')
-}
 const minimumComplete = computed(() => bucket.value?.minimumFeasiblePlan && !['pending', 'incompatible'].includes(planSection(bucket.value.minimumFeasiblePlan)))
+const minimumPrice = computed(() => minimumComplete.value ? resultPrice(bucket.value.minimumFeasiblePlan) : null)
 const comparisonKeys = computed(() => new Set(comparison.value.map(planIdentity)))
 const emptyBucketMessage = computed(() => {
   if (bucket.value?.state === 'BUDGET_INSUFFICIENT') return '当前预算内没有完整可行方案。不会自动提高预算。'
@@ -160,7 +182,36 @@ function login() {
 function fail(e) {
   error.value = errorText(e)
   if (e.data?.evaluation) { selected.value = e.data.evaluation; pending.value = null; saveReady.value = false; replacements.value = null }
-  if (e.status === 401 && selected.value) login()
+  if (e.status === 401 && !getToken() && selected.value) login()
+}
+async function requestRecommendation(nextDemand) {
+  if (busy.value || saving.value || searchNoticeDemand.value) return
+  if (acknowledgedSearchNotice.value) return recommend(nextDemand)
+  const focused = document.activeElement
+  searchNoticeOpener = demandPanel.value?.contains(focused) ? focused : demandPanel.value?.querySelector('button[type="submit"], .btn-primary')
+  searchNoticeDemand.value = clone(nextDemand)
+  await nextTick()
+  const dialog = searchNotice.value
+  if (!searchNoticeDemand.value || !dialog || dialog.open) return
+  if (dialog.showModal) dialog.showModal()
+  else dialog.setAttribute('open', '')
+  firstNoticeAction.value?.focus({ preventScroll: true })
+}
+function closeSearchNotice(restore = true) {
+  const opener = searchNoticeOpener
+  searchNoticeOpener = null
+  if (searchNotice.value?.close) searchNotice.value.close()
+  else searchNotice.value?.removeAttribute('open')
+  searchNoticeDemand.value = null
+  if (restore) nextTick(() => { if (opener?.isConnected) opener.focus({ preventScroll: true }) })
+}
+function confirmSearchNotice() {
+  const nextDemand = searchNoticeDemand.value
+  if (!nextDemand || busy.value || saving.value) return
+  acknowledgedSearchNotice.value = true
+  try { sessionStorage.setItem(searchNoticeKey, 'accepted') } catch {}
+  closeSearchNotice(false)
+  void recommend(nextDemand)
 }
 async function recommend(nextDemand) {
   if (saving.value) return
@@ -232,14 +283,12 @@ async function prepareSave() {
   if (saveReady.value || !name.value.trim()) return
   action.value = 'check'
   if (!getToken()) { login(); return }
-  if (getRole() !== 'USER') { error.value = '个人方案仅限用户身份，管理员请使用用户账号登录'; return }
   await apply(selected.value.selection, selected.value.calculationVersion, true)
 }
 async function save() {
   if (!demand.value || !selected.value || expiredSearch.value || !saveReady.value || !name.value.trim() || busy.value || saving.value || saveUnknown.value) return
   action.value = 'save'
   if (!getToken()) { login(); return }
-  if (getRole() !== 'USER') { error.value = '个人方案仅限用户身份'; return }
   try { storeContinuation(context()); sessionStorage.setItem('board-plan-save-unresolved-v1', 'true') }
   catch { error.value = '无法保留保存状态，本次未发送保存请求，请允许浏览器会话存储后重试'; return }
   // Preserve this write's result; navigation and local mutations are locked until it settles.
@@ -284,12 +333,26 @@ onMounted(async () => {
         <RouterLink to="/profile/board-plans"><AppIcon name="collect" :size="17" /> 我的方案</RouterLink>
       </div>
     </header>
+    <dialog v-if="searchNoticeDemand" ref="searchNotice" class="gear-recommend-notice" aria-labelledby="gear-notice-title"
+      aria-describedby="gear-notice-copy" @cancel.prevent="closeSearchNotice()" @close="searchNoticeDemand && closeSearchNotice()">
+      <header><h2 id="gear-notice-title">温馨提示</h2><p id="gear-notice-copy">看方案时，留意价格和搭配的核对状态。</p></header>
+      <ul>
+        <li><strong>报价仅供参考</strong><span>库存、运费和到手价请向商家确认。</span></li>
+        <li><strong>只比较本次结果</strong><span>这里只展示部分符合条件的方案，最低价仅限本次结果。</span></li>
+        <li><strong>小计不等于总价</strong><span>缺价配件不按零元计入。</span></li>
+        <li><strong>买前核对规格</strong><span>遇到待核或不兼容的配件，先看方案详情。</span></li>
+      </ul>
+      <footer>
+        <button ref="firstNoticeAction" type="button" @click="closeSearchNotice()">返回修改</button>
+        <button type="button" class="btn-primary" @click="confirmSearchNotice">继续查找</button>
+      </footer>
+    </dialog>
     <div class="gear-workbench">
-    <section class="card gear-demand" aria-labelledby="board-demand-title">
+    <section ref="demandPanel" class="card gear-demand" aria-labelledby="board-demand-title">
       <h2 id="board-demand-title">
         你的需求
       </h2>
-      <BoardDemandForm :initial="resume?.demand" :busy="busy" :searching="searching" :locked="saving" shortcuts @edit="editDemand" @submit="recommend" />
+      <BoardDemandForm :initial="resume?.demand" :busy="busy" :searching="searching" :locked="saving" shortcuts @edit="editDemand" @submit="requestRecommendation" />
     </section>
     <div class="gear-content">
     <section v-if="!results && !selected && !busy && !saveUnknown && !error" class="card gear-start">
@@ -342,20 +405,9 @@ onMounted(async () => {
         <p class="muted">{{ optionLabel(demand.purpose) }}{{ demand.preference === 'UNSURE' ? '' : ' · ' + optionLabel(demand.preference) }} · {{ demand.preference === 'VALUE' ? '同组完整报价从低到高' : '推荐排序' }}</p>
       </div>
       <p class="gear-headline" role="status">
-        <strong v-if="!within">预算 {{ money(demand.budgetCents) }} · 暂无完整报价</strong>
+        <strong v-if="!within">预算 {{ money(demand.budgetCents) }} · 预算内暂无完整报价</strong>
         <strong v-else-if="!budgetCounts.exactWithin">预算 {{ money(demand.budgetCents) }} · {{ within }} 套参考方案</strong>
         <strong v-else>预算 {{ money(demand.budgetCents) }} · {{ within }} 套完整报价{{ budgetCounts.referenceWithin ? '（含参考估价）' : '' }}</strong>
-        <span v-if="!within && minimumComplete && bucket.shortfallCents > 0">
-          本次{{ tab === 'complete' ? '整板' : '组装' }}最低{{ isReference(bucket.minimumFeasiblePlan) ? '参考' : '报价' }} {{ money(bucket.minimumFeasiblePlan.totalCents) }}，还差 {{ money(bucket.shortfallCents) }}
-        </span>
-      </p>
-      <p class="board-budget-summary" data-testid="board-budget-summary">
-        <span v-if="budgetCounts.exactWithin">预算内已知总价 {{ budgetCounts.exactWithin }} 套</span>
-        <span v-if="budgetCounts.referenceWithin">参考估价在预算内 {{ budgetCounts.referenceWithin }} 套</span>
-        <span v-if="budgetCounts.above">完整总价超预算 {{ budgetCounts.above }} 套</span>
-        <span v-if="budgetCounts.subtotalAbove">仅已知部分已超预算 {{ budgetCounts.subtotalAbove }} 套</span>
-        <span v-if="budgetCounts.unconfirmed">预算待确认 {{ budgetCounts.unconfirmed }} 套</span>
-        <span v-if="budgetCounts.incompatible">不兼容 {{ budgetCounts.incompatible }} 套</span>
       </p>
       <div class="board-tabs" role="tablist" aria-label="方案类别">
         <button v-for="(title, key) in bucketLabels" :id="`board-tab-${key}`" :key="key" role="tab" :aria-selected="tab === key" :aria-controls="`board-bucket-${key}`" @click="tab = key">
@@ -366,7 +418,6 @@ onMounted(async () => {
         <p v-if="!['READY', 'OK'].includes(bucket.state)" class="muted">
           {{ labelState(bucket.state) }}
         </p>
-        <p v-if="hasEstimates" class="muted gear-list-notice">{{ referenceNotice }}</p>
         <div v-if="!bucket.plans?.length" class="board-notice">
           <p>
             {{ emptyBucketMessage }}
@@ -378,33 +429,24 @@ onMounted(async () => {
           </ul>
         </div>
 
-        <article v-if="minimumComplete" class="board-item" :data-plan-id="planIdentity(bucket.minimumFeasiblePlan)">
-          <h3>
-            本次搜索内最低可行方案
-          </h3>
-          <BoardPricing :evaluation="bucket.minimumFeasiblePlan" compact />
-          <p>
+        <article v-if="minimumPrice" class="board-item board-result-card gear-minimum-card" :data-plan-id="planIdentity(bucket.minimumFeasiblePlan)">
+          <h3>本次搜索内最低可行方案</h3>
+          <p class="board-card-price"><span>{{ minimumPrice.label }}</span> <strong>{{ minimumPrice.amount }}</strong></p>
+          <p v-if="bucket.shortfallCents > 0" class="board-budget-label" data-budget-outcome="above">
             {{ isReference(bucket.minimumFeasiblePlan) ? '参考预算差额' : '预算差额' }} {{ money(bucket.shortfallCents) }}
           </p>
-          <button :disabled="saving" @click="open(bucket.minimumFeasiblePlan)">
-            查看最低方案
-          </button>
+          <div class="board-actions"><button :disabled="saving" @click="open(bucket.minimumFeasiblePlan)">查看最低方案</button></div>
         </article>
         <section v-for="section in planSections" :key="section.key" class="gear-band" :data-section="section.section" :data-band="section.band">
           <h3 v-if="planSections.length > 1 || ['pending', 'incompatible', 'above'].includes(section.band)">{{ section.title }}（{{ section.plans.length }}）</h3>
 
           <div class="board-grid">
-          <article v-for="{ plan, index: i } in section.plans" :key="planIdentity(plan)" :data-plan-id="planIdentity(plan)" class="board-item board-result-card">
-            <h4><BoardPlanTitle :title="resultTitle(plan, i)" /></h4>
-            <p class="board-budget-label" :data-budget-outcome="planBudgetOutcome(plan, demand.budgetCents)">
-              {{ resultBudget(plan) }}
+          <article v-for="{ plan, index: i, price, budget } in section.plans" :key="planIdentity(plan)" :data-plan-id="planIdentity(plan)" class="board-item board-result-card">
+            <h4 :title="resultTitle(plan, i)">{{ cardTitle(plan, i) }}</h4>
+            <p class="board-card-price" :class="{ 'board-card-no-price': !price.amount }">
+              <span>{{ price.label + (price.amount ? ' ' : '') }}</span><strong v-if="price.amount">{{ price.amount }}</strong>
             </p>
-            <BoardPricing :evaluation="plan" :budget-cents="demand.budgetCents" compact shared-notice />
-            <p v-if="plan.kind === 'ASSEMBLY'" class="muted">包含：{{ coverageText(plan) }}</p>
-            <p v-if="planBudgetOutcome(plan, demand.budgetCents) === 'above'" class="board-error">
-              超出预算 {{ money(plan.totalCents - demand.budgetCents) }}，不属于预算内可用方案。
-            </p>
-            <p v-for="reason in (plan.reasons || []).filter(r => r !== 'REFERENCE_ESTIMATE' || !isReference(plan))" :key="reason">{{ reasonLabel(reason) }}</p>
+            <p v-if="budget.label" class="board-budget-label" :data-budget-outcome="budget.outcome">{{ budget.label }}</p>
             <div class="board-actions">
               <button :disabled="saving" @click="open(plan)">
                 查看方案 {{ i + 1 }}
@@ -416,11 +458,17 @@ onMounted(async () => {
           </article>
           </div>
         </section>
-        <p v-if="results.searchTruncated || bucket.searchTruncated" class="muted gear-list-notice">
-          这里只展示了部分方案，最低价仅限本次结果。
-        </p>
-        <details v-if="exclusions.length" class="gear-exclusions">
-          <summary>哪些方案没入选？</summary>
+        <details class="gear-exclusions">
+          <summary>查看结果说明</summary>
+          <p class="board-budget-summary" data-testid="board-budget-summary">
+            <span v-if="budgetCounts.exactWithin">预算内已知总价 {{ budgetCounts.exactWithin }} 套</span>
+            <span v-if="budgetCounts.referenceWithin">参考估价在预算内 {{ budgetCounts.referenceWithin }} 套</span>
+            <span v-if="budgetCounts.above">完整总价超预算 {{ budgetCounts.above }} 套</span>
+            <span v-if="budgetCounts.subtotalAbove">仅已知部分已超预算 {{ budgetCounts.subtotalAbove }} 套</span>
+            <span v-if="budgetCounts.unconfirmed">预算待确认 {{ budgetCounts.unconfirmed }} 套</span>
+            <span v-if="budgetCounts.incompatible">不兼容 {{ budgetCounts.incompatible }} 套</span>
+          </p>
+          <p v-if="results.searchTruncated || bucket.searchTruncated">本次检索未列全。</p>
           <p v-for="[reason, count] in exclusions" :key="reason">{{ reasonLabel(reason) }}：{{ count }}</p>
         </details>
       </div>
@@ -466,7 +514,7 @@ onMounted(async () => {
                 总价 / 状态
               </th>
               <td v-for="(p,i) in compared" :key="i">
-                <BoardPricing :evaluation="p" compact />
+                <BoardPricing :evaluation="p" compact shared-notice />
                 {{ labelState(p.validationState) }}
               </td>
             </tr>
@@ -514,7 +562,7 @@ onMounted(async () => {
         </button>
         <span v-if="selected.kind">{{ selected.kind === 'COMPLETE' ? '成品整板' : '配件组装' }}</span>
       </div>
-      <BoardEvaluation :evaluation="selected" :budget-cents="demand.budgetCents" :title="resultTitle(selected)" condensed />
+      <BoardEvaluation :evaluation="selected" :budget-cents="demand.budgetCents" :title="resultTitle(selected)" condensed shared-notice />
       <section v-if="selected.kind === 'ASSEMBLY'" class="gear-parts">
         <h3>配件清单</h3>
         <div v-for="item in selected.selection?.items || []" :key="item.category" class="gear-part">
@@ -561,7 +609,7 @@ onMounted(async () => {
           </div>
           <strong>{{ replacementDifference(selected, pending.plan) }}</strong>
           <p>{{ labelState(pending.plan.validationState) }}</p>
-          <BoardPricing :evaluation="pending.plan" :budget-cents="demand.budgetCents" compact />
+          <BoardPricing :evaluation="pending.plan" :budget-cents="demand.budgetCents" compact shared-notice />
           <button v-if="!pending.requiresConfirmation" class="btn-primary" :disabled="busy || pending.plan.validationState === 'INCOMPATIBLE'" @click="apply()">确认单项替换并重算</button>
           <p v-else>需要连带调整，当前方案尚未修改；请选择有完整选择的建议，确认后才重算。</p>
           <article v-for="(a,i) in pending.adjustments" :key="i">

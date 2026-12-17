@@ -53,6 +53,7 @@ const routes = [
   { path: '/messages/:conversationId', component: MessagesPage, meta: { requiresAuth: true, wideLayout: true } },
   { path: '/ai-coach', component: AiCoachPage, meta: { requiresAuth: true } },
   { path: '/profile', component: ProfilePage, meta: { requiresAuth: true } },
+  { path: '/admin/account', component: ProfilePage, meta: { requiresAuth: true, adminOnly: true } },
   { path: '/admin', component: AdminPage, meta: { requiresAuth: true, adminOnly: true, wideLayout: true } },
   { path: '/:pathMatch(.*)*', name: 'not-found', component: () => import('../views/NotFoundPage.vue') }
 ]
@@ -94,7 +95,7 @@ const pageTitles = {
   '/board-studio': '装板工作室', '/parts': '滑板配件库',
   '/board-assistant': '选板助手', '/profile/board-plans': '我的选板方案',
   '/profile': '个人中心', '/users/:id': '板友主页', '/messages': '私信', '/messages/:conversationId': '私信对话',
-  '/admin': '后台管理', '/admin/training-guidance': '训练指导管理'
+  '/admin': '后台管理', '/admin/account': '管理账户设置', '/admin/training-guidance': '训练指导管理'
 }
 
 router.afterEach((to, from, failure) => {

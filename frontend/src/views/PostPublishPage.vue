@@ -192,7 +192,7 @@ async function loadExistingPost() {
   if (!editing) return
   accessDenied.value = false
   editError.value = ''
-  if (!editPostId || role !== 'USER' || !sessionCurrent()) {
+  if (!editPostId || !sessionCurrent()) {
     accessDenied.value = true
     editError.value = '只能编辑自己发布的帖子。'
     return

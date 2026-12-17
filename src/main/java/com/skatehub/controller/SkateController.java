@@ -9,15 +9,13 @@ import com.skatehub.service.TrickService;
 import com.skatehub.util.ApiResponse;
 import com.skatehub.util.CurrentUser;
 import com.skatehub.util.PageResult;
-import com.skatehub.util.SecurityUtils;
+import com.skatehub.service.MemberIdentityService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
-import org.springframework.security.core.Authentication;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
@@ -29,6 +27,7 @@ import java.util.Map;
 @RequiredArgsConstructor
 @Validated
 public class SkateController {
+    private final MemberIdentityService identity;
 
     private final TrickService trickService;
     private final TrainingPlanService trainingPlanService;
@@ -48,12 +47,12 @@ public class SkateController {
     @PostMapping("/tricks/{trickId}/checkin")
     public ApiResponse<Map<String, Object>> submitTrickCheckin(@PathVariable @Positive(message = "trickId必须为正数") Long trickId,
                                                                @RequestBody @Valid TrickCheckinRequest request) {
-        return ApiResponse.success(trickService.submitCheckin(SecurityUtils.currentUser(), trickId, request));
+        return ApiResponse.success(trickService.submitCheckin(identity.current(), trickId, request));
     }
 
     @GetMapping("/tricks/{trickId}/checkins")
     public ApiResponse<?> trickCheckins(@PathVariable @Positive(message = "trickId必须为正数") Long trickId) {
-        return ApiResponse.success(trickService.history(SecurityUtils.currentUser(), trickId));
+        return ApiResponse.success(trickService.history(identity.current(), trickId));
     }
 
     @GetMapping("/training-plans")
@@ -68,19 +67,19 @@ public class SkateController {
 
     @PostMapping("/training-plans/{planId}/join")
     public ApiResponse<Map<String, Object>> joinTrainingPlan(@PathVariable @Positive(message = "planId必须为正数") Long planId) {
-        return ApiResponse.success(trainingPlanService.join(SecurityUtils.currentUser(), planId));
+        return ApiResponse.success(trainingPlanService.join(identity.current(), planId));
     }
 
     @PostMapping("/training-plans/{userPlanId}/quit")
     public ApiResponse<Void> quitTrainingPlan(@PathVariable @Positive(message = "userPlanId必须为正数") Long userPlanId) {
-        trainingPlanService.quit(SecurityUtils.currentUser(), userPlanId);
+        trainingPlanService.quit(identity.current(), userPlanId);
         return ApiResponse.success();
     }
 
     @PostMapping("/training-tasks/{taskId}/complete")
     public ApiResponse<Map<String, Object>> completeTrainingTask(@PathVariable @Positive(message = "taskId必须为正数") Long taskId,
                                                                  @RequestBody @Valid TrainingTaskCompleteRequest request) {
-        return ApiResponse.success(trainingPlanService.completeTask(SecurityUtils.currentUser(), taskId, request));
+        return ApiResponse.success(trainingPlanService.completeTask(identity.current(), taskId, request));
     }
 
     @GetMapping("/events")
@@ -89,30 +88,30 @@ public class SkateController {
                                                                @RequestParam(required = false) @Size(max = 50) String city,
                                                                @RequestParam(required = false) @Size(max = 30) String eventType,
                                                                @RequestParam(required = false) @Size(max = 30) String status) {
-        CurrentUser user = optionalCurrentUser();
+        CurrentUser user = identity.optional();
         return ApiResponse.success(skateEventService.list(page, size, user == null ? null : user.id(), city, eventType, status));
     }
 
     @GetMapping("/events/{eventId}")
     public ApiResponse<Map<String, Object>> eventDetail(@PathVariable @Positive(message = "eventId必须为正数") Long eventId) {
-        CurrentUser user = optionalCurrentUser();
+        CurrentUser user = identity.optional();
         return ApiResponse.success(skateEventService.detail(eventId, user == null ? null : user.id()));
     }
 
     @PostMapping("/events/{eventId}/signup")
     public ApiResponse<Map<String, Object>> signupEvent(@PathVariable @Positive(message = "eventId必须为正数") Long eventId) {
-        return ApiResponse.success(skateEventService.signup(SecurityUtils.currentUser(), eventId));
+        return ApiResponse.success(skateEventService.signup(identity.current(), eventId));
     }
 
     @PostMapping("/events/{eventId}/cancel")
     public ApiResponse<Void> cancelEvent(@PathVariable @Positive(message = "eventId必须为正数") Long eventId) {
-        skateEventService.cancel(SecurityUtils.currentUser(), eventId);
+        skateEventService.cancel(identity.current(), eventId);
         return ApiResponse.success();
     }
 
     @PostMapping("/events/{eventId}/checkin")
     public ApiResponse<Map<String, Object>> checkinEvent(@PathVariable @Positive(message = "eventId必须为正数") Long eventId) {
-        return ApiResponse.success(skateEventService.checkin(SecurityUtils.currentUser(), eventId));
+        return ApiResponse.success(skateEventService.checkin(identity.current(), eventId));
     }
 
     @GetMapping("/equipments/categories")
@@ -128,32 +127,25 @@ public class SkateController {
                                                                    @RequestParam(required = false) @Size(max = 60) String priceRange,
                                                                    @RequestParam(required = false) @Size(max = 40) String suitableLevel,
                                                                    @RequestParam(required = false) @Size(max = 80) String keyword) {
-        CurrentUser user = optionalCurrentUser();
+        CurrentUser user = identity.optional();
         return ApiResponse.success(equipmentService.list(page, size, user == null ? null : user.id(), category, brand, priceRange, suitableLevel, keyword));
     }
 
     @GetMapping("/equipments/{equipmentId}")
     public ApiResponse<Map<String, Object>> equipmentDetail(@PathVariable @Positive(message = "equipmentId必须为正数") Long equipmentId) {
-        CurrentUser user = optionalCurrentUser();
+        CurrentUser user = identity.optional();
         return ApiResponse.success(equipmentService.detail(equipmentId, user == null ? null : user.id()));
     }
 
     @PostMapping("/equipments/{equipmentId}/favorite")
     public ApiResponse<Map<String, Object>> favoriteEquipment(@PathVariable @Positive(message = "equipmentId必须为正数") Long equipmentId) {
-        return ApiResponse.success(equipmentService.favorite(SecurityUtils.currentUser(), equipmentId));
+        return ApiResponse.success(equipmentService.favorite(identity.current(), equipmentId));
     }
 
     @DeleteMapping("/equipments/{equipmentId}/favorite")
     public ApiResponse<Void> unfavoriteEquipment(@PathVariable @Positive(message = "equipmentId必须为正数") Long equipmentId) {
-        equipmentService.unfavorite(SecurityUtils.currentUser(), equipmentId);
+        equipmentService.unfavorite(identity.current(), equipmentId);
         return ApiResponse.success();
     }
 
-    private CurrentUser optionalCurrentUser() {
-        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-        if (authentication != null && authentication.getPrincipal() instanceof CurrentUser currentUser) {
-            return currentUser;
-        }
-        return null;
-    }
 }

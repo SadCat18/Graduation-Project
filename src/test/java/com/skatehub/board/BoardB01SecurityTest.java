@@ -2,6 +2,7 @@ package com.skatehub.board;
 
 import com.skatehub.config.SecurityConfig;
 import com.skatehub.dao.*;
+import com.skatehub.service.MemberIdentityService;
 import com.skatehub.util.*;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -20,7 +21,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @WebMvcTest(controllers={BoardCalculationController.class,BoardPlanController.class,BoardAdminController.class})
-@Import({SecurityConfig.class,JwtAuthenticationFilter.class,BoardDatasetValidator.class,BoardErrorAdvice.class})
+@Import({SecurityConfig.class,JwtAuthenticationFilter.class,BoardDatasetValidator.class,BoardErrorAdvice.class,MemberIdentityService.class})
 class BoardB01SecurityTest {
     @Autowired MockMvc mvc;
     @Autowired BoardDatasetValidator json;
@@ -37,7 +38,7 @@ class BoardB01SecurityTest {
         for(String p:List.of("recommend","evaluate","replacements","compare","evaluate/extra"))mvc.perform(get("/api/skate/board-assistant/"+p)).andExpect(status().isUnauthorized());mvc.perform(post("/api/skate/board-assistant/evaluate/extra").contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isUnauthorized());
     }
     @Test void unauthenticatedSnapshotAndAdminRequestsAre401()throws Exception{for(String p:List.of("/api/user/board-plans","/api/user/board-plans/key","/api/admin/board-assistant/products"))mvc.perform(get(p)).andExpect(status().isUnauthorized());for(String p:List.of("/api/user/board-plans","/api/user/board-plans/key/copy","/api/admin/board-assistant/trial","/api/admin/board-assistant/quotes/q/activation"))mvc.perform(post(p).contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isUnauthorized());verifyNoInteractions(plans,admin);}
-    @Test void userCannotAdminAndAdminCannotImpersonateUserPrincipal()throws Exception{mvc.perform(post("/api/admin/board-assistant/trial").with(authentication(auth("USER"))).contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isForbidden());mvc.perform(post("/api/user/board-plans").with(authentication(auth("ADMIN"))).contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isForbidden());verifyNoInteractions(plans,admin);}
+    @Test void userCannotAdminAndMissingAdminLinkDoesNotImpersonateSameId()throws Exception{mvc.perform(post("/api/admin/board-assistant/trial").with(authentication(auth("USER"))).contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isForbidden());mvc.perform(post("/api/user/board-plans").with(authentication(auth("ADMIN"))).contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isForbidden());verifyNoInteractions(plans,admin);}
     @Test void snapshotSaveUsesPrincipalIdAndKeepsConflictData()throws Exception{when(plans.save(eq(101L),any())).thenReturn(json.object().put("errorCode","PRICE_CHANGED").set("evaluation",json.object().put("totalCents",1847)));mvc.perform(post("/api/user/board-plans").with(authentication(auth("USER"))).contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isOk()).andExpect(jsonPath("$.data.errorCode").value("PRICE_CHANGED")).andExpect(jsonPath("$.data.evaluation.totalCents").value(1847));verify(plans).save(eq(101L),any());}
     @Test void missingAndCrossUserSnapshotsExposeTheSame404()throws Exception{when(plans.detail(eq(101L),anyString())).thenThrow(new BoardRequestException(404,"方案不存在"));for(String key:List.of("absent","other-users-key"))mvc.perform(get("/api/user/board-plans/"+key).with(authentication(auth("USER")))).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value(404));}
     @Test void adminActorAndVersionConflictAreStructured()throws Exception{when(admin.patch(eq("quotes"),eq("q"),any(),eq(101L))).thenReturn(json.object().put("errorCode","VERSION_CONFLICT").put("currentVersion",2));mvc.perform(patch("/api/admin/board-assistant/quotes/q").with(authentication(auth("ADMIN"))).contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":1}")).andExpect(status().isOk()).andExpect(jsonPath("$.data.currentVersion").value(2));verify(admin).patch(eq("quotes"),eq("q"),any(),eq(101L));}

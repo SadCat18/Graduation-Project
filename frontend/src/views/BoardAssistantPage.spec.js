@@ -13,7 +13,7 @@ let wrapper
 const button=text=>wrapper.findAll('button').find(b=>b.text()===text)
 async function openPlan(){wrapper.findComponent(BoardDemandForm).vm.$emit('submit',demand);await flushPromises();await button('配件组装（1）').trigger('click');await button('查看方案 1').trigger('click')}
 describe('SYNTHETIC frontend assistant state (not real catalog acceptance)',()=>{
-  beforeEach(()=>{vi.resetAllMocks();localStorage.clear();sessionStorage.clear();api.recommend.mockResolvedValue(response);api.evaluate.mockResolvedValue(evaluation);wrapper=mount(BoardAssistantPage,{global:{stubs:{RouterLink:RouterLinkStub}}})})
+  beforeEach(()=>{vi.resetAllMocks();localStorage.clear();sessionStorage.clear();sessionStorage.setItem('skate-board-search-notice-v1','accepted');api.recommend.mockResolvedValue(response);api.evaluate.mockResolvedValue(evaluation);wrapper=mount(BoardAssistantPage,{global:{stubs:{RouterLink:RouterLinkStub}}})})
   afterEach(()=>wrapper.unmount())
   it('retains each category no-result explanation and requires login for save',async()=>{
     wrapper.findComponent(BoardDemandForm).vm.$emit('submit',demand);await flushPromises()
@@ -134,6 +134,32 @@ describe('SYNTHETIC frontend assistant state (not real catalog acceptance)',()=>
     expect(wrapper.get('[data-band=pending]').text()).toContain('完整总价未知')
     expect(wrapper.get('.gear-headline').text()).toContain('2 套完整报价')
     expect(plans.map(p=>p.totalCents)).toEqual([58000,32300,null])
+  })
+  it('does not present missing quotes as zero and keeps incompatible plans visibly marked',async()=>{
+    const plan = { ...evaluation, kind:'COMPLETE', totalCents:null, priceComplete:false, knownSubtotalCents:0,
+      validationState:'INSUFFICIENT_DATA', selection:{kind:'COMPLETE',variantKey:'UNKNOWN'},
+      items:[{category:'COMPLETE',label:'试验整板',lineTotalCents:null}] }
+    const incompatible = {...plan, validationState:'INCOMPATIBLE', selection:{kind:'COMPLETE',variantKey:'BAD'}}
+    api.recommend.mockResolvedValue({complete:{state:'READY',plans:[plan,incompatible]}})
+    wrapper.findComponent(BoardDemandForm).vm.$emit('submit',{...demand,budgetCents:60000})
+    await flushPromises()
+    const pending = wrapper.get('[data-band=pending] article')
+    expect(pending.text()).toContain('暂无可核报价')
+    expect(pending.text()).not.toContain('¥0.00')
+    expect(pending.text()).not.toContain('预算剩余')
+    expect(wrapper.get('[data-band=incompatible] article').text()).toContain('明确不兼容')
+  })
+  it('lets an authenticated administrator use the same explicit member save flow',async()=>{
+    localStorage.setItem('skate_token','admin');localStorage.setItem('skate_role','ADMIN')
+    api.save.mockResolvedValue({key:'OWN-SNAPSHOT',snapshotState:'VERIFIED'})
+    await openPlan()
+    await wrapper.get('form.board-item').trigger('submit')
+    await flushPromises()
+    expect(api.save).not.toHaveBeenCalled()
+    await button('确认保存当前结果').trigger('click')
+    await flushPromises()
+    expect(api.save).toHaveBeenCalledTimes(1)
+    expect(router.push).not.toHaveBeenCalled()
   })
   it('replaces eight choices with one focused review showing old, new and missing prices', async () => {
     await openPlan()

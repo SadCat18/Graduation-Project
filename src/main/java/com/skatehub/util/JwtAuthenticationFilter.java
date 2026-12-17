@@ -62,12 +62,14 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         }
         if ("USER".equalsIgnoreCase(currentUser.role())) {
             return userRepository.findById(currentUser.id())
-                    .map(user -> "0".equals(user.getStatus())
+                    .map(user -> user.getManagedAdminId() == null && "0".equals(user.getStatus())
                             && normalizeVersion(user.getTokenVersion()).equals(normalizeVersion(currentUser.tokenVersion())))
                     .orElse(false);
         }
         if ("ADMIN".equalsIgnoreCase(currentUser.role())) {
-            return adminRepository.existsById(currentUser.id());
+            return adminRepository.findById(currentUser.id())
+                    .map(admin -> normalizeVersion(admin.getTokenVersion()).equals(normalizeVersion(currentUser.tokenVersion())))
+                    .orElse(false);
         }
         return false;
     }

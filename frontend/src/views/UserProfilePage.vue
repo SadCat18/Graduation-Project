@@ -33,7 +33,7 @@
           </template>
           <template v-else>
             <button class="message-button" type="button" :disabled="actionLoading" @click="startConversation">私信</button>
-            <button v-if="!isAdmin" class="follow-button" type="button" :disabled="actionLoading" @click="toggleFollow">
+            <button class="follow-button" type="button" :disabled="actionLoading" @click="toggleFollow">
               {{ followStatus?.following ? (followStatus?.mutual ? '互相关注' : '已关注') : '关注' }}
             </button>
           </template>
@@ -144,7 +144,7 @@
       <Transition name="mobile-actions">
         <div v-if="showMobileActions && !isSelf" class="mobile-profile-actions" aria-label="用户快捷操作">
           <button class="message-button" type="button" :disabled="actionLoading" @click="startConversation">私信</button>
-          <button v-if="!isAdmin" class="follow-button" type="button" :disabled="actionLoading" @click="toggleFollow">
+          <button class="follow-button" type="button" :disabled="actionLoading" @click="toggleFollow">
             {{ followStatus?.following ? '已关注' : '关注' }}
           </button>
           <button class="more-button" type="button" aria-label="更多操作" @click="isMoreMenuOpen = !isMoreMenuOpen">
@@ -161,7 +161,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
 import { api } from '../api'
-import { getRole, getToken } from '../utils/auth'
+import { getToken } from '../utils/auth'
 import { localImageFallback } from '../utils/imageFallback'
 import { normalizeMediaUrl } from '../utils/url'
 import { postFromUser } from '../utils/communityNavigation.mjs'
@@ -189,8 +189,7 @@ let heroObserver = null
 
 const targetUserId = computed(() => Number(route.params.id))
 const isLoggedIn = computed(() => Boolean(getToken()))
-const isAdmin = computed(() => getRole() === 'ADMIN')
-const isSelf = computed(() => !isAdmin.value && Number(currentUser.value?.userId || 0) === targetUserId.value && targetUserId.value > 0)
+const isSelf = computed(() => Number(currentUser.value?.userId || 0) === targetUserId.value && targetUserId.value > 0)
 const sortedPosts = computed(() => {
   const list = [...posts.value]
   if (postOrder.value === 'popular') {
@@ -238,7 +237,7 @@ async function copyProfileLink() {
 
 async function loadCurrentUser() {
   currentUser.value = null
-  if (!isLoggedIn.value || isAdmin.value) return
+  if (!isLoggedIn.value) return
   try {
     currentUser.value = await api.profile()
   } catch (_) {
@@ -258,7 +257,7 @@ async function loadProfile() {
     if (!stillCurrent()) return
     profile.value = data || {}
     followStatus.value = null
-    if (isLoggedIn.value && !isAdmin.value && !isSelf.value) {
+    if (isLoggedIn.value && !isSelf.value) {
       const status = await api.followStatus(id).catch(() => null)
       if (stillCurrent()) followStatus.value = status
     }
@@ -286,7 +285,7 @@ async function loadPosts() {
 }
 
 async function toggleFollow() {
-  if (isAdmin.value || !requireLogin() || isSelf.value) return
+  if (!requireLogin() || isSelf.value) return
   actionLoading.value = true
   try {
     followStatus.value = followStatus.value?.following

@@ -13,7 +13,7 @@ vi.mock('../api/board',()=>({boardApi:m.api}))
 vi.mock('vue-router',()=>({useRouter:()=>m.router,onBeforeRouteLeave:vi.fn()}))
 let w
 const button=text=>w.findAll('button').find(b=>b.text()===text)
-beforeEach(()=>{vi.resetAllMocks();sessionStorage.clear();localStorage.clear()})
+beforeEach(()=>{vi.resetAllMocks();sessionStorage.clear();sessionStorage.setItem('skate-board-search-notice-v1','accepted');localStorage.clear()})
 afterEach(()=>w?.unmount())
 it('F02 errors clear only on own field edits and revalidate',async()=>{
  w=mount(Demand);const inputs=w.findAll('input');await inputs[0].setValue('0');await inputs[1].setValue('101');await w.find('form').trigger('submit');expect(w.find('#budget-error').text()).toContain('元');expect(w.find('#shoe-error').exists()).toBe(true)

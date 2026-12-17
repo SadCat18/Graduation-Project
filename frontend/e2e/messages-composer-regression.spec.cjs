@@ -357,10 +357,10 @@ for (const width of [1440, 390]) test(`admin and user sharing ID 7 exchange priv
       if (!admin) return route.fulfill({ status: 403 })
       data = { adminId: 7, account: 'private_admin', realName: '管理员私有姓名', avatar: adminAvatar }
     }
-    if (path === '/api/user/profile' || path === '/api/users/7/follow-status') {
-      if (admin) return route.fulfill({ status: 403 })
-      data = { userId: 7, avatar: userAvatar }
-    }
+    if (path === '/api/user/profile') data = admin
+      ? { userId: 61, username: '管理员的公开滑手身份', avatar: null }
+      : { userId: 7, avatar: userAvatar }
+    if (path === '/api/users/7/follow-status') data = { following: false, mutual: false }
     if (path === '/api/public/users/7') data = { userId: 7, username: '滑手七' }
     if (path === '/api/public/users/7/posts') {
       data = { list: Array.from({ length: 15 }, (_, i) => ({ postId: i + 1, title: '动态 ' + i })) }
@@ -458,8 +458,8 @@ for (const width of [1440, 390]) test(`admin and user sharing ID 7 exchange priv
   await page.screenshot({ path: info.outputPath('admin-chat.png') })
   expect(paths).toContain('ADMIN/api/admin/profile')
   expect(paths).not.toContain('USER/api/admin/profile')
-  expect(paths).not.toContain('ADMIN/api/user/profile')
-  expect(paths).not.toContain('ADMIN/api/users/7/follow-status')
+  expect(paths).toContain('ADMIN/api/user/profile')
+  expect(paths).toContain('ADMIN/api/users/7/follow-status')
   expect(await page.evaluate(() => localStorage.getItem('skate_token'))).toBe('ADMIN-fixture')
 })
 

@@ -7,7 +7,7 @@ import AppIcon from '../components/AppIcon.vue'
 import GrowthCenterPanel from '../components/growth/GrowthCenterPanel.vue'
 import { api } from '../api'
 import { ACTIVITY_STATUS, ACTIVITY_STATUS_LABEL, SIGN_STATUS_LABEL, normalizeActivityStatus } from '../constants/activity'
-import { getRole, getToken, getAuthChangedEventName } from '../utils/auth'
+import { clearAuth, getRole, getToken, getAuthChangedEventName } from '../utils/auth'
 import { prepareAppleAvatar } from '../utils/avatarFile'
 import { normalizeMediaUrl } from '../utils/url'
 import { postFromProfile } from '../utils/communityNavigation.mjs'
@@ -60,6 +60,7 @@ function checkOwner() {
   if (getToken()) router.replace('/')
 }
 const route = useRoute()
+const adminAccount = route.path === '/admin/account' && role === 'ADMIN'
 const router = useRouter()
 const PROFILE_TAB_KEYS = new Set(profileTabs.map(([key]) => key))
 const CONTENT_TAB_KEYS = new Set(['posts', 'collections', 'watchLater', 'activities', 'equipment'])
@@ -216,7 +217,7 @@ function applyAdminProfile(data) {
 }
 
 async function loadAdminProfile() {
-  if (!currentOwner() || role !== 'ADMIN') return
+  if (!currentOwner() || !adminAccount) return
   overviewLoading.value = true
   adminError.value = ''
   try {
@@ -323,7 +324,7 @@ async function saveProfile() {
     return
   }
   const original = savedProfile.value
-  const admin = role === 'ADMIN'
+  const admin = adminAccount
   const payload = admin ? {
     realName: adminName.value.trim() || null,
     phone: phone || null,
@@ -357,18 +358,25 @@ async function saveProfile() {
 }
 
 async function savePassword() {
+  if (!currentOwner() || savingPassword.value) return
   if (!passwordForm.oldPassword || !passwordForm.newPassword) {
     alert('请填写旧密码和新密码')
     return
   }
   savingPassword.value = true
   try {
-    await api.updatePassword(passwordForm)
+    if (adminAccount) await api.updateAdminPassword({ ...passwordForm })
+    else await api.updatePassword({ ...passwordForm })
+    if (!currentOwner()) return
     passwordForm.oldPassword = ''
     passwordForm.newPassword = ''
-    alert('密码已更新')
+    if (adminAccount) {
+      clearAuth()
+      alert('密码已更新，请重新登录。')
+      await router.replace({ path: '/login', query: { returnTo: '/admin/account' } })
+    } else alert('密码已更新')
   } catch (e) {
-    alert(e?.message || '密码更新失败，请稍后重试')
+    if (currentOwner()) alert(e?.message || '密码更新失败，请稍后重试')
   } finally {
     savingPassword.value = false
   }
@@ -455,7 +463,7 @@ async function saveAvatar() {
   try {
     const avatar = uploadedAvatar || await api.uploadPostImage(selectedAvatarFile.value)
     if (!currentOwner()) return
-    const admin = role === 'ADMIN'
+    const admin = adminAccount
     if (typeof avatar !== 'string' || !avatar.trim() ||
         (admin && !/^\/upload\/images\/\d{8}\/[a-f0-9]{32}\.(jpg|jpeg|png|gif|webp|bmp)$/.test(avatar))) {
       throw new Error('头像上传失败，请重试')
@@ -781,7 +789,7 @@ async function openNotification(item) {
 onMounted(async () => {
   window.addEventListener('storage', checkOwner)
   window.addEventListener(getAuthChangedEventName(), checkOwner)
-  if (role === 'ADMIN') {
+  if (adminAccount) {
     await loadAdminProfile()
   } else {
     await loadProfileOverview()
@@ -803,8 +811,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div :class="role === 'ADMIN' ? 'admin-profile card' : 'page-grid profile-page'">
-    <section v-if="role !== 'ADMIN'" class="profile-workbench" aria-label="个人中心">
+  <div :class="adminAccount ? 'admin-profile card' : 'page-grid profile-page'">
+    <section v-if="!adminAccount" class="profile-workbench" aria-label="个人中心">
       <header class="card identity-card">
         <input ref="avatarFileInputRef" class="hidden-file-input" type="file" accept="image/*" @change="onSelectAvatar" />
         <button class="identity-avatar" type="button" aria-label="更换头像" :disabled="savingProfile || processingAvatar || !savedProfile"
@@ -1272,11 +1280,12 @@ onBeforeUnmount(() => {
 
         <div class="card">
           <div class="section-head"><h3>修改密码</h3></div>
-          <div class="form-grid">
+          <RouterLink v-if="role === 'ADMIN'" class="profile-quiet-link" to="/admin/account">管理账户设置</RouterLink>
+          <div v-if="role !== 'ADMIN'" class="form-grid">
             <label class="profile-field">旧密码<input v-model="passwordForm.oldPassword" type="password" autocomplete="current-password" placeholder="旧密码" /></label>
             <label class="profile-field">新密码<input v-model="passwordForm.newPassword" type="password" autocomplete="new-password" placeholder="新密码" /></label>
           </div>
-          <button :disabled="savingPassword" @click="savePassword">
+          <button v-if="role !== 'ADMIN'" :disabled="savingPassword" @click="savePassword">
             {{ savingPassword ? '更新中...' : '更新密码' }}
           </button>
         </div>
@@ -1309,7 +1318,18 @@ onBeforeUnmount(() => {
       </div>
       <button type="submit" class="btn-primary" :disabled="savingProfile || processingAvatar">{{ savingProfile ? '保存中…' : '保存资料' }}</button>
     </form>
+    <details v-if="!overviewLoading && !adminError" class="admin-password-settings">
+      <summary>修改管理账号密码</summary>
+      <form @submit.prevent="savePassword">
+        <div class="admin-fields">
+          <label>旧密码<input v-model="passwordForm.oldPassword" type="password" autocomplete="current-password" required /></label>
+          <label>新密码<input v-model="passwordForm.newPassword" type="password" autocomplete="new-password" minlength="12" maxlength="32" required /></label>
+        </div>
+        <button type="submit" class="btn-soft" :disabled="savingPassword">{{ savingPassword ? '更新中…' : '更新密码' }}</button>
+      </form>
+    </details>
     <nav aria-label="快捷入口">
+      <RouterLink to="/profile"><AppIcon name="user" :size="18" />个人中心</RouterLink>
       <RouterLink to="/messages"><AppIcon name="message" :size="18" />私信</RouterLink>
       <RouterLink to="/admin"><AppIcon name="admin" :size="18" />后台管理</RouterLink>
     </nav>
@@ -1379,6 +1399,7 @@ onBeforeUnmount(() => {
 .admin-fields label { display: grid; gap: 8px; font-weight: 600; }
 .admin-fields input { width: 100%; min-width: 0; min-height: 44px; font-size: 16px; }
 .admin-profile form > button { margin-top: 20px; min-height: 44px; }
+.admin-password-settings summary { cursor: pointer; padding: 12px 0; font-weight: 650; }
 .admin-profile nav { border-top: 1px solid var(--line); padding-top: 18px; }
 .admin-profile nav a {
   justify-content: center;

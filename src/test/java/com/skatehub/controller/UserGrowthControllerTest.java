@@ -14,6 +14,7 @@ import com.skatehub.pojo.growth.LevelRoadmapResponse;
 import com.skatehub.service.BadgeService;
 import com.skatehub.service.CheckinService;
 import com.skatehub.service.LeaderboardService;
+import com.skatehub.service.MemberIdentityService;
 import com.skatehub.service.PlaceReviewService;
 import com.skatehub.service.RecommendationService;
 import com.skatehub.service.ReportService;
@@ -48,7 +49,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(UserController.class)
-@Import({SecurityConfig.class, JwtAuthenticationFilter.class})
+@Import({SecurityConfig.class, JwtAuthenticationFilter.class, MemberIdentityService.class})
 class UserGrowthControllerTest {
 
     private static final Long USER_ID = 73L;
@@ -134,7 +135,7 @@ class UserGrowthControllerTest {
     }
 
     @Test
-    void adminCheckinIsForbidden() throws Exception {
+    void nonexistentAdminCheckinIsForbidden() throws Exception {
         mockMvc.perform(post("/api/user/checkin").with(adminUser()))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value(403));
@@ -143,7 +144,7 @@ class UserGrowthControllerTest {
     }
 
     @Test
-    void adminCheckinStatusIsForbidden() throws Exception {
+    void nonexistentAdminCheckinStatusIsForbidden() throws Exception {
         mockMvc.perform(get("/api/user/checkin/status").with(adminUser()))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value(403));
@@ -152,7 +153,7 @@ class UserGrowthControllerTest {
     }
 
     @Test
-    void adminCheckinCalendarIsForbidden() throws Exception {
+    void nonexistentAdminCheckinCalendarIsForbidden() throws Exception {
         mockMvc.perform(get("/api/user/checkin/calendar")
                         .param("month", "2026-06")
                         .with(adminUser()))
@@ -163,7 +164,7 @@ class UserGrowthControllerTest {
     }
 
     @Test
-    void adminLeaderboardIsForbidden() throws Exception {
+    void nonexistentAdminLeaderboardIsForbidden() throws Exception {
         mockMvc.perform(get("/api/user/leaderboard")
                         .param("type", "total")
                         .with(adminUser()))
@@ -174,7 +175,7 @@ class UserGrowthControllerTest {
     }
 
     @Test
-    void adminBadgesAreForbidden() throws Exception {
+    void nonexistentAdminBadgesAreForbidden() throws Exception {
         mockMvc.perform(get("/api/user/badges").with(adminUser()))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value(403));
@@ -183,7 +184,7 @@ class UserGrowthControllerTest {
     }
 
     @Test
-    void adminLevelRoadmapIsForbidden() throws Exception {
+    void nonexistentAdminLevelRoadmapIsForbidden() throws Exception {
         mockMvc.perform(get("/api/user/level-roadmap").with(adminUser()))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value(403));

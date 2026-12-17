@@ -21,6 +21,7 @@ import com.skatehub.service.ai.AiGatewayService;
 import com.skatehub.service.ai.AiSceneService;
 import com.skatehub.util.ApiResponse;
 import com.skatehub.util.BizException;
+import com.skatehub.service.MemberIdentityService;
 import com.skatehub.util.SecurityUtils;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Pattern;
@@ -45,6 +46,7 @@ import java.util.Map;
 @RequiredArgsConstructor
 @Validated
 public class AiController {
+    private final MemberIdentityService identity;
 
     private final AiActivityAssistantService aiActivityAssistantService;
     private final AiCoachAssistantService aiCoachAssistantService;
@@ -56,7 +58,7 @@ public class AiController {
     @PostMapping("/activity-description")
     public ApiResponse<AiActivityDescriptionResponse> activityDescription(
             @Valid @RequestBody AiActivityDescriptionRequest request) {
-        aiGatewayService.checkRateLimit(SecurityUtils.currentUser());
+        aiGatewayService.checkRateLimit(identity.current());
         return ApiResponse.success(aiActivityAssistantService.generateDescription(request));
     }
 
@@ -69,32 +71,32 @@ public class AiController {
 
     @PostMapping("/post-polish")
     public ApiResponse<AiPostPolishResponse> postPolish(@Valid @RequestBody AiPostPolishRequest request) {
-        aiGatewayService.checkRateLimit(SecurityUtils.currentUser());
+        aiGatewayService.checkRateLimit(identity.current());
         return ApiResponse.success(aiPostAssistantService.polish(request));
     }
 
     @PostMapping("/coach/chat")
     public ApiResponse<AiCoachChatResponse> coachChat(@Valid @RequestBody AiCoachChatRequest request) {
-        var currentUser = SecurityUtils.currentUser();
+        var currentUser = identity.current();
         aiGatewayService.checkRateLimit(currentUser);
         return ApiResponse.success(aiCoachAssistantService.chat(currentUser, request));
     }
 
     @GetMapping("/coach/sessions")
     public ApiResponse<List<AiCoachSessionItemResponse>> coachSessions() {
-        return ApiResponse.success(aiCoachAssistantService.listSessions(SecurityUtils.currentUser()));
+        return ApiResponse.success(aiCoachAssistantService.listSessions(identity.current()));
     }
 
     @DeleteMapping("/coach/sessions/{id}")
     public ApiResponse<Void> coachDeleteSession(@PathVariable("id") @Size(max = 100) @Pattern(regexp = "^[A-Za-z0-9_\\-]+$", message = "sessionId格式不合法") String sessionId) {
-        aiCoachAssistantService.deleteSession(SecurityUtils.currentUser(), sessionId);
+        aiCoachAssistantService.deleteSession(identity.current(), sessionId);
         return ApiResponse.success();
     }
 
 
     @GetMapping("/coach/sessions/{id}/messages")
     public ApiResponse<AiCoachSessionMessagesResponse> coachSessionMessages(@PathVariable("id") @Size(max = 100) @Pattern(regexp = "^[A-Za-z0-9_\\-]+$", message = "sessionId格式不合法") String sessionId) {
-        return ApiResponse.success(aiCoachAssistantService.getSessionMessages(SecurityUtils.currentUser(), sessionId));
+        return ApiResponse.success(aiCoachAssistantService.getSessionMessages(identity.current(), sessionId));
     }
 
     @GetMapping("/coach/related-content")

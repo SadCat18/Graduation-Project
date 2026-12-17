@@ -48,6 +48,7 @@ test('T07 real browser auth continuation, comparison, replacement, admin gates, 
   const recommendResponsePromise = page.waitForResponse((response) =>
     matches(response, '/api/skate/board-assistant/recommend', 'POST'))
   await page.getByLabel('人民币预算（元）').press('Enter')
+  await page.getByRole('dialog', { name: '温馨提示' }).getByRole('button', { name: '继续查找' }).click()
   const recommendation = await (await recommendResponsePromise).json()
   expect(recommendation.code).toBe(200)
   expect(recommendation.data.complete.plans.length).toBeGreaterThan(0)

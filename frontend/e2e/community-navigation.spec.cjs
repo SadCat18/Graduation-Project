@@ -51,7 +51,7 @@ test('detail and explicit back preserve the desktop list filters and page', asyn
 })
 
 for (const role of ['ADMIN', 'USER']) {
-  test(role + ' can read a post without losing the session to a restricted member request', async ({ page }) => {
+  test(role + ' can keep reading a post if personal data returns 403', async ({ page }) => {
     await setup(page)
     const personal = []
     await page.addInitScript(role => {
@@ -71,7 +71,7 @@ for (const role of ['ADMIN', 'USER']) {
     await expect(page.getByRole('heading', { name: oldPost.title, exact: true })).toBeVisible()
     await expect(page).toHaveURL(/\/community\/post\/10\?/)
     expect(await page.evaluate(() => localStorage.getItem('skate_token'))).toBe('LOCAL_TEST_ONLY')
-    expect(personal.sort()).toEqual(role === 'ADMIN' ? [] : [
+    await expect.poll(() => [...personal].sort()).toEqual([
       '/api/user/my-content', '/api/user/my-content', '/api/user/profile', '/api/user/profile'
     ])
   })

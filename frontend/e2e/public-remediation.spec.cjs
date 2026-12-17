@@ -78,7 +78,7 @@ test('F02/F08/F09/D01 real DOM fields, zero/precision comparison and null-price 
  })
  await page.goto('/board-assistant');const budget=page.getByPlaceholder('例如 600.00')
  await budget.fill('0');await page.getByRole('button',{name:'查找方案',exact:true}).click();await expect(page.locator('#budget-error')).toContainText('元');await budget.fill('600');await expect(page.locator('#budget-error')).toHaveCount(0)
- await page.getByRole('button',{name:'查找方案',exact:true}).click();await page.getByRole('tab',{name:'配件组装（3）'}).click();await expect(page.locator('[data-section="reference"]')).toHaveCount(0);await expect(page.locator('[data-section="pending"]')).toContainText('已知部分至少超预算186.20元');await expect(page.locator('[data-section="pending"]')).toContainText('完整总价未知')
+ await page.getByRole('button',{name:'查找方案',exact:true}).click();await page.getByRole('dialog',{name:'温馨提示'}).getByRole('button',{name:'继续查找'}).click();await page.getByRole('tab',{name:'配件组装（3）'}).click();await expect(page.locator('[data-section="reference"]')).toHaveCount(0);await expect(page.locator('[data-section="pending"]')).toContainText('已知部分至少超预算186.20元');await expect(page.locator('[data-section="pending"]')).toContainText('完整总价未知')
  await page.getByRole('button',{name:'加入对比',exact:true}).first().click();await page.getByRole('button',{name:'重新计算并对比'}).click();await expect(page.locator('table')).toContainText('厚度（mm） 3.175');await expect(page.locator('table')).toContainText('厚度（mm） 0');expect(errors).toEqual([])
 })
 test('F03/F06/UX02 coverage, business-code category failure retry and truthful source link',async({page})=>{
@@ -157,28 +157,27 @@ test('own profile links open settings, growth and the selected public post', asy
   expect(errors).toEqual([])
 })
 
-test('admin can switch between personal, messages and admin pages without user-only requests', async ({ page }) => {
-  const forbidden = []
-  const errors = await setup(page, async ({ pathname }, request, route) => {
-    if (pathname.startsWith('/api/user/')) {
-      forbidden.push(pathname)
-      await route.fulfill({ status: 403, json: { code: 403 } })
-      return true
-    }
+test('admin uses the member profile and messages while keeping management account settings distinct', async ({ page }) => {
+  const requests = []
+  const errors = await setup(page, async ({ pathname }) => {
+    requests.push(pathname)
+    if (pathname === '/api/user/profile') return { userId: 61, username: 'rider-six-one' }
+    if (pathname === '/api/user/dashboard') return {}
     if (pathname === '/api/admin/profile') return { adminId: 7, account: 'admin-seven' }
     if (pathname === '/api/admin/activities' || pathname === '/api/messages/conversations') return { list: [], total: 0 }
     if (pathname === '/api/admin/stats' || pathname === '/api/admin/analytics') return {}
   })
   await page.addInitScript(() => {
-    if (sessionStorage.getItem('initialized')) return
-    sessionStorage.setItem('initialized', 'yes')
     localStorage.setItem('skate_token', 'synthetic-admin')
     localStorage.setItem('skate_role', 'ADMIN')
   })
   await page.goto('/profile')
-  const account = page.getByRole('heading', { name: 'admin-seven' })
-  await expect(account).toBeVisible()
-  await page.getByRole('navigation', { name: '快捷入口' }).getByRole('link', { name: '私信' }).click()
+  const rider = page.getByRole('heading', { name: 'rider-six-one' })
+  await expect(rider).toBeVisible()
+  await expect(page.getByRole('link', { name: '查看公开主页' })).toHaveAttribute('href', '/users/61')
+  expect(requests).toContain('/api/user/profile')
+  expect(requests).not.toContain('/api/admin/profile')
+  await page.goto('/messages')
   await expect(page.locator('.conversation-list')).toBeVisible()
   const accountMenu = page.getByRole('button', { name: '账户选项', exact: true })
   await accountMenu.press('Enter')
@@ -186,9 +185,10 @@ test('admin can switch between personal, messages and admin pages without user-o
   await page.locator('#account-menu').getByRole('link', { name: '后台管理', exact: true }).click()
   await expect(page).toHaveURL(/\/admin$/)
   await expect(page.getByRole('region', { name: '核心运营指标' })).toBeVisible()
-  await page.getByRole('link', { name: '个人中心', exact: true }).click()
-  await expect(account).toBeVisible()
-  expect(forbidden).toEqual([])
+  await page.getByRole('link', { name: '管理账户设置' }).click()
+  await expect(page.getByRole('heading', { name: 'admin-seven' })).toBeVisible()
+  await page.getByRole('navigation', { name: '快捷入口' }).getByRole('link', { name: '个人中心' }).click()
+  await expect(rider).toBeVisible()
   expect(await page.evaluate(() => localStorage.getItem('skate_token'))).toBe('synthetic-admin')
   expect(errors).toEqual([])
 })
@@ -207,7 +207,7 @@ test('protected budgets 323/322.99/100, type filter and reset comparison on fres
   }
   if(u.pathname.endsWith('/board-assistant/compare'))return {evaluations:[clone(recorded.ACTION.response.complete.plans[1])]}
  })
- await page.setViewportSize({width:390,height:844});await page.goto('/board-assistant');await page.getByPlaceholder('例如 600.00').fill('323');await page.locator('summary').filter({hasText:'补充信息（选填）'}).click();await page.getByPlaceholder('仅记录，不参与排序').fill('42');await page.getByRole('button',{name:'查找方案',exact:true}).click();await expect(page.getByText('参考估价 ¥323.00',{exact:true})).toBeVisible()
+ await page.setViewportSize({width:390,height:844});await page.goto('/board-assistant');await page.getByPlaceholder('例如 600.00').fill('323');await page.locator('summary').filter({hasText:'补充信息（选填）'}).click();await page.getByPlaceholder('仅记录，不参与排序').fill('42');await page.getByRole('button',{name:'查找方案',exact:true}).click();await page.getByRole('dialog',{name:'温馨提示'}).getByRole('button',{name:'继续查找'}).click();await expect(page.getByText('参考估价 ¥323.00',{exact:true})).toBeVisible()
  await page.getByRole('button',{name:'加入对比',exact:true}).first().click();await page.getByRole('button',{name:'重新计算并对比'}).click();await expect(page.locator('table')).toBeVisible()
  await page.getByPlaceholder('例如 600.00').fill('322.99');await page.getByRole('button',{name:'查找方案',exact:true}).click();await expect(page.getByText('参考预算差额 ¥0.01',{exact:true})).toBeVisible();await expect(page.locator('table')).toHaveCount(0)
  await page.getByPlaceholder('例如 600.00').fill('100');await page.getByRole('button',{name:'查找方案',exact:true}).click();await expect(page.getByText('参考预算差额 ¥223.00',{exact:true})).toBeVisible();await page.getByLabel('推荐类型').selectOption('ASSEMBLY');await page.getByRole('button',{name:'查找方案',exact:true}).click();await expect(page.getByRole('tab',{name:'配件组装（3）'})).toHaveAttribute('aria-selected','true')

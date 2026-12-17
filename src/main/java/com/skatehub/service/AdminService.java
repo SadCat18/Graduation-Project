@@ -3,6 +3,7 @@ package com.skatehub.service;
 import com.skatehub.dao.*;
 import com.skatehub.pojo.*;
 import com.skatehub.pojo.admin.AdminCommentContextResponse;
+import com.skatehub.pojo.admin.AdminPasswordUpdateRequest;
 import com.skatehub.pojo.admin.AdminProfile;
 import com.skatehub.pojo.admin.AdminProfileUpdateRequest;
 import com.skatehub.pojo.admin.AdminCommentResponse;
@@ -21,12 +22,14 @@ import com.skatehub.util.ActivityReviewStatus;
 import com.skatehub.util.ActivityStatus;
 import com.skatehub.util.NewsStatus;
 import com.skatehub.util.PageResult;
+import com.skatehub.util.PasswordPolicy;
 import com.skatehub.util.PlaceVerificationStatus;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -43,6 +46,7 @@ import java.util.LinkedHashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -74,6 +78,8 @@ public class AdminService {
     private final CommunityBulletinRepository communityBulletinRepository;
     private final ReportRecordRepository reportRecordRepository;
     private final ProductAnalyticsService productAnalyticsService;
+    private final PasswordEncoder passwordEncoder;
+    private final PasswordPolicy passwordPolicy;
 
     private Admin currentAdmin(CurrentUser current) {
         if (!"ADMIN".equals(current.role())) throw new AccessDeniedException("仅管理员可访问");
@@ -93,8 +99,22 @@ public class AdminService {
         return AdminProfile.from(admin);
     }
 
+    @Transactional
+    public void updatePassword(CurrentUser current, AdminPasswordUpdateRequest request) {
+        if (!"ADMIN".equals(current.role())) throw new AccessDeniedException("仅管理员可访问");
+        Admin admin = adminRepository.findByIdForUpdate(current.id()).orElseThrow(() -> new BizException("管理员不存在"));
+        int version = admin.getTokenVersion() == null ? 0 : admin.getTokenVersion();
+        if (!Objects.equals(current.tokenVersion(), version)
+                || !passwordEncoder.matches(request.oldPassword(), admin.getPassword())) {
+            throw new BizException("旧密码或登录状态不正确");
+        }
+        passwordPolicy.validateAdminPassword(request.newPassword(), admin.getPhone());
+        admin.setPassword(passwordEncoder.encode(request.newPassword()));
+        admin.setTokenVersion(version + 1);
+    }
+
     public PageResult<User> listUsers(Integer page, Integer size) {
-        Page<User> result = userRepository.findAll(PageRequest.of(normalizePage(page), normalizeSize(size)));
+        Page<User> result = userRepository.findByManagedAdminIdIsNull(PageRequest.of(normalizePage(page), normalizeSize(size)));
         return new PageResult<>(result.getTotalElements(), result.getContent());
     }
 
@@ -433,7 +453,7 @@ public class AdminService {
 
     public Map<String, Object> stats() {
         Map<String, Object> result = new HashMap<>();
-        result.put("userTotal", userRepository.count());
+        result.put("userTotal", userRepository.countByManagedAdminIdIsNull());
         result.put("postTotal", postRepository.count());
         result.put("commentTotal", commentRepository.count());
         result.put("activityTotal", activityRepository.count());
@@ -524,7 +544,7 @@ public class AdminService {
             LocalDateTime end = date.atTime(LocalTime.MAX);
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("date", date.toString());
-            row.put("newUsers", userRepository.countByCreateTimeBetween(start, end));
+            row.put("newUsers", userRepository.countByManagedAdminIdIsNullAndCreateTimeBetween(start, end));
             row.put("newPosts", postRepository.countByCreateTimeBetween(start, end));
             row.put("newActivities", activityRepository.countByCreateTimeBetween(start, end));
             row.put("newSigns", activitySignRepository.countBySignTimeBetween(start, end));
