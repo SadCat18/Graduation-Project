@@ -23,6 +23,8 @@ const appSearch = ref(null)
 const accountMenu = ref(null)
 const accountButton = ref(null)
 const accountOpen = ref(false)
+const scrolled = ref(false)
+function updateHeader() { scrolled.value = window.scrollY > 4 }
 const openSearch = run => appSearch.value.open(run)
 provide('searchKeyword', ref(''))
 provide('openSearch', openSearch)
@@ -119,6 +121,8 @@ function stopUnreadPolling() {
 
 onMounted(() => {
   syncAuthState()
+  updateHeader()
+  window.addEventListener('scroll', updateHeader, { passive: true })
   installToastAlertBridge()
   document.addEventListener('pointerdown', closeAccount)
   window.addEventListener('storage', handleAuthChange)
@@ -133,6 +137,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('storage', syncColorMode)
   window.removeEventListener(getAuthChangedEventName(), handleAuthChange)
   stopUnreadPolling()
+  window.removeEventListener('scroll', updateHeader)
   document.removeEventListener('pointerdown', closeAccount)
   restoreToastAlertBridge()
 })
@@ -145,7 +150,7 @@ watch(() => route.path, () => {
 
 <template>
   <div class="app-shell street-shell" :data-color-mode="colorMode" :data-solid="solidMode ? 'on' : 'off'">
-    <header class="topbar" :class="{ 'auth-topbar': isAuthPage, 'compact-account-topbar': hasToken && !isAuthPage }">
+    <header class="topbar" :class="{ scrolled, 'auth-topbar': isAuthPage, 'compact-account-topbar': hasToken && !isAuthPage }">
       <RouterLink to="/" custom v-slot="{ href }">
         <a class="brand lg-glass" :href="href" aria-label="滑板知识网站首页" @click="goHome">
           <svg aria-hidden="true" class="brand-icon" viewBox="0 0 24 24" fill="currentColor">
@@ -290,18 +295,28 @@ watch(() => route.path, () => {
 
 .topbar {
   position: sticky;
-  top: 12px;
+  top: 0;
   z-index: 30;
-  width: var(--lg-width);
-  margin: 12px auto 23px;
+  width: 100%;
+  padding: max(12px, env(safe-area-inset-top)) calc((100% - var(--lg-width)) / 2) 10px;
+  margin: 0 auto 13px;
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
   gap: 12px;
   pointer-events: none;
 }
-/* Keep the existing dashboard’s first KPI row above the fold. */
-.app-shell:not(.street-shell) .topbar { margin-bottom: 7px; }
+/* Preserve the three floating controls at rest. While scrolling, keep page
+   headings from showing through the gaps or above the floating islands. */
+.topbar.scrolled {
+  pointer-events: auto;
+  background: var(--lg-bg);
+  box-shadow: 0 1px 0 var(--lg-border);
+}
+.topbar.scrolled > :is(.brand, .nav-right, .site-navigation) { box-shadow: none; }
+.main-container :deep(:where(h1, h2, h3, section[id], [id][tabindex="-1"])) {
+  scroll-margin-top: calc(98px + env(safe-area-inset-top));
+}
 .topbar > * { pointer-events: auto; }
 .brand, .nav-right {
   display: inline-flex;
@@ -328,6 +343,7 @@ watch(() => route.path, () => {
   color: #d8ed9c;
   padding: 9px;
 }
+[data-color-mode="dark"] .brand-icon { background: var(--lg-primary); color: var(--lg-on-primary); }
 .nav-right { justify-self: end; grid-column: -2; }
 .icon-action, .auth-btn, .account-menu :is(a,button) {
   display: inline-flex;
@@ -348,6 +364,10 @@ watch(() => route.path, () => {
 .topbar button::before { display: none; }
 .nav-right :is(button, a):is(:hover, [aria-expanded="true"], [aria-current="page"]),
 .transparency-switch[aria-pressed="true"] { background: var(--lg-tone); color: var(--lg-text); }
+[data-color-mode="dark"] .nav-right .auth-btn-primary:hover {
+  background: var(--lg-primary-hover);
+  color: var(--lg-on-primary);
+}
 .topbar :focus-visible { outline: 3px solid var(--lg-focus); outline-offset: 1px; }
 .inbox, .account { position: relative; }
 .inbox span {
@@ -405,6 +425,13 @@ watch(() => route.path, () => {
 .main-container { flex: 1; }
 .main-container-wide { max-width: 1680px; width: 100%; }
 .main-container-messages { max-width: none; padding: 0; }
+@media (min-width: 981px) and (max-width: 1240px) {
+  .topbar:not(.auth-topbar) { grid-template-columns: auto minmax(0, 1fr) auto; }
+}
+@media (min-width: 981px) and (max-width: 1119px) {
+  .topbar:not(.auth-topbar) .brand-name { display: none; }
+  .topbar:not(.auth-topbar) .brand { padding: 4px; }
+}
 @media (max-width: 980px) {
   .topbar { grid-template-columns: auto 1fr; gap: 8px; }
   .app-shell:not(:has(.auth-topbar)) .site-footer { padding: 14px 14px calc(86px + env(safe-area-inset-bottom)); }
@@ -412,7 +439,7 @@ watch(() => route.path, () => {
   .footer-divider { display: none; }
 }
 @media (max-width: 755px) {
-  .topbar { margin-top: 8px; margin-bottom: 12px; top: 8px; }
+  .topbar { padding-block: max(8px, env(safe-area-inset-top)) 8px; margin-bottom: 4px; }
   .topbar .brand, .topbar .nav-right { box-shadow: none; }
   .topbar .brand { gap: 5px; padding: 0 2px 0 0; min-height: 44px; background: none; border: 0; backdrop-filter: none; -webkit-backdrop-filter: none; }
   .topbar .brand-icon { width: 32px; height: 32px; }
@@ -431,7 +458,7 @@ watch(() => route.path, () => {
 }
 @media (max-width: 365px) {
   .icon-action { min-width: 44px; }
-  .topbar { width: calc(100% - 16px); gap: 4px; }
+  .topbar { padding-inline: 8px; gap: 4px; }
   .topbar .brand-name { font-size: 16px; }
 }
 </style>

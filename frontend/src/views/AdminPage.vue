@@ -11,6 +11,7 @@ import './admin/admin-palette.css'
 
 const AdminReviewPanel = defineAsyncComponent(() => import('./admin/AdminReviewPanel.vue'))
 const BoardAssistantPanel = defineAsyncComponent(() => import('./admin/BoardAssistantPanel.vue'))
+const GearUpdatesPanel = defineAsyncComponent(() => import('./admin/GearUpdatesPanel.vue'))
 const AdminDashboard = defineAsyncComponent(() => import('./admin/dashboard/AdminDashboard.vue'))
 const AdminTrendChart = defineAsyncComponent(() => import('./admin/dashboard/AdminTrendChart.vue'))
 const AdminFunnelChart = defineAsyncComponent(() => import('./admin/dashboard/AdminFunnelChart.vue'))
@@ -299,7 +300,8 @@ const navGroups = [
     hint: '公告、资讯和首页展示',
     items: [
       { key: 'content', label: '发布管理', icon: 'content', desc: '公告、资讯、场地、轮播和视频' },
-      { key: 'boardAssistant', label: '选板数据维护', icon: 'skateboard', desc: '产品、规格、报价、搭配规则与模板' }
+      { key: 'gearUpdates', label: '装备更新', icon: 'skateboard', desc: '核对来源、规格及价格变更' },
+      { key: 'boardAssistant', label: '选板数据维护', icon: 'skateboard', desc: '配套规则、模板和选板目录专业设置' }
     ]
   }
 ]
@@ -2424,7 +2426,7 @@ onBeforeUnmount(() => {
             </span>
           </div>
         </div>
-        <div v-if="!['boardAssistant', 'workbench'].includes(tab)" class="admin-head-actions">
+        <div v-if="!['boardAssistant', 'gearUpdates', 'workbench'].includes(tab)" class="admin-head-actions">
           <button class="btn-primary module-primary-action" @click="currentPrimaryAction.handler">
             <AppIcon :name="currentPrimaryAction.icon" :size="15" />
             {{ currentPrimaryAction.label }}
@@ -2568,8 +2570,9 @@ onBeforeUnmount(() => {
         <AdminDonutChart :items="analytics.bulletinTypeRatio || []" :error="adminLoadError" @refresh="refreshCurrentTab" />
       </div>
 
-      <RouterLink to="/admin/training-guidance" class="btn-soft">训练内容与版本管理</RouterLink>
+      <RouterLink v-if="tab !== 'gearUpdates'" to="/admin/training-guidance" class="btn-soft">训练内容与版本管理</RouterLink>
       <BoardAssistantPanel v-if="tab === 'boardAssistant'" />
+      <GearUpdatesPanel v-if="tab === 'gearUpdates'" />
       <AdminReviewPanel
         v-if="tab === 'reviewCenter'"
         v-model:status-filter="reviewStatusFilter"
@@ -3585,7 +3588,7 @@ onBeforeUnmount(() => {
   padding: 0 7px;
   border-radius: 999px;
   background: var(--admin-strong);
-  color: var(--admin-on-tone);
+  color: var(--admin-on-strong);
   font-size: 12px;
   font-style: normal;
   display: inline-grid;
@@ -3820,7 +3823,7 @@ onBeforeUnmount(() => {
 .bar-fill {
   height: 100%;
   border-radius: 999px;
-  background: var(--admin-strong);
+  background: var(--admin-meter);
 }
 
 .analytics-panel {

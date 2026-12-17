@@ -39,8 +39,9 @@ public class PublicController {
                                                               @RequestParam(required = false) @Size(max = 30) @Pattern(regexp = "^[\\p{IsHan}A-Za-z0-9_\\-\\s]*$", message = "分类格式不合法") String category,
                                                               @RequestParam(required = false) @Pattern(regexp = "latest|hot|likes|comments", message = "排序方式不合法") String sort,
                                                               @RequestParam(required = false) @Min(1) @Max(10000) Integer page,
-                                                              @RequestParam(required = false) @Min(1) @Max(50) Integer size) {
-        return ApiResponse.success(postService.list(keyword, category, sort, page, size));
+                                                              @RequestParam(required = false) @Min(1) @Max(50) Integer size,
+                                                              @RequestParam(required = false) @Positive Long equipmentId) {
+        return ApiResponse.success(postService.list(keyword, category, sort, page, size, equipmentId));
     }
 
     @GetMapping("/posts/categories")

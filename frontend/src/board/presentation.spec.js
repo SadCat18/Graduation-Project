@@ -5,7 +5,7 @@ import Pricing from '../components/board/BoardPricing.vue'
 import Evaluation from '../components/board/BoardEvaluation.vue'
 import Checks from '../components/board/BoardChecks.vue'
 import Assistant from '../views/BoardAssistantPage.vue'
-import { itemSpecs, referenceBudgetLowerBound, planSection, planBudgetCounts, checkGroups } from './presentation'
+import { estimateNotes, itemSpecs, referenceBudgetLowerBound, planSection, planBudgetCounts, checkGroups } from './presentation'
 import { parseBudget, clone } from './state'
 import reference from '../../tests/fixtures/board/reference-600.json'
 const m=vi.hoisted(()=>({api:{recommend:vi.fn(),compare:vi.fn()},router:{push:vi.fn()}}))
@@ -78,4 +78,47 @@ it('budget summary only counts complete eligible prices and does not use stale d
  expect(planBudgetCounts(plans,budget)).toEqual({exactWithin:1,referenceWithin:1,above:1,subtotalAbove:1,unconfirmed:2,incompatible:1})
  expect(planBudgetCounts([base],'60000').unconfirmed).toBe(1)
  expect(plans).toEqual(before)
+})
+
+it('combines repeated estimate notes without losing applicable parts, original details or an unknown note', () => {
+  const plan = clone(reference.ACTION.response.assembly.plans[0])
+  plan.priceAssumptions.push('保留单独的保修说明。')
+  const before = clone(plan)
+  const notes = estimateNotes(plan)
+  const dated = notes.filter(note => note.text.includes('2026-10-09'))
+  expect(dated).toHaveLength(1)
+  expect(dated[0].scope).toBe('轴承、板面、砂纸、桥、轮子')
+  expect(notes.find(note => note.text.includes('零售包装数量未知')).scope).toBe('板面、砂纸、桥、轮子')
+  expect(notes).toContainEqual({ scope: '', text: '保留单独的保修说明。' })
+  expect(plan).toEqual(before)
+})
+
+it('uses the submitted budget if a price conflict changed only the total; never infers a balance from missing data', async () => {
+  const evaluation = { ...clone(reference.ACTION.response.complete.plans[0]), totalCents: 62000 }
+  w = mount(Pricing, { props: { evaluation, budgetCents: 60000, showBudget: true } })
+  expect(w.text()).toContain('参考超出预算 ¥20.00')
+  expect(w.text()).not.toContain('参考预算剩余')
+  expect(evaluation.budgetDeltaCents).toBe(2000)
+  await w.setProps({ evaluation: { ...evaluation, totalCents: null, knownSubtotalCents: 58000 } })
+  expect(w.text()).not.toContain('参考预算剩余')
+  expect(w.text()).not.toContain('参考超出预算')
+  expect(w.text()).toContain('完整总价未知')
+})
+
+it('removes the matching animation on failure, retries with the same demand and cancels stale results on edit', async () => {
+  let finish
+  m.api.recommend.mockRejectedValueOnce(new Error('请求未完成，请重试')).mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  w = mount(Assistant, { global: { stubs: { RouterLink: true } } })
+  w.findComponent(Demand).vm.$emit('submit', reference.ACTION.request)
+  await flushPromises()
+  expect(w.find('.gear-pending').exists()).toBe(false)
+  await button('重新查找').trigger('click')
+  expect(m.api.recommend.mock.calls[1][0]).toEqual(reference.ACTION.request)
+  expect(w.find('.gear-pending').exists()).toBe(true)
+  await w.find('input').setValue('500')
+  finish(clone(reference.ACTION.response))
+  await flushPromises()
+  expect(w.find('.gear-pending').exists()).toBe(false)
+  expect(w.find('.gear-results').exists()).toBe(false)
+  expect(w.text()).toContain('上次结果已失效')
 })

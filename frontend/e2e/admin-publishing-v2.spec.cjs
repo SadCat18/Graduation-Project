@@ -212,7 +212,7 @@ test('资讯：AI 只是建议、旧返回不可覆盖、草稿单独审核、�
   await decision.getByRole('button',{name:'确认审核并发布'}).click()
   await expect(review.getByText('资讯已审核通过并发布。',{exact:true})).toBeVisible()
   expect(s.news[0]).toMatchObject({status:'1',title:'编辑核对后的标题',aiSummary:'站内编辑建议'})
-  await expect(review).toHaveCSS('background-color','rgb(27, 39, 34)')
+  await expect(review).toHaveCSS('background-color','rgb(25, 27, 31)')
   await page.screenshot({path:info.outputPath('desktop-dark-review.png')})
 })
 
@@ -227,7 +227,7 @@ test('全局亮暗影响后台、切换后图表仍挂载、刷新不重置并�
   await expect(page.locator('.trend-chart canvas').first()).toBeVisible()
   await toggle.click()
   await expect(shell).toHaveAttribute('data-color-mode','dark')
-  await expect(page.locator('.priority-panel')).toHaveCSS('background-color','rgb(27, 39, 34)')
+  await expect(page.locator('.priority-panel')).toHaveCSS('background-color','rgb(25, 27, 31)')
   await expect(page.locator('.trend-chart canvas').first()).toBeVisible()
   await page.getByRole('button',{name:'运营分析',exact:true}).click()
   await expect(page.locator('.donut-chart canvas').first()).toBeVisible()

@@ -1,12 +1,13 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
+import ContentSkeleton from '../components/ContentSkeleton.vue'
 import SocialModal from '../components/SocialModal.vue'
 import { api } from '../api'
 import { getAuthChangedEventName, getRole, getToken } from '../utils/auth'
-import { normalizeCommentThreads } from '../utils/communityComments'
-import { postEditorLocation, postReturnDestination } from '../utils/communityNavigation.mjs'
+import { COMMENT_CONTENT_LIMIT, normalizeCommentThreads } from '../utils/communityComments'
+import { communityEquipmentId, equipmentKnowledgeLocation, postEditorLocation, postReturnDestination } from '../utils/communityNavigation.mjs'
 import { normalizeMediaUrl } from '../utils/url'
 
 const route = useRoute()
@@ -32,8 +33,11 @@ let detailRequest = 0
 let commentRequest = 0
 const commentInput = ref('')
 const replyInputs = ref({})
+const replyTargets = ref({})
+const replyErrors = ref({})
 const replyingCommentId = ref(null)
 const postingComment = ref(false)
+const commentSendError = ref('')
 const watchLaterActive = ref(null)
 const collectActive = ref(null)
 const likeActive = ref(null)
@@ -57,6 +61,11 @@ const REPORT_REASONS = ['广告', '辱骂', '人身攻击', '虚假信息', '违
 
 const isLoggedIn = computed(() => !!getToken())
 const postId = computed(() => Number(route.params.id))
+const attachedEquipmentId = computed(() => communityEquipmentId(post.value?.equipmentId))
+const attachedEquipmentLocation = computed(() => equipmentKnowledgeLocation(attachedEquipmentId.value))
+const highlightedCommentId = computed(() => String(route.hash || '').match(/^#comment-([1-9]\d*)$/)?.[1] || '')
+const commentTargetUnavailable = computed(() => highlightedCommentId.value && !loading.value && !commentsLoading.value && !commentsError.value &&
+  !comments.value.some(item => String(item.commentId) === highlightedCommentId.value || item.replies.some(reply => String(reply.commentId) === highlightedCommentId.value)))
 const editLocation = computed(() => ownUserId.value && post.value?.userId && String(ownUserId.value) === String(post.value.userId)
   ? postEditorLocation(postId.value, route.query) : null)
 const commentWarnings = computed(() => buildCommentWarnings(commentInput.value))
@@ -132,14 +141,15 @@ async function loadOwnUser() {
 async function sendComment() {
   if (!isLoggedIn.value) return router.push('/login')
   const content = commentInput.value.trim()
-  if (!content) return
+  if (!content || content.length > COMMENT_CONTENT_LIMIT || postingComment.value) return
+  commentSendError.value = ''
   postingComment.value = true
   try {
     await api.createComment(postId.value, { content, parentId: 0 })
     commentInput.value = ''
     await loadPostDetail()
   } catch (e) {
-    showActionError(e, '评论发送失败，请稍后重试')
+    commentSendError.value = e?.message || '评论发送失败，内容仍在，可稍后重试。'
   } finally {
     postingComment.value = false
   }
@@ -213,38 +223,43 @@ async function submitReport() {
   }
 }
 
-function replyKey(commentId) {
-  return String(commentId)
-}
-
 function goUserProfile(userId) {
   if (!userId) return
   router.push(`/users/${userId}`)
 }
 
-function setReplyDraft(commentId, value) {
-  replyInputs.value = {
-    ...replyInputs.value,
-    [replyKey(commentId)]: value
-  }
+async function beginReply(root, target) {
+  if (!isLoggedIn.value) return router.push('/login')
+  replyTargets.value[root.commentId] = target
+  replyErrors.value[root.commentId] = ''
+  await nextTick()
+  document.getElementById(`reply-to-${root.commentId}`)?.focus()
 }
 
-async function sendReply(rootComment, targetComment = rootComment) {
+function closeReply(rootId, target) {
+  delete replyTargets.value[rootId]
+  delete replyErrors.value[rootId]
+  nextTick(() => document.getElementById(`reply-action-${target.commentId}`)?.focus())
+}
+
+async function sendReply(rootComment) {
   if (!isLoggedIn.value) return router.push('/login')
-  const key = replyKey(rootComment.commentId)
-  const content = String(replyInputs.value[key] || '').trim()
-  if (!content) return
+  const targetComment = replyTargets.value[rootComment.commentId]
+  if (!targetComment || replyingCommentId.value !== null) return
+  const content = String(replyInputs.value[targetComment.commentId] || '').trim()
+  if (!content || content.length > COMMENT_CONTENT_LIMIT) return
+  replyErrors.value[rootComment.commentId] = ''
   replyingCommentId.value = rootComment.commentId
   try {
     await api.replyComment(rootComment.commentId, {
       content,
-      parentId: rootComment.commentId,
-      replyToUserId: targetComment.userId
+      replyToCommentId: targetComment.commentId
     })
-    setReplyDraft(rootComment.commentId, '')
+    delete replyInputs.value[targetComment.commentId]
+    closeReply(rootComment.commentId, targetComment)
     await loadPostDetail()
   } catch (e) {
-    showActionError(e, '回复发送失败，请稍后重试')
+    replyErrors.value[rootComment.commentId] = e?.message || '回复发送失败，内容仍在，可稍后重试。'
   } finally {
     replyingCommentId.value = null
   }
@@ -302,7 +317,7 @@ onMounted(() => {
     <article class="card post-reading">
       <header class="post-head">
         <p v-if="post?.category" class="post-category">{{ post.category }}</p>
-        <h1>{{ post?.title || (error ? '暂时无法打开帖子' : '正在加载帖子…') }}</h1>
+        <h1>{{ post?.title || (error ? '暂时无法打开帖子' : '帖子详情') }}</h1>
         <div v-if="post" class="author-line">
           <button v-if="post.userId" class="author-link" type="button" @click="goUserProfile(post.userId)">
             <img v-if="post.authorAvatar" :src="normalizeMediaUrl(post.authorAvatar)" alt="" loading="lazy" @error="$event.target.hidden = true" />
@@ -312,10 +327,16 @@ onMounted(() => {
           <time v-if="post.createTime" class="muted" :datetime="post.createTime">{{ post.createTime.replace('T', ' ').slice(0, 16) }}</time>
         </div>
       </header>
-      <p v-if="loading && !post" class="muted" role="status">正在读取正文。</p>
+      <ContentSkeleton v-if="loading && !post" label="正在读取帖子" variant="article" :count="2" />
       <p v-if="error" class="error" role="alert">{{ error }} <button type="button" @click="loadPostDetail">重试</button></p>
 
       <template v-if="post">
+        <aside v-if="attachedEquipmentId" class="attached-equipment" aria-label="关联装备">
+          <span class="attached-icon"><AppIcon name="box" :size="20" /></span>
+          <div><span class="muted">关联装备</span><strong>{{ post.equipmentName || '这件装备已下架' }}</strong></div>
+          <RouterLink v-if="post.equipmentName && attachedEquipmentLocation" class="btn-soft" :to="attachedEquipmentLocation">查看装备</RouterLink>
+          <RouterLink class="btn-soft" :to="{ path: '/community', query: { equipmentId: attachedEquipmentId } }">同款讨论</RouterLink>
+        </aside>
         <p v-if="post.content" class="post-content">{{ post.content }}</p>
         <p v-else-if="!imageList.length" class="text-only-note muted">这篇帖子只发布了标题。</p>
 
@@ -339,65 +360,68 @@ onMounted(() => {
 
     <section v-if="post" class="card comments-section" aria-label="评论">
       <div class="section-head"><h2>评论区</h2></div>
-      <p v-if="commentsLoading && !comments.length" class="muted" role="status">正在读取评论…</p>
+      <p v-if="commentTargetUnavailable" class="muted" role="status">这条评论已不可见。你仍可浏览其他回复。</p>
+      <ContentSkeleton v-if="commentsLoading && !comments.length" label="正在读取评论" :count="1" />
       <p v-if="commentsError" role="alert">{{ commentsError }} <button type="button" class="btn-soft" @click="loadComments">重试评论</button></p>
       <div v-if="!commentsLoading && !commentsError && !comments.length" class="empty-state">还没有评论。分享一下你的经验或问题。</div>
       <div v-for="item in comments" :key="item.commentId" class="comment-card">
-        <div class="comment-main">
-          <p>
+        <div :id="`comment-${item.commentId}`" class="comment-main" :class="{ 'comment-target': highlightedCommentId === String(item.commentId) }" tabindex="-1">
+          <div class="comment-byline">
             <button class="comment-author" type="button" @click="goUserProfile(item.userId)">
               {{ item.username || '匿名滑手' }}
             </button>
-            ：{{ item.content }}
-          </p>
+            <time v-if="item.createTime" class="muted" :datetime="item.createTime">{{ item.createTime.replace('T', ' ').slice(0, 16) }}</time>
+          </div>
+          <p class="comment-text">{{ item.content }}</p>
           <div class="inline comment-actions">
-            <p class="muted">{{ item.createTime?.replace('T', ' ') }}</p>
             <button class="btn-soft" @click="toggleCommentLike(item.commentId)">赞 {{ item.likeCount || 0 }}</button>
-            <button class="btn-soft" @click="setReplyDraft(item.commentId, `回复 @${item.username}：`)">回复</button>
+            <button :id="`reply-action-${item.commentId}`" class="btn-soft" type="button" :aria-expanded="replyTargets[item.commentId]?.commentId === item.commentId" :disabled="replyingCommentId === item.commentId" @click="beginReply(item, item)">回复</button>
             <button class="btn-soft" @click="reportComment(item)">举报</button>
           </div>
         </div>
 
         <div v-if="item.replies?.length" class="reply-list">
-          <div v-for="reply in item.replies" :key="reply.commentId" class="reply-item">
-            <p>
+          <div v-for="reply in item.replies" :id="`comment-${reply.commentId}`" :key="reply.commentId" class="reply-item" :class="{ 'comment-target': highlightedCommentId === String(reply.commentId) }" tabindex="-1">
+            <div class="comment-byline">
               <button class="comment-author" type="button" @click="goUserProfile(reply.userId)">
                 {{ reply.username || '匿名滑手' }}
               </button>
-              <span v-if="reply.replyToUsername" class="muted"> 回复 @{{ reply.replyToUsername }}</span>
-              ：{{ reply.content }}
-            </p>
+              <span v-if="reply.replyToUsername" class="muted">回复 @{{ reply.replyToUsername }}</span>
+              <time v-if="reply.createTime" class="muted" :datetime="reply.createTime">{{ reply.createTime.replace('T', ' ').slice(0, 16) }}</time>
+            </div>
+            <p class="comment-text">{{ reply.content }}</p>
             <div class="inline comment-actions">
-              <p class="muted">{{ reply.createTime?.replace('T', ' ') }}</p>
               <button class="btn-soft" @click="toggleCommentLike(reply.commentId)">赞 {{ reply.likeCount || 0 }}</button>
-              <button class="btn-soft" @click="setReplyDraft(item.commentId, `回复 @${reply.username}：`)">回复</button>
+              <button :id="`reply-action-${reply.commentId}`" class="btn-soft" type="button" :aria-expanded="replyTargets[item.commentId]?.commentId === reply.commentId" :disabled="replyingCommentId === item.commentId" @click="beginReply(item, reply)">回复</button>
               <button class="btn-soft" @click="reportComment(reply)">举报</button>
             </div>
           </div>
         </div>
 
-        <div class="inline reply-row">
-          <input
-            :value="replyInputs[String(item.commentId)] || ''"
-            placeholder="回复这条评论..."
-            @input="setReplyDraft(item.commentId, $event.target.value)"
-            @keyup.enter="sendReply(item)"
-          />
-          <button class="btn-soft" :disabled="replyingCommentId === item.commentId" @click="sendReply(item)">
-            {{ replyingCommentId === item.commentId ? '回复中...' : '回复' }}
-          </button>
-        </div>
-        <ul v-if="buildCommentWarnings(replyInputs[String(item.commentId)]).length" class="comment-warnings">
-          <li v-for="warning in buildCommentWarnings(replyInputs[String(item.commentId)])" :key="warning">{{ warning }}</li>
-        </ul>
+        <form v-if="replyTargets[item.commentId]" class="reply-form" @submit.prevent="sendReply(item)">
+          <label :for="`reply-to-${item.commentId}`">回复 @{{ replyTargets[item.commentId].username || '匿名滑手' }}</label>
+          <div class="inline reply-row">
+            <input :id="`reply-to-${item.commentId}`" v-model="replyInputs[replyTargets[item.commentId].commentId]"
+              :maxlength="COMMENT_CONTENT_LIMIT" :disabled="replyingCommentId === item.commentId" placeholder="写下你的回复…" />
+            <button class="btn-soft" type="button" :disabled="replyingCommentId === item.commentId" @click="closeReply(item.commentId, replyTargets[item.commentId])">取消</button>
+            <button class="btn-primary" type="submit" :disabled="replyingCommentId !== null || !String(replyInputs[replyTargets[item.commentId].commentId] || '').trim()">
+              {{ replyingCommentId === item.commentId ? '回复中…' : '发送回复' }}
+            </button>
+          </div>
+          <p v-if="replyErrors[item.commentId]" class="error" role="alert">{{ replyErrors[item.commentId] }}</p>
+          <ul v-if="buildCommentWarnings(replyInputs[replyTargets[item.commentId].commentId]).length" class="comment-warnings">
+            <li v-for="warning in buildCommentWarnings(replyInputs[replyTargets[item.commentId].commentId])" :key="warning">{{ warning }}</li>
+          </ul>
+        </form>
       </div>
 
-      <div class="inline comment-row">
-        <input v-model="commentInput" aria-label="撰写评论" placeholder="写评论..." @keyup.enter="sendComment" />
-        <button class="btn-primary" :disabled="postingComment || !commentInput.trim()" @click="sendComment">
-          {{ postingComment ? '发送中...' : '发送' }}
+      <form class="inline comment-row" @submit.prevent="sendComment">
+        <input v-model="commentInput" aria-label="撰写评论" placeholder="写评论…" :maxlength="COMMENT_CONTENT_LIMIT" :disabled="postingComment" />
+        <button class="btn-primary" type="submit" :disabled="postingComment || !commentInput.trim()">
+          {{ postingComment ? '发送中…' : '发送' }}
         </button>
-      </div>
+      </form>
+      <p v-if="commentSendError" class="error" role="alert">{{ commentSendError }}</p>
       <ul v-if="commentWarnings.length" class="comment-warnings">
         <li v-for="warning in commentWarnings" :key="warning">{{ warning }}</li>
       </ul>
@@ -406,6 +430,11 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.attached-equipment { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 16px 0; padding: 10px 12px; border: 1px solid var(--lg-border, var(--line)); border-radius: 14px; background: var(--lg-soft, var(--surface-muted)); }
+.attached-icon { color: var(--lg-accent, var(--accent)); }
+.attached-equipment div { display: grid; flex: 1 1 132px; overflow-wrap: anywhere; }
+.attached-equipment div span { font-size: 12px; }
+.attached-equipment a { display: inline-flex; align-items: center; min-height: 44px; }
 .detail-wrap {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -524,6 +553,11 @@ onMounted(() => {
   display: grid;
   gap: 8px;
 }
+.comment-byline { display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px 8px; }
+.comment-byline .muted { font-size: 12px; }
+.comment-text { white-space: pre-wrap; }
+.comment-target { outline: 2px solid var(--lg-accent, var(--accent)); outline-offset: 4px; border-radius: 8px; }
+.comment-actions button { min-height: 36px; }
 
 .comment-actions {
   gap: 8px;
@@ -534,7 +568,7 @@ onMounted(() => {
   gap: 10px;
   margin: 12px 0 0 18px;
   padding-left: 14px;
-  border-left: 3px solid rgba(56, 189, 248, .25);
+  border-left: 2px solid var(--lg-border, var(--line));
 }
 
 .reply-item {
@@ -542,11 +576,13 @@ onMounted(() => {
   gap: 8px;
   padding: 10px;
   border-radius: 8px;
-  background: var(--night-surface-muted, #f8fafc);
+  background: var(--lg-soft, var(--surface-muted));
 }
 
+.reply-form { margin-top: 12px; }
+.reply-form label { color: var(--lg-muted, var(--text-muted)); font-size: 13px; }
 .reply-row {
-  margin-top: 12px;
+  margin-top: 6px;
   gap: 8px;
 }
 

@@ -86,7 +86,19 @@ class PublicReadContractTest {
 
  SkateEquipment item(String category,String status){SkateEquipment e=new SkateEquipment();e.setEquipmentName("Synthetic equipment");e.setCategory(category);e.setBrand("Fixture");e.setStatus(status);return equipmentRepository.saveAndFlush(e);}
  @Test void equipmentCategoriesCoverAllPagesAndUseSameVisibility(){for(int i=0;i<22;i++)item("类别"+i,"1");item("工具","1");item("砂纸","1");item("隐藏分类","0");item(" ","1");
-  assertThat(equipment.categories()).extracting(row->row.get("key")).contains("工具","砂纸","类别21").doesNotContain("隐藏分类"," ").isSorted().doesNotHaveDuplicates();assertThat(equipment.list(1,1,null,null,null,null,null).getTotal()).isEqualTo(25);assertThat(equipment.list(1,1,null,"工具",null,null,null).getTotal()).isEqualTo(1);
+  assertThat(equipment.categories()).extracting(row->row.get("key")).contains("工具","砂纸","类别21").doesNotContain("隐藏分类"," ").isSorted().doesNotHaveDuplicates();assertThat(equipment.list(1,1,null,null,null,null,null,null).getTotal()).isEqualTo(25);assertThat(equipment.list(1,1,null,"工具",null,null,null,null).getTotal()).isEqualTo(1);
+ }
+ @Test void equipmentKeywordPaginatesByStableIdAndTreatsWildcardsAsLiteral() {
+  var first=item("工具","1");first.setEquipmentName("Road 100%");equipmentRepository.saveAndFlush(first);
+  var second=item("工具","1");second.setEquipmentName("Road 200");equipmentRepository.saveAndFlush(second);
+  var hidden=item("工具","0");hidden.setEquipmentName("Road 300");equipmentRepository.saveAndFlush(hidden);
+  var all=equipment.list(1,1,null,"工具",null,null,null,"rOaD");
+  assertThat(all.getTotal()).isEqualTo(2);
+  assertThat(((SkateEquipment)all.getList().get(0).get("equipment")).getEquipmentId()).isEqualTo(second.getEquipmentId());
+  var after=equipment.list(2,1,null,"工具",null,null,null,"road");
+  assertThat(((SkateEquipment)after.getList().get(0).get("equipment")).getEquipmentId()).isEqualTo(first.getEquipmentId());
+  assertThat(equipment.list(1,12,null,null,null,null,null,"%").getTotal()).isEqualTo(1);
+  assertThat(equipment.list(1,12,null,null,null,null,null,"FIXTURE").getTotal()).isEqualTo(2);
  }
  @Test void emptyCategoriesRemainValidAndStorageErrorsPropagate(){assertThat(posts.categories().get("filterOptions")).isNotNull();assertThat(equipment.categories()).isEmpty();doThrow(new IllegalStateException("synthetic categories failure")).when(equipmentRepository).findPublicCategories();assertThatThrownBy(equipment::categories).hasMessage("synthetic categories failure");}
  @Test void frozenReadPathsSerializeRealServicesAndH2Responses()throws Exception{

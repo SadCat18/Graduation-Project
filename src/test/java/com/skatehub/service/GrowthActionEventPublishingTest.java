@@ -8,6 +8,7 @@ import com.skatehub.dao.InteractionRepository;
 import com.skatehub.dao.PlaceRepository;
 import com.skatehub.dao.PlaceReviewRepository;
 import com.skatehub.dao.PostRepository;
+import com.skatehub.dao.SkateEquipmentRepository;
 import com.skatehub.dao.UserRepository;
 import com.skatehub.event.GrowthActionCompletedEvent;
 import com.skatehub.pojo.Activity;
@@ -98,7 +99,8 @@ class GrowthActionEventPublishingTest {
         saved.setPostId(11L);
         when(posts.save(any(Post.class))).thenReturn(saved);
         PostService service = new PostService(posts, mock(CommentRepository.class), mock(UserRepository.class),
-                mock(InteractionRepository.class), mock(MessageNotifyService.class), growth, publisher);
+                mock(SkateEquipmentRepository.class), mock(InteractionRepository.class), mock(MessageNotifyService.class), growth, publisher,
+                new ModerationRuleService());
         PostCreateRequest request = new PostCreateRequest();
         request.setTitle("Stable ollie training review");
         request.setContent("Practiced ollie pop timing, shoulder alignment, and landing balance for the next session.");
@@ -116,8 +118,8 @@ class GrowthActionEventPublishingTest {
     void invalidPostUserDoesNotPublish() {
         ApplicationEventPublisher publisher = mock(ApplicationEventPublisher.class);
         PostService service = new PostService(mock(PostRepository.class), mock(CommentRepository.class),
-                mock(UserRepository.class), mock(InteractionRepository.class), mock(MessageNotifyService.class),
-                mock(UserGrowthService.class), publisher);
+                mock(UserRepository.class), mock(SkateEquipmentRepository.class), mock(InteractionRepository.class), mock(MessageNotifyService.class),
+                mock(UserGrowthService.class), publisher, new ModerationRuleService());
 
         assertThrows(BizException.class, () -> service.create(null, new PostCreateRequest()));
 

@@ -58,7 +58,7 @@ onBeforeUnmount(() => gate.invalidate())
       </div>
       <RouterLink to="/board-assistant">继续选板</RouterLink>
     </header>
-    <p v-if="busy" role="status">正在读取方案…</p>
+    <p v-if="busy" class="muted" role="status"><span class="gear-spinner" aria-hidden="true" /> {{ detail ? '正在更新方案…' : '正在读取方案…' }}</p>
     <p v-if="error" role="alert" class="board-error">{{ error }}</p>
     <p v-if="notice" role="status" class="board-notice">{{ notice }}</p>
     <section v-if="!detail" class="card">

@@ -126,9 +126,10 @@ public class SkateController {
                                                                    @RequestParam(required = false) @Size(max = 30) String category,
                                                                    @RequestParam(required = false) @Size(max = 60) String brand,
                                                                    @RequestParam(required = false) @Size(max = 60) String priceRange,
-                                                                   @RequestParam(required = false) @Size(max = 40) String suitableLevel) {
+                                                                   @RequestParam(required = false) @Size(max = 40) String suitableLevel,
+                                                                   @RequestParam(required = false) @Size(max = 80) String keyword) {
         CurrentUser user = optionalCurrentUser();
-        return ApiResponse.success(equipmentService.list(page, size, user == null ? null : user.id(), category, brand, priceRange, suitableLevel));
+        return ApiResponse.success(equipmentService.list(page, size, user == null ? null : user.id(), category, brand, priceRange, suitableLevel, keyword));
     }
 
     @GetMapping("/equipments/{equipmentId}")

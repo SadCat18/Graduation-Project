@@ -3,11 +3,12 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
 import SocialModal from '../components/SocialModal.vue'
+import PostEquipmentPicker from '../components/PostEquipmentPicker.vue'
 import { api } from '../api'
 import { draftKey } from '../utils/communityDraft'
 import { usePublicCategories } from '../utils/publicCategories'
 import { getAuthChangedEventName, getName, getRole, getToken } from '../utils/auth'
-import { communityPostLocation, markCommunityListStale, pickCommunityQuery, pickPostContext } from '../utils/communityNavigation.mjs'
+import { communityEquipmentId, communityPostLocation, markCommunityListStale, pickCommunityQuery, pickPostContext } from '../utils/communityNavigation.mjs'
 import { canSelectPostImage, cleanPolishResult, existingPostImages, imageAccept, postFields, postLimits, postSnapshot, postText, validPostCategory, visiblePostLength } from '../utils/postAuthoring'
 import { normalizeMediaUrl } from '../utils/url'
 
@@ -15,10 +16,11 @@ const router = useRouter()
 const route = useRoute()
 
 const editing = route.params.id !== undefined
+const entryEquipment = editing ? '' : communityEquipmentId(route.query.equipmentId)
 const editPostId = typeof route.params.id === 'string' && /^[1-9]\d*$/.test(route.params.id) && Number.isSafeInteger(Number(route.params.id)) ? Number(route.params.id) : null
 const ownerToken = getToken()
 const role = getRole()
-const storageKey = ownerToken ? draftKey(editing ? `post-edit:${editPostId}` : 'post', role, getName()) : ''
+const storageKey = ownerToken ? draftKey(editing ? `post-edit:${editPostId}` : entryEquipment ? `post-equipment:${entryEquipment}` : 'post', role, getName()) : ''
 let disposed = false
 const sessionCurrent = () => !disposed && ownerToken && ownerToken === getToken()
 const startReady = ref(!editing)
@@ -28,13 +30,22 @@ const original = ref(null)
 let rawOriginal = null
 const savedImages = ref([])
 const previewOpen = ref(false)
+const equipmentPickerOpen = ref(false)
+const equipmentLookup = ref({ id: '', state: '', name: '' })
+let equipmentSequence = 0
+let lastSelectedGear
 
 function detailTarget(id = editPostId) {
   const target = communityPostLocation(id, route.query)
   return target && editing ? { ...target, query: pickPostContext(route.query) } : target
 }
+const fromActivity = computed(() => {
+  const id = route.query.fromActivity
+  if (editing || typeof id !== 'string' || !/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id))) return null
+  return { path: '/activities/' + id, query: route.query.eventExpiry === 'expired' ? { expiry: 'expired' } : {} }
+})
 function backToCommunity() {
-  const link = editing && detailTarget()
+  const link = editing ? detailTarget() : fromActivity.value
   if (link && router.options?.history?.state?.back === router.resolve(link).fullPath) router.back()
   else router.push(link || { path: '/community', query: pickCommunityQuery(route.query) })
 }
@@ -63,9 +74,48 @@ const { options: categoryOptions, metadata: categoryMetadata, loading: categorie
 
 const postForm = reactive({
   title: '',
-  category: '技巧交流',
-  content: ''
+  category: entryEquipment ? '装备讨论' : '技巧交流',
+  content: '',
+  equipmentId: entryEquipment || null
 })
+
+const attachedEquipment = computed(() =>
+  equipmentLookup.value.id === postForm.equipmentId ? equipmentLookup.value : { state: 'loading', name: '' })
+const unconfirmedEquipment = computed(() => Boolean(postForm.equipmentId &&
+  !(editing && postForm.equipmentId === original.value?.equipmentId) && attachedEquipment.value.state !== 'ready'))
+
+async function loadEquipmentAttachment() {
+  const request = ++equipmentSequence
+  const id = postForm.equipmentId
+  if (!id) {
+    equipmentLookup.value = { id, state: '', name: '' }
+    return
+  }
+  if (id === communityEquipmentId(lastSelectedGear?.equipmentId)) {
+    equipmentLookup.value = { id, state: 'ready', name: lastSelectedGear.equipmentName }
+    return
+  }
+  if (editing && id === original.value?.equipmentId) {
+    equipmentLookup.value = { id, state: rawOriginal.equipmentName ? 'ready' : 'unavailable', name: rawOriginal.equipmentName || '' }
+    return
+  }
+  equipmentLookup.value = { id, state: 'loading', name: '' }
+  try {
+    const { equipment } = await api.skateEquipmentDetail(Number(id))
+    if (communityEquipmentId(equipment?.equipmentId) !== id || !equipment.equipmentName) throw new Error()
+    if (!disposed && request === equipmentSequence) equipmentLookup.value = { id, state: 'ready', name: equipment.equipmentName }
+  } catch {
+    if (!disposed && request === equipmentSequence) equipmentLookup.value = { id, state: 'unavailable', name: '' }
+  }
+}
+
+function selectEquipment(equipment) {
+  if (uploading.value || !sessionCurrent()) return
+  lastSelectedGear = equipment
+  postForm.equipmentId = communityEquipmentId(equipment.equipmentId) || null
+  loadEquipmentAttachment()
+  equipmentPickerOpen.value = false
+}
 
 const hasRestoredDraft = ref(false)
 const draftMessage = ref('')
@@ -89,12 +139,20 @@ function readDraft() {
 function restoreDraft(saved) {
   if (!saved) return
   if (editing && saved.baseline !== JSON.stringify(original.value)) {
-    draftMessage.value = '已加载已发布版本。旧草稿来自不同内容，没有套用。'
-    return
+    let compatible = false
+    try {
+      const old = JSON.parse(saved.baseline)
+      compatible = JSON.stringify(postSnapshot(old, old.images)) === JSON.stringify(original.value)
+    } catch (_) { /* an unreadable baseline is not safe to restore */ }
+    if (!compatible) {
+      draftMessage.value = '已加载已发布版本。旧草稿来自不同内容，没有套用。'
+      return
+    }
   }
   const text = editing ? saved.text : saved
   if (!text) return
   for (const field of postFields) if (typeof text[field] === 'string') postForm[field] = text[field]
+  if (Object.hasOwn(text, 'equipmentId')) postForm.equipmentId = communityEquipmentId(text.equipmentId) || null
   if (editing && Array.isArray(saved.images)) {
     const remaining = [...saved.images]
     savedImages.value = original.value.images.filter(image => {
@@ -112,6 +170,7 @@ function finishDraft() {
   try { sessionStorage.removeItem(storageKey) } catch (_) { /* no storage */ }
 }
 if (!editing) restoreDraft(readDraft())
+watch(() => postForm.equipmentId, loadEquipmentAttachment, { immediate: true })
 watch(() => postSnapshot(postForm, savedImages.value), snapshot => {
   if (!storageKey || !sessionCurrent() || !startReady.value || stopDraft) return
   try {
@@ -126,7 +185,7 @@ async function loadCategories() {
   await fetchCategories()
   const requested = pickCommunityQuery(route.query).category
   const candidate = categoryMetadata.value?.aliasMap?.[requested] || requested
-  if (!editing && !hasRestoredDraft.value && !postForm.title.trim() && !postForm.content.trim() && postForm.category === initial &&
+  if (!editing && !entryEquipment && !hasRestoredDraft.value && !postForm.title.trim() && !postForm.content.trim() && postForm.category === initial &&
       categoryOptions.value.some(option => option.key === candidate)) postForm.category = candidate
 }
 async function loadExistingPost() {
@@ -149,6 +208,7 @@ async function loadExistingPost() {
     rawOriginal = post
     original.value = postSnapshot(post, existingPostImages(post.images))
     for (const field of postFields) postForm[field] = original.value[field]
+    postForm.equipmentId = original.value.equipmentId
     savedImages.value = [...original.value.images]
     restoreDraft(readDraft())
     startReady.value = true
@@ -160,6 +220,7 @@ function handleAccountChange() {
   if (sessionCurrent()) return
   ++requestVersion
   polishing.value = previewOpen.value = false
+  equipmentPickerOpen.value = false
   startReady.value = false
   accessDenied.value = true
   editError.value = '登录账号已变化。重新打开编辑页面后再继续。'
@@ -334,6 +395,10 @@ function removeMedia(item) {
 async function publishPost() {
   if (uploading.value || polishing.value || !startReady.value || !sessionCurrent() || !hasChanges.value) return
   publishError.value = ''
+  if (unconfirmedEquipment.value) {
+    publishError.value = '还未能确认关联的装备。请重试、换一件或移除关联。'
+    return
+  }
   if (!postText(postForm.title)) {
     publishError.value = '请填写帖子标题。'
     document.getElementById('post-title')?.focus()
@@ -358,6 +423,9 @@ async function publishPost() {
     if ((images?.length || 0) > postLimits.images) throw new Error('配图地址总长度超限，请减少配图后再试。')
     const value = field => editing && postForm[field] === original.value[field] ? (rawOriginal[field] ?? null) : postText(postForm[field])
     const payload = { title: value('title'), category: value('category'), content: value('content'), images }
+    if (editing ? postForm.equipmentId !== original.value.equipmentId : postForm.equipmentId) {
+      payload.equipmentId = postForm.equipmentId ? Number(postForm.equipmentId) : null
+    }
     const saved = editing ? await api.updatePost(editPostId, payload) : await api.createPost(payload)
     if (!sessionCurrent()) return
     if (!editing) api.trackProductEvent({ eventType: 'PUBLISH_POST', targetType: 'POST', targetId: saved?.postId, sourcePage: 'post-publish' }).catch(() => {})
@@ -376,6 +444,7 @@ async function publishPost() {
 
 onBeforeUnmount(() => {
   disposed = true
+  equipmentSequence++
   ++requestVersion
   window.removeEventListener('storage', handleAccountChange)
   window.removeEventListener(getAuthChangedEventName(), handleAccountChange)
@@ -385,6 +454,8 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="publish-shell">
+    <PostEquipmentPicker :visible="equipmentPickerOpen" :selected-id="postForm.equipmentId || ''"
+      @close="equipmentPickerOpen = false" @select="selectEquipment" />
     <SocialModal :visible="polishing" title="AI 正在润色帖子" @close="stopWaiting">
       <p role="status">只检查你已填写的内容。原稿不会被自动修改。</p>
       <button type="button" class="btn-soft" @click="stopWaiting">停止等待，返回编辑</button>
@@ -394,6 +465,7 @@ onBeforeUnmount(() => {
       <div class="preview-paper">
         <span v-if="postText(postForm.category)" class="preview-category">{{ postForm.category }}</span>
         <h3>{{ postText(postForm.title) || '尚未填写标题' }}</h3>
+        <div v-if="postForm.equipmentId" class="preview-gear"><AppIcon name="box" :size="17" /> 关联装备：{{ attachedEquipment.name || '装备资料暂不可用' }}</div>
         <p v-if="postText(postForm.content)">{{ postForm.content }}</p>
         <div v-if="media.length" class="preview-post-images">
           <img v-for="(item, index) in media" :key="`${item.url}-${index}`" :src="item.url" :alt="`预览配图 ${index + 1}`" />
@@ -403,10 +475,10 @@ onBeforeUnmount(() => {
 
     <section :inert="polishing || undefined" :aria-busy="polishing" class="compose-work">
       <header class="compose-header">
-        <button type="button" class="btn-soft compose-back" :disabled="uploading" @click="backToCommunity"><AppIcon name="arrow-right" :size="16" />{{ editing ? '返回帖子' : '返回社区' }}</button>
+        <button type="button" class="btn-soft compose-back" :disabled="uploading" @click="backToCommunity"><AppIcon name="arrow-right" :size="16" />{{ editing ? '返回帖子' : fromActivity ? '返回活动' : '返回社区' }}</button>
         <div>
           <p class="compose-kicker">社区 / 创作</p>
-          <h1>{{ editing ? '编辑帖子' : '发布社区帖子' }}</h1>
+          <h1>{{ editing ? '编辑帖子' : fromActivity ? '写图文回顾' : '发布社区帖子' }}</h1>
           <p class="compose-intro">{{ editing ? '确认保存后，改动才会显示在公开页面。' : '分享练习、装备经验或滑行路线。发布需要填写标题和正文。' }}</p>
         </div>
       </header>
@@ -435,6 +507,23 @@ onBeforeUnmount(() => {
             <textarea id="post-content" v-model="postForm.content" :maxlength="postLimits.content" :disabled="uploading" aria-describedby="post-body-rule" placeholder="写下你的滑板内容..." />
             <p id="post-body-rule" class="muted">{{ keepsShortBody ? '这是旧帖原文。保持原样不受最低字数限制；修改正文时需至少填 8 个非空白字符。' : '提交时必填，至少 8 个非空白字符。' }}</p>
           </div>
+          <section class="compose-gear" aria-label="关联装备">
+            <div class="compose-gear-info">
+              <AppIcon name="box" :size="20" />
+              <div>
+                <strong>{{ attachedEquipment.name || '关联装备' }}</strong>
+                <p class="muted" v-if="!postForm.equipmentId">可选。方便滑友找到同款讨论。</p>
+                <p v-else-if="attachedEquipment.state === 'loading'" class="muted" role="status">正在核对装备…</p>
+                <p v-else-if="attachedEquipment.state === 'unavailable'" class="muted" role="status">{{ unconfirmedEquipment ? '装备资料暂不可用。重试、换一件或移除关联后再提交。' : '关联的装备已下架，可保留原关联或移除。' }}</p>
+                <p v-else class="muted">这件装备会显示在帖子里。</p>
+              </div>
+            </div>
+            <div class="compose-gear-buttons">
+              <button v-if="unconfirmedEquipment && attachedEquipment.state === 'unavailable'" type="button" class="btn-soft" :disabled="uploading" @click="loadEquipmentAttachment">重试</button>
+              <button type="button" class="btn-soft" :disabled="uploading" @click="equipmentPickerOpen = true">{{ postForm.equipmentId ? '更换装备' : '选择装备' }}</button>
+              <button v-if="postForm.equipmentId" type="button" class="btn-soft" :disabled="uploading" @click="postForm.equipmentId = null">移除关联</button>
+            </div>
+          </section>
           <details v-if="publishWarnings.length" class="publish-warning">
             <summary>发布前有 {{ publishWarnings.length }} 条提醒</summary>
             <ul><li v-for="warning in publishWarnings" :key="warning">{{ warning }}</li></ul>
@@ -505,6 +594,15 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.compose-gear { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px 14px; padding: 10px 12px; border: 1px solid var(--lg-border, var(--line)); border-radius: 13px; background: var(--lg-soft, var(--surface-muted)); }
+.compose-gear-info, .compose-gear-buttons, .preview-gear { display: flex; align-items: center; gap: 8px; }
+.compose-gear-info { flex: 1 1 190px; min-width: 0; }
+.compose-gear-info svg { flex-shrink: 0; color: var(--lg-accent, var(--accent)); }
+.compose-gear-info p { margin: 2px 0 0; font-size: 12px; }
+.compose-gear-info div { overflow-wrap: anywhere; }
+.compose-gear-buttons { flex-wrap: wrap; }
+.compose-gear-buttons button { min-height: 44px; }
+.preview-gear { margin: 8px 0; padding: 8px 10px; border-radius: 10px; background: var(--lg-soft, var(--surface-muted)); }
 .publish-shell { max-width: 1112px; margin-inline: auto; padding-bottom: 8px; }
 .compose-header { display: grid; grid-template-columns: auto minmax(0,1fr); align-items: start; gap: 16px 22px; margin: 0 0 22px; }
 .compose-header h1 { font-size: clamp(29px, 3.6vw, 42px); line-height: 1.16; letter-spacing: -.035em; margin: 0; }

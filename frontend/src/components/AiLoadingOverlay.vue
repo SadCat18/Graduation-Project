@@ -296,6 +296,17 @@ onBeforeUnmount(() => {
   line-height: 1.4;
 }
 
+[data-color-mode="dark"] .ai-overlay { background: #101113b8; }
+[data-color-mode="dark"] .ai-overlay-card { border-color: var(--lg-border); }
+[data-color-mode="dark"] .ai-spinner-ring { border-color: var(--lg-border); border-top-color: var(--lg-accent); }
+[data-color-mode="dark"] .ai-spinner-core { background: radial-gradient(circle, var(--lg-tone), var(--lg-surface)); }
+[data-color-mode="dark"] .ai-progress-track { background: var(--lg-tone); }
+[data-color-mode="dark"] .ai-progress-fill { background: var(--lg-accent); }
+[data-color-mode="dark"] .ai-step { border-color: var(--lg-border); }
+[data-color-mode="dark"] .ai-step.active { border-color: var(--lg-primary-border); }
+[data-color-mode="dark"] .ai-step.active .ai-step-dot,
+[data-color-mode="dark"] .ai-step.passed .ai-step-dot { background: var(--lg-accent); box-shadow: none; }
+
 .ai-overlay-fade-enter-active,
 .ai-overlay-fade-leave-active {
   transition: opacity 0.2s ease;

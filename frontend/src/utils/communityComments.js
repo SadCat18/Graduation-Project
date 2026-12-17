@@ -1,3 +1,5 @@
+export const COMMENT_CONTENT_LIMIT = 500
+
 export function normalizeCommentThreads(items) {
   if (!Array.isArray(items)) return []
   const roots = []

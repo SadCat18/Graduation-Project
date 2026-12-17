@@ -16,11 +16,12 @@ const cardAnimation = styles.match(/@keyframes card-rise-in\s*\{([\s\S]*?)\n\}/)
 
 assert.doesNotMatch(buttonBlock, /backdrop-filter/, 'global buttons avoid per-element realtime blur while scrolling')
 assert.doesNotMatch(cardAnimation, /filter:/, 'card entrance animation stays on compositor-friendly opacity and transforms')
-assert.match(
-  skate,
-  /Promise\.all\(\[loadTricks\(\), loadVideos\(\), loadCurrentTraining\(\)\]\)/,
-  'skate page initially requests only content required by the first viewport'
-)
+assert.match(skate, /onMounted\(\(\) => \{[\s\S]*?void syncSkateRoute\(\)/,
+  'initial learning load follows the selected route instead of prefetching unrelated panels')
+assert.match(skate, /await activateTab\(tab\)/, 'each route loads exactly its own initial panel')
+assert.match(skate, /tricks: \(\) => Promise\.all\(\[loadTricks\(\), loadVideos\(\)\]\)/,
+  'the first learning panel does not fetch active-plan or unrelated data')
+assert.match(skate, /const pending = loaders\[tabKey\]\(\)/, 'only the selected panel starts a request')
 assert.match(skate, /async function activateTab\(tabKey\)/, 'secondary skate modules load on demand')
 assert.doesNotMatch(skate, /v-show="activeTab ===/, 'inactive skate modules are not left mounted')
 assert.match(skate, /v-if="activeTab === 'equipment'"/, 'equipment cards render only when their tab is active')

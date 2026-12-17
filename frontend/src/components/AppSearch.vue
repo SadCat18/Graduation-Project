@@ -3,9 +3,10 @@ import { inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import { cancelPageFocus } from '../utils/pageFocus'
-import { groupResults, resultLocation } from '../utils/searchResults'
+import { groupResults, resultLocation, searchExcerpt } from '../utils/searchResults'
 import { getAuthChangedEventName } from '../utils/auth'
 import AppIcon from './AppIcon.vue'
+import ContentSkeleton from './ContentSkeleton.vue'
 
 const router = useRouter()
 const route = useRoute()
@@ -46,7 +47,11 @@ async function search() {
     const rows = await api.publicSearch({ keyword, limit: 12 })
     if (request !== requestId) return
     if (!Array.isArray(rows)) throw new Error('搜索结果暂时不可用，请重试。')
-    results.value = groupResults(rows)
+    results.value = groupResults(rows).map(item => ({
+      ...item,
+      excerpt: searchExcerpt(item.summary, keyword),
+      related: item.related.map(related => ({ ...related, excerpt: searchExcerpt(related.summary, keyword) }))
+    }))
     state.value = 'ready'
   } catch (e) {
     if (request !== requestId) return
@@ -138,12 +143,13 @@ onBeforeUnmount(() => {
         <button v-for="word in ['脚刹', '护具', '同城活动']" :key="word" type="button"
           @click="query = word; search()">{{ word }}</button>
       </div>
+      <ContentSkeleton v-if="state === 'loading'" label="正在搜索" :announce="false" />
       <div v-if="results.length" class="unified-search-results">
         <div v-for="item in results" :key="item.path" class="search-group">
           <RouterLink class="search-result-card" :to="resultLocation(router, item.path)">
             <span class="search-result-meta">{{ item.label }} <time v-if="item.time">{{ item.time }}</time></span>
             <strong>{{ item.title }}</strong>
-            <span v-if="item.summary" class="summary">{{ item.summary }}</span>
+            <span v-if="item.summary" class="summary">{{ item.excerpt.before }}<mark v-if="item.excerpt.match">{{ item.excerpt.match }}</mark>{{ item.excerpt.after }}</span>
           </RouterLink>
           <template v-if="item.related.length">
             <button type="button" :aria-expanded="expanded.includes(item.path)" @click="toggleMore(item.path)">
@@ -154,7 +160,7 @@ onBeforeUnmount(() => {
                 :to="resultLocation(router, more.path)">
                 <span class="search-result-meta">{{ more.label }} <time v-if="more.time">{{ more.time }}</time></span>
                 <strong>{{ more.title }}</strong>
-                <span v-if="more.summary" class="summary">{{ more.summary }}</span>
+                <span v-if="more.summary" class="summary">{{ more.excerpt.before }}<mark v-if="more.excerpt.match">{{ more.excerpt.match }}</mark>{{ more.excerpt.after }}</span>
               </RouterLink>
             </template>
           </template>
@@ -208,7 +214,15 @@ onBeforeUnmount(() => {
 .search-result-card { display: grid; gap: 3px; padding: 14px 4px; overflow-wrap: anywhere; border-radius: 8px; }
 .search-result-card:hover { color: var(--lg-accent); text-decoration: underline; }
 .search-result-meta { display: flex; gap: 14px; color: var(--lg-muted); font-size: 13px; line-height: 20px; }
-.summary { font-size: 15px; color: var(--lg-muted); }
+.summary {
+  font-size: 15px; color: var(--lg-muted);
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
+.summary mark { color: var(--lg-text); background: var(--lg-tone); border-radius: 3px; padding: 0 1px; }
+@media (prefers-reduced-motion: no-preference) {
+  #global-search[open] { animation: search-open 180ms cubic-bezier(.2,.8,.3,1); }
+  @keyframes search-open { from { opacity: .25; transform: translateY(-6px) scale(.99); } }
+}
 .related { padding-left: 20px; }
 #global-search :where(a,button,input) { scroll-margin-top: 14px; scroll-margin-bottom: 14px; }
 </style>

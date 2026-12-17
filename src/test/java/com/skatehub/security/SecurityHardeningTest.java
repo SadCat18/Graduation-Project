@@ -226,7 +226,7 @@ class SecurityHardeningTest {
 
         assertThat(messages(validate(post))).contains("标题长度不能超过 100");
         assertThat(messages(validate(post))).contains("正文长度不能超过 20000");
-        assertThat(messages(validate(comment))).contains("评论内容长度不能超过 2000");
+        assertThat(messages(validate(comment))).contains("评论内容长度不能超过 500");
         assertThat(messages(validate(profile))).contains("个人简介长度不能超过 200");
         assertThat(messages(validate(register))).anyMatch(message -> message.contains("20"));
     }

@@ -127,12 +127,12 @@ it('F04 activity list survives place failure with retry, then renders unavailabl
  expect(w.text()).not.toContain('203');expect(w.text()).not.toContain('4.9')
 })
 it('F03 discloses 7/3 actual tasks and missing days, not a login unlock',async()=>{
- mountPage(Professional);await flushPromises();expect(w.text()).toContain('提交动作打卡需要登录');await button('训练计划').trigger('click');await flushPromises();expect(w.text()).toContain('计划7天，已有3天任务，剩余资料待补充');expect(w.text()).toContain('4、5、6、7');expect(w.findAll('.task-row')).toHaveLength(3);expect(w.text()).toContain('登录不会补齐')
+ mountPage(Professional);await flushPromises();expect(w.text()).toContain('打卡前请先登录');await button('训练计划').trigger('click');await flushPromises();expect(w.text()).toContain('已开放 3/7 天 · 仅供预览');expect(w.text()).toContain('4、5、6、7');expect(w.findAll('.task-row')).toHaveLength(3);expect(w.text()).not.toContain('登录不会补齐');expect(button('加入训练计划').attributes('disabled')).toBeDefined()
 })
 it('F03 complete/unknown/empty coverage and retry remain distinct',async()=>{
  m.api.skateTrainingPlanDetail.mockRejectedValueOnce(new Error('PLAN_FAILED'));mountPage(Professional);await flushPromises();await button('训练计划').trigger('click');await flushPromises();expect(w.text()).toContain('PLAN_FAILED')
- m.api.skateTrainingPlanDetail.mockResolvedValueOnce({plan:{planId:1},tasks:[{taskId:1,dayNo:1},{taskId:2,dayNo:2}],scheduleCoverage:{declaredDays:2,availableDays:[1,2],missingDays:[],complete:true}});await button('重试训练详情').trigger('click');await flushPromises();expect(w.text()).toContain('任务资料完整覆盖');expect(w.findAll('.task-row')).toHaveLength(2)
- w.unmount();m.api.skateTrainingPlanDetail.mockResolvedValue({plan:{planId:1},tasks:[]});mountPage(Professional);await flushPromises();await button('训练计划').trigger('click');await flushPromises();expect(w.text()).toContain('任务覆盖资料暂不可确认');expect(w.text()).not.toContain('任务资料完整覆盖')
+ m.api.skateTrainingPlanDetail.mockResolvedValueOnce({plan:{planId:1},tasks:[{taskId:1,dayNo:1},{taskId:2,dayNo:2}],scheduleCoverage:{declaredDays:2,availableDays:[1,2],missingDays:[],complete:true}});await button('重试训练详情').trigger('click');await flushPromises();expect(w.text()).toContain('已开放 2/2 天 · 可加入');expect(w.findAll('.task-row')).toHaveLength(2)
+ w.unmount();m.api.skateTrainingPlanDetail.mockResolvedValue({plan:{planId:1},tasks:[]});mountPage(Professional);await flushPromises();await button('训练计划').trigger('click');await flushPromises();expect(w.text()).toContain('暂时无法确认每天的安排');expect(w.text()).not.toContain('已开放 2/2 天 · 可加入')
 })
 it('F05 community uses full options outside current empty page, exact historical keys and retry',async()=>{
  m.api.postCategories.mockRejectedValueOnce(new Error('CATEGORIES_FAILED'));mountPage(Community);await flushPromises();expect(w.text()).toContain('CATEGORIES_FAILED');await button('重试分类').trigger('click');await flushPromises();await w.get('select[aria-label="帖子分类"]').setValue('历史第25类');await flushPromises();expect(m.api.posts).toHaveBeenLastCalledWith(expect.objectContaining({category:'历史第25类'}));expect(w.text()).toContain('装备讨论');expect(w.text()).toContain('装备分享');await w.get('select[aria-label="帖子分类"]').setValue('');await flushPromises();expect(m.api.posts).toHaveBeenLastCalledWith(expect.objectContaining({category:''}))
@@ -141,7 +141,7 @@ it('F05 create suggestions share API while free historical input stays possible'
  Object.assign(m.route,{path:'/community/publish',params:{}});mountPage(Publish);await flushPromises();expect(w.find('datalist').text()).toContain('技巧交流');expect(w.find('datalist').text()).not.toContain('历史第25类');const category=w.find('input[list]');await category.setValue('历史自由值');expect(category.element.value).toBe('历史自由值')
 })
 it('F06 full category endpoint supplies tools/grip across pagination and clear uses empty query',async()=>{
- mountPage(Professional);await flushPromises();await button('装备库').trigger('click');await flushPromises();expect(w.find('select[aria-label="装备分类"]').text()).toContain('工具');expect(w.find('select[aria-label="装备分类"]').text()).toContain('砂纸');await w.find('select[aria-label="装备分类"]').setValue('工具');expect(button('筛选装备').attributes('type')).toBe('submit');await w.find('form.filter-bar').trigger('submit');await flushPromises();expect(m.api.skateEquipments).toHaveBeenLastCalledWith({page:1,size:30,category:'工具'});await button('清除筛选').trigger('click');await flushPromises();expect(m.api.skateEquipments).toHaveBeenLastCalledWith({page:1,size:30})
+ mountPage(Professional);await flushPromises();await button('装备库').trigger('click');await flushPromises();expect(w.find('select[aria-label="装备分类"]').text()).toContain('工具');expect(w.find('select[aria-label="装备分类"]').text()).toContain('砂纸');await w.find('select[aria-label="装备分类"]').setValue('工具');expect(button('筛选装备').attributes('type')).toBe('submit');await w.find('form.filter-bar').trigger('submit');await flushPromises();expect(m.api.skateEquipments).toHaveBeenLastCalledWith({page:1,size:12,category:'工具'});await button('清除筛选').trigger('click');await flushPromises();expect(m.api.skateEquipments).toHaveBeenLastCalledWith({page:1,size:12})
 })
 it('F06 categories error is independent and retry can yield real empty options',async()=>{
  m.api.equipmentCategories.mockRejectedValueOnce(new Error('EQUIPMENT_CATEGORIES_FAILED'));mountPage(Professional);await flushPromises();await button('装备库').trigger('click');await flushPromises();expect(w.text()).toContain('EQUIPMENT_CATEGORIES_FAILED');m.api.equipmentCategories.mockResolvedValueOnce([]);await button('重试装备分类').trigger('click');await flushPromises();expect(w.text()).not.toContain('EQUIPMENT_CATEGORIES_FAILED');expect(w.find('select[aria-label="装备分类"]').findAll('option')).toHaveLength(1)
@@ -153,4 +153,37 @@ it('F04 detail shows local empty not legacy numbers; review failure never says z
 it.each([0,1,12])('F07 true fan count %i never uses self-avatar as fans',async count=>{
  m.api.publicUserProfile.mockResolvedValue({userId:3,username:'合成用户',followerCount:count,avatar:'https://example.invalid/avatar'});mountPage(Profile);await flushPromises();const fans=w.get('.follower-stat');expect(fans.findAll('img')).toHaveLength(0);expect(fans.get('strong').text()).toBe(String(count));expect(w.find('[aria-label="在线"]').exists()).toBe(false)
  const image=w.find('.profile-avatar');await image.trigger('error');expect(image.attributes('src')).toBe('/fallback/avatar.svg');await image.trigger('error');expect(image.element.hidden).toBe(true)
+})
+
+it('keeps the map viewport on an unchanged 30s tick but removes an expired meeting point', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+  try {
+    vi.setSystemTime(new Date('2026-12-17T10:00:00+08:00'))
+    const center = vi.fn(), fit = vi.fn(), destroy = vi.fn()
+    m.amap.mockResolvedValueOnce({
+      Map: class { setZoomAndCenter = center; setFitView = fit; destroy = destroy },
+      Marker: class { on() {} setMap() {} }
+    })
+    m.api.publicActivities.mockResolvedValueOnce({ list: [{
+      activityId: 1, title: '临时集合点', city: '成都市', longitude: 104.05, latitude: 30.6,
+      activityStatus: 'SIGNUP_OPEN', activityTime: '2026-12-17T10:00:45'
+    }], total: 1 })
+    mountActivities({ city: '成都市' })
+    await flushPromises()
+    await button('加载地图').trigger('click')
+    await flushPromises()
+    expect(center).toHaveBeenCalledTimes(1)
+    vi.advanceTimersByTime(30000)
+    await flushPromises()
+    expect(center).toHaveBeenCalledTimes(1)
+    expect(fit).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(30000)
+    await flushPromises()
+    expect(destroy).toHaveBeenCalledTimes(1)
+    expect(w.text()).toContain('暂无可标注的集合点')
+  } finally {
+    w.unmount()
+    w = null
+    vi.useRealTimers()
+  }
 })

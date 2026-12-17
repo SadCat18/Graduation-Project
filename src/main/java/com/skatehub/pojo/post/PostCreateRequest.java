@@ -2,6 +2,7 @@ package com.skatehub.pojo.post;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
 
@@ -21,4 +22,7 @@ public class PostCreateRequest {
     @Size(max = 20, message = "分类长度不能超过 20")
     @Pattern(regexp = "^[\\p{IsHan}A-Za-z0-9_\\-\\s]*$", message = "分类格式不合法")
     private String category;
+
+    @Positive(message = "装备编号必须为正数")
+    private Long equipmentId;
 }

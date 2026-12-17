@@ -354,6 +354,8 @@ watch(() => route.params.id, loadAll)
 .message-button, .follow-button { display: inline-flex; align-items: center; justify-content: center; min-width: 92px; min-height: 44px; padding: 10px 16px; border-radius: 999px; font-weight: 800; }
 .message-button { border-color: #087a6d; background: #087a6d; color: #fff; box-shadow: 0 8px 18px rgba(8,122,109,.22); }
 .message-button:hover:not(:disabled) { background: #066b60; border-color: #066b60; }
+[data-color-mode="dark"] .message-button { border-color: var(--lg-primary-border); background: var(--lg-primary); color: var(--lg-on-primary); }
+[data-color-mode="dark"] .message-button:hover:not(:disabled) { border-color: var(--lg-primary-border); background: var(--lg-primary-hover); }
 .follow-button { border-color: rgba(8,122,109,.76); background: rgba(var(--night-paper-rgb, 255,255,255), .66); color: var(--night-accent, #087a6d); }
 .more-actions { position: relative; }
 .more-button { display: inline-grid; place-items: center; width: 44px; height: 44px; padding: 0; border-color: rgba(8,122,109,.64); border-radius: 50%; background: rgba(var(--night-paper-rgb, 255,255,255), .7); color: var(--night-accent, #087a6d); }
@@ -423,6 +425,7 @@ watch(() => route.params.id, loadAll)
   .creator-card { grid-column: 1 / -1; }
   .feed-heading, .post-item { padding-right: 15px; padding-left: 15px; }
   .mobile-profile-actions { position: fixed; z-index: 35; right: 14px; bottom: calc(82px + env(safe-area-inset-bottom)); left: 14px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .8fr) 44px; gap: 8px; padding: 8px; border: 1px solid rgba(255,255,255,.7); border-radius: 18px; background: rgba(var(--night-muted-rgb, 251, 251, 248), .94); box-shadow: 0 14px 34px rgba(18,21,19,.17); backdrop-filter: blur(12px); }
+  [data-color-mode="dark"] .mobile-profile-actions { border-color: var(--lg-edge); background: var(--lg-glass); }
   .mobile-profile-actions .message-button:nth-last-child(2) { grid-column: span 2; }
   .mobile-profile-actions .message-button, .mobile-profile-actions .follow-button { min-width: 0; }
 }

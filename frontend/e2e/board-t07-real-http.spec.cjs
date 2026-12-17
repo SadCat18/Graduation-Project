@@ -93,7 +93,7 @@ test('T07 real browser auth continuation, comparison, replacement, admin gates, 
   await page.screenshot({ path: path.join(process.env.T07_EVIDENCE_DIR, 'T07-edge-replacement.png'), fullPage: true })
 
   await page.getByLabel('备注').fill('T07 browser continuation; synthetic fixture only')
-  await page.getByRole('button', { name: '重新计算并准备保存' }).click()
+  await page.getByRole('button', { name: '保存方案' }).click()
   await expect(page).toHaveURL(/\/login\?returnTo=/)
   expect(new URL(page.url()).searchParams.get('returnTo')).toBe('/board-assistant')
   const continuation = await page.evaluate(() => JSON.parse(sessionStorage.getItem('board-plan-continuation-v1')))
@@ -118,7 +118,7 @@ test('T07 real browser auth continuation, comparison, replacement, admin gates, 
 
   const prepareSavePromise = page.waitForResponse((response) =>
     matches(response, '/api/skate/board-assistant/evaluate', 'POST'))
-  await page.getByRole('button', { name: '重新计算并准备保存' }).click()
+  await page.getByRole('button', { name: '保存方案' }).click()
   expect((await (await prepareSavePromise).json()).code).toBe(200)
   const saveResponsePromise = page.waitForResponse((response) =>
     matches(response, '/api/user/board-plans', 'POST'))
@@ -187,7 +187,7 @@ test('T07 real browser auth continuation, comparison, replacement, admin gates, 
   await page.getByLabel('方案名称').fill(unknownPlanName)
   await page.getByLabel('备注').fill('SYNTHETIC only; real local HTTP response is intentionally dropped after commit')
   const prepareForUnknownSave = page.waitForResponse((response) => matches(response, '/api/skate/board-assistant/evaluate', 'POST'))
-  await page.getByRole('button', { name: '重新计算并准备保存' }).click()
+  await page.getByRole('button', { name: '保存方案' }).click()
   expect((await prepareForUnknownSave).status()).toBe(200)
   let committedSave
   await page.route('**/api/user/board-plans', async (route) => {
@@ -471,7 +471,7 @@ test('T07 linked wheel adjustment requires explicit confirmation over real HTTP'
   await page.getByLabel('方案名称').fill(linkedPlanName)
   await page.getByLabel('备注').fill('SYNTHETIC only; linked adjustment re-evaluated over real local HTTP')
   const prepareSaveResponse = page.waitForResponse((response) => matches(response, '/api/skate/board-assistant/evaluate', 'POST'))
-  await page.getByRole('button', { name: '重新计算并准备保存' }).click()
+  await page.getByRole('button', { name: '保存方案' }).click()
   const prepared = await (await prepareSaveResponse).json()
   expect(prepared.code).toBe(200)
   expect(linkedRequests.at(-1).expectedCalculationVersion).toBe(result.data.calculationVersion)
@@ -487,7 +487,7 @@ test('T07 linked wheel adjustment requires explicit confirmation over real HTTP'
   await expect(page.locator('.board-notice[role="status"]')).toContainText('已保存方案')
 
   const plansListResponse = page.waitForResponse((response) => matches(response, '/api/user/board-plans', 'GET'))
-  await page.getByRole('link', { name: '查看我的方案', exact: true }).click()
+  await page.getByRole('link', { name: '前往我的方案', exact: true }).click()
   const plans = await (await plansListResponse).json()
   expect(plans.code).toBe(200)
   const savedPlan = plans.data.list.find((plan) => plan.key === saved.data.key && plan.name === linkedPlanName)

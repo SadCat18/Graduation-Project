@@ -3,17 +3,19 @@ package com.skatehub.service;
 import com.skatehub.dao.CommentRepository;
 import com.skatehub.dao.InteractionRepository;
 import com.skatehub.dao.PostRepository;
+import com.skatehub.dao.SkateEquipmentRepository;
 import com.skatehub.dao.UserRepository;
-import com.skatehub.event.GrowthActionCompletedEvent;
 import com.skatehub.pojo.Comment;
 import com.skatehub.pojo.Post;
 import com.skatehub.pojo.User;
 import com.skatehub.pojo.comment.CommentCreateRequest;
+import com.skatehub.util.BizException;
 import com.skatehub.util.CurrentUser;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
+import org.mockito.ArgumentCaptor;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
 
@@ -23,8 +25,12 @@ import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -33,6 +39,7 @@ class PostServiceReplyTest {
     @Mock private PostRepository postRepository;
     @Mock private CommentRepository commentRepository;
     @Mock private UserRepository userRepository;
+    @Mock private SkateEquipmentRepository equipmentRepository;
     @Mock private InteractionRepository interactionRepository;
     @Mock private MessageNotifyService messageNotifyService;
     @Mock private UserGrowthService userGrowthService;
@@ -44,7 +51,7 @@ class PostServiceReplyTest {
 
     @BeforeEach
     void setUp() {
-        postService = new PostService(postRepository, commentRepository, userRepository, interactionRepository,
+        postService = new PostService(postRepository, commentRepository, userRepository, equipmentRepository, interactionRepository,
                 messageNotifyService, userGrowthService, eventPublisher, moderationRuleService);
         currentUser = new CurrentUser(2L, "USER", "reply-user");
     }
@@ -94,8 +101,9 @@ class PostServiceReplyTest {
 
         assertThat(saved.getParentId()).isEqualTo(10L);
         assertThat(saved.getReplyToUserId()).isEqualTo(1L);
+        assertThat(saved.getReplyToCommentId()).isEqualTo(10L);
         verify(userGrowthService).grantExp(2L, "COMMENT_REPLY", "COMMENT", 12L, 2);
-        verify(messageNotifyService).send(1L, "COMMENT", "你的评论收到回复：我也这么练", "POST", 7L);
+        verify(messageNotifyService).send(1L, "COMMENT", "你的评论收到回复：我也这么练", "COMMENT", 12L);
     }
 
     @Test
@@ -114,7 +122,79 @@ class PostServiceReplyTest {
         postService.addComment(currentUser, 7L, request);
 
         verify(userGrowthService).grantExp(2L, "COMMENT_CREATE", "COMMENT", 13L, 3);
-        verify(messageNotifyService).send(1L, "COMMENT", "你的帖子收到新评论：ollie 练习", "POST", 7L);
+        verify(messageNotifyService).send(1L, "COMMENT", "你的帖子收到新评论：ollie 练习", "COMMENT", 13L);
+    }
+
+    @Test
+    void nestedReplyNotifiesTheSelectedAuthorAndNotTheThreadStarter() {
+        stubThread();
+        var request = nestedReply(11L, "这套轮子在粗地好用吗？");
+        var result = postService.addComment(currentUser, 7L, request);
+        assertThat(result.getParentId()).isEqualTo(10L);
+        assertThat(result.getReplyToCommentId()).isEqualTo(11L);
+        assertThat(result.getReplyToUserId()).isEqualTo(3L);
+        assertThat(result.getContent()).isEqualTo("这套轮子在粗地好用吗？");
+        verify(messageNotifyService).send(3L, "COMMENT", "你的评论收到回复：这套轮子在粗地好用吗？", "COMMENT", 12L);
+        verifyNoMoreInteractions(messageNotifyService);
+    }
+
+    @Test
+    void directReplyToLegacyDeepCommentStillAppearsUnderItsOriginalRoot() {
+        stubThread();
+        var request = nestedReply(null, "谢谢补充！");
+        request.setParentId(11L);
+        var reply = postService.addComment(currentUser, 7L, request);
+        assertThat(reply.getParentId()).isEqualTo(10L);
+        assertThat(reply.getReplyToCommentId()).isEqualTo(11L);
+        assertThat(reply.getReplyToUserId()).isEqualTo(3L);
+    }
+
+    @Test
+    void staleOrDifferentThreadTargetDoesNotSaveOrNotify() {
+        when(postRepository.findById(7L)).thenReturn(Optional.of(post(7L, 1L)));
+        when(commentRepository.findById(10L)).thenReturn(Optional.of(comment(10L, 7L, 1L, 0L, null, "开楼")));
+        when(commentRepository.findById(11L)).thenReturn(Optional.of(comment(11L, 7L, 3L, 0L, null, "另一条评论")));
+        assertThatThrownBy(() -> postService.addComment(currentUser, 7L, nestedReply(11L, "谢谢补充！")))
+                .isInstanceOf(BizException.class).hasMessageContaining("回复对象");
+        assertThatThrownBy(() -> postService.addComment(currentUser, 7L, nestedReply(51L, "谢谢补充！")))
+                .isInstanceOf(BizException.class).hasMessageContaining("回复对象");
+        verify(commentRepository, never()).save(any(Comment.class));
+        verifyNoMoreInteractions(messageNotifyService);
+    }
+
+    @Test
+    void exactFiveHundredLimitSavesWholeReplyAndBoundsNotificationWithoutBreakingEmoji() {
+        stubThread();
+        String text = "字".repeat(189) + "🛹" + "文".repeat(309);
+        assertThat(text).hasSize(500);
+        Comment result = postService.addComment(currentUser, 7L, nestedReply(11L, text));
+        var notification = ArgumentCaptor.forClass(String.class);
+        verify(messageNotifyService).send(eq(3L), eq("COMMENT"), notification.capture(), eq("COMMENT"), eq(12L));
+        assertThat(notification.getValue()).isEqualTo("你的评论收到回复：" + "字".repeat(189) + "…");
+        assertThat(result.getContent()).isEqualTo(text);
+        assertThatThrownBy(() -> postService.addComment(currentUser, 7L, nestedReply(11L, text + "字")))
+                .isInstanceOf(BizException.class).hasMessageContaining("500");
+        verify(commentRepository).save(any(Comment.class));
+        verifyNoMoreInteractions(messageNotifyService);
+    }
+
+    private void stubThread() {
+        when(postRepository.findById(7L)).thenReturn(Optional.of(post(7L, 1L)));
+        when(commentRepository.findById(10L)).thenReturn(Optional.of(comment(10L, 7L, 1L, 0L, null, "开楼")));
+        when(commentRepository.findById(11L)).thenReturn(Optional.of(comment(11L, 7L, 3L, 10L, 1L, "跟贴")));
+        when(commentRepository.save(any(Comment.class))).thenAnswer(invocation -> {
+            Comment saved = invocation.getArgument(0);
+            saved.setCommentId(12L);
+            return saved;
+        });
+    }
+
+    private CommentCreateRequest nestedReply(Long commentId, String content) {
+        var request = new CommentCreateRequest();
+        request.setParentId(10L);
+        request.setReplyToCommentId(commentId);
+        request.setContent(content);
+        return request;
     }
 
     @Test

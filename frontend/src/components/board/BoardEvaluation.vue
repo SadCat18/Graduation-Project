@@ -1,25 +1,27 @@
 <script setup>
-import { categoryLabels, labelState, money, optionLabel, reasonLabel, ruleLabels, safeSource, sourceDate, isReference } from '../../board/state'
+import { categoryLabels, labelState, money, reasonLabel, isReference } from '../../board/state'
 import { itemName } from '../../board/presentation'
 import BoardItemFacts from './BoardItemFacts.vue'
 import BoardChecks from './BoardChecks.vue'
 import BoardPricing from './BoardPricing.vue'
-defineProps({ evaluation: { type: Object, required: true }, title: String, condensed: Boolean })
+import BoardPlanTitle from './BoardPlanTitle.vue'
+defineProps({ evaluation: { type: Object, required: true }, title: String, condensed: Boolean, budgetCents: Number })
 </script>
 <template>
   <section class="board-evaluation">
-    <h3>{{ title || (evaluation.kind === 'COMPLETE' ? '成品整板' : '组装方案') }}</h3>
-    <BoardPricing :evaluation="evaluation" :sources="false" /><p>{{ labelState(evaluation.snapshotState || evaluation.validationState) }}</p>
-    <p v-if="evaluation.totalCents != null && evaluation.budgetDeltaCents != null">{{ isReference(evaluation) ? '参考' : '' }}{{ evaluation.budgetDeltaCents >= 0 ? '预算剩余' : '超出预算' }} {{ money(Math.abs(evaluation.budgetDeltaCents)) }}</p>
+    <h3><BoardPlanTitle :title="title || (evaluation.kind === 'COMPLETE' ? '成品整板' : '组装方案')" /></h3>
+    <BoardPricing :evaluation="evaluation" :sources="false" :budget-cents="budgetCents" show-budget />
+    <p v-if="evaluation.snapshotState || !isReference(evaluation) || evaluation.validationState !== 'REFERENCE_ESTIMATE'" class="gear-check-state">
+      {{ labelState(evaluation.snapshotState || evaluation.validationState) }}
+    </p>
     <p v-if="evaluation.historicalCopy">历史方案复制：保留原价格，不代表当前有效价格。</p>
-    <component :is="condensed ? 'details' : 'section'">
+    <component v-if="!condensed || evaluation.reasons?.length || evaluation.missing?.length || evaluation.checks?.length" :is="condensed ? 'details' : 'section'">
     <summary v-if="condensed">搭配检查与推荐依据{{ evaluation.missing?.length ? ` · ${evaluation.missing.length} 项待补` : '' }}</summary>
     <ul v-if="evaluation.reasons?.length"><li v-for="reason in evaluation.reasons" :key="reason">{{ reasonLabel(reason) }}</li></ul>
     <ul v-if="evaluation.missing?.length"><li v-for="reason in evaluation.missing" :key="reason">资料缺口：{{ reasonLabel(reason, isReference(evaluation)) }}</li></ul>
-    <h4>规则解释与检查</h4>
-    <BoardChecks :checks="evaluation.checks || []" />
+    <BoardChecks v-if="evaluation.checks?.length || !condensed" :checks="evaluation.checks || []" />
     </component>
-    <details><summary>查看配件规格、包装与来源</summary>
+    <details v-if="evaluation.items?.length"><summary>查看配件规格、包装与来源</summary>
     <article v-for="item in evaluation.items || []" :key="item.variantKey" class="board-item">
       <h4>{{ categoryLabels[item.category] }} · {{ itemName(item) }}</h4>
       <BoardItemFacts :item="item" />

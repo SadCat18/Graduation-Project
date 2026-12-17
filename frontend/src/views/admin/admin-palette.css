@@ -9,6 +9,8 @@
   --admin-accent: var(--lg-accent);
   --admin-strong: #153b31;
   --admin-on-tone: #fff;
+  --admin-on-strong: var(--admin-on-tone);
+  --admin-meter: var(--admin-strong);
   --admin-success: #18603b;
   --admin-success-bg: #edf7ee;
   --admin-success-line: #b8d3c1;
@@ -24,8 +26,10 @@
   color: var(--admin-text);
 }
 .app-shell[data-color-mode="dark"] :is(.admin-layout,.training-admin) {
-  --admin-strong: #cce785;
-  --admin-on-tone: #121e18;
+  --admin-strong: var(--lg-primary);
+  --admin-on-strong: var(--lg-on-primary);
+  --admin-on-tone: var(--lg-bg);
+  --admin-meter: var(--lg-accent);
   --admin-success: #a5dfb8;
   --admin-success-bg: #1b352b;
   --admin-success-line: #476959;
@@ -48,6 +52,17 @@
 .admin-layout :is(input:not([type=checkbox],[type=radio]),textarea,select) { background: var(--admin-surface); color: var(--admin-text); }
 .admin-layout :is(input,textarea)::placeholder { color: var(--admin-muted); }
 .admin-layout :is(input[type=checkbox],input[type=radio]) { accent-color: var(--admin-accent); }
+/* Legacy review controls include light-only chips and banners. */
+.app-shell[data-color-mode="dark"] .admin-layout .template-chip {
+  border-color: var(--admin-line);
+  background: var(--admin-tint);
+}
+.app-shell[data-color-mode="dark"] .admin-layout .template-chip:hover { border-color: var(--admin-accent); }
+.app-shell[data-color-mode="dark"] .admin-layout .news-sync-floating { background: var(--admin-surface); }
+.app-shell[data-color-mode="dark"] .admin-layout .news-inline-tip { background: var(--admin-warning-bg); }
+.app-shell[data-color-mode="dark"] .admin-layout :is(.health-range button, .trend-chart, .donut-chart, .funnel-chart):focus-visible {
+  outline: 2px solid var(--lg-focus);
+}
 .admin-layout .content-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .admin-layout .content-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
 .admin-layout .content-tabs [aria-current=page] { color: var(--admin-text); background: var(--admin-tint); border-color: var(--lg-input-border); font-weight: 700; }
