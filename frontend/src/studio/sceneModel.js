@@ -3,6 +3,7 @@ import {
   Group, LatheGeometry, Mesh, RingGeometry, Shape, Vector2, Vector3
 } from 'three'
 import { deckOutline, deckSurfaceHeight, STUDIO_SLOTS } from './sceneDimensions'
+import { STREET_MODEL_METER_TO_SCENE } from './streetModelRegistry'
 
 const X = new Vector3(1, 0, 0), Y = new Vector3(0, 1, 0)
 const PI2 = Math.PI * 2
@@ -111,8 +112,26 @@ function wheelBore(parent, g, material, lateral, y, z) {
   return ring
 }
 
-export function createBoardModel(data, m) {
+// GLB resources belong to the renderer's cache. Each mount clones only nodes,
+// not expensive geometry, textures or materials.
+function mountedStreetModel(group, asset, position, rotation = 0, keepMesh = null, scale = [1,1,1]) {
+  const wrapper = new Group(), clone = asset.scene.clone(true), discard = []
+  clone.traverse(object => {
+    if (!object.isMesh) return
+    if (keepMesh && !keepMesh(object)) discard.push(object)
+    else object.userData.streetBorrowed = true
+  })
+  for (const object of discard) object.removeFromParent()
+  wrapper.position.set(...position)
+  wrapper.rotation.y = rotation
+  wrapper.scale.set(...scale.map(value => value * STREET_MODEL_METER_TO_SCENE))
+  wrapper.add(clone); group.add(wrapper)
+}
+const inScene = value => value * STREET_MODEL_METER_TO_SCENE
+
+export function createBoardModel(data, m, street = {}) {
   const d = data.dimensions, model = new Group()
+  const loadedDeck = street.DECK, loadedTruck = street.TRUCK, loadedWheel = street.WHEEL
   const parts = [], anchors = new Map(), reusable = new Map()
   function part(category, explode = [0, 0, 0]) {
     const target = new Group()
@@ -126,14 +145,16 @@ export function createBoardModel(data, m) {
     if (!anchors.has(category)) anchors.set(category, { group, local: new Vector3(...local) })
   }
   const mountOffset = d.deckWheelbase / 2 + MOUNT_HALF_Z
-  const mountingBottom = -d.deckThickness - d.riser
-  const axleY = mountingBottom - d.truckHeight
   const lateralH = d.axleWidth / 2
-  const wheelX = lateralH - d.wheelWidth / 2 - .30
+  const axleClearance = loadedTruck ? inScene(loadedTruck.item.anchors.shaftClearanceM) : .30
+  const wheelX = lateralH - d.wheelWidth / 2 - axleClearance
   const radius = d.wheelDiameter / 2
+  let floor = -d.deckThickness
   const deck = part('DECK')
   anchor('DECK', deck, [-d.deckWidth * .06, 1.1, -d.deckLength * .27])
-  if (data.present.DECK) {
+  if (data.present.DECK && loadedDeck) {
+    mountedStreetModel(deck, loadedDeck, [0,0,0], 0, mesh => mesh.name !== loadedDeck.item.anchors.gripNode)
+  } else if (data.present.DECK) {
     deck.add(new Mesh(surface(d, -d.deckThickness, false), m.deck))
     deck.add(new Mesh(surface(d, 0, true), m.maple))
     deck.add(new Mesh(sidewall(d), m.rail))
@@ -144,7 +165,11 @@ export function createBoardModel(data, m) {
   }
   const grip = part('GRIP', [0, 8.3, 0])
   anchor('GRIP', grip, [0, .3, d.deckLength * .08])
-  if (data.present.GRIP) {
+  if (data.present.GRIP && loadedDeck) {
+    mountedStreetModel(grip, loadedDeck, [0,0,0], 0, mesh => mesh.name === loadedDeck.item.anchors.gripNode, [
+      Math.min(1, d.gripWidth / d.deckWidth), 1, Math.min(1, d.gripLength / d.deckLength)
+    ])
+  } else if (data.present.GRIP) {
     grip.add(new Mesh(surface(d, .145, true, Math.min(.968, d.gripWidth / d.deckWidth),
       Math.min(.974, d.gripLength / d.deckLength)), m.grip))
   }
@@ -159,10 +184,19 @@ export function createBoardModel(data, m) {
   const wheelPrintFine = [faceRing(radius * .628, radius * .636, -1), faceRing(radius * .628, radius * .636, 1)]
 
   for (const end of [-1, 1]) {
-    const z = end * mountOffset
+    const truckAnchor = loadedDeck?.item.anchors[end > 0 ? 'frontTruck' : 'rearTruck']
+    const [x, deckBottom, boltZ] = truckAnchor?.map(inScene) || [0,-d.deckThickness,end * mountOffset]
+    const mountingBottom = deckBottom - d.riser
+    const axleAnchor = loadedTruck?.item.anchors.axle
+    const axleY = mountingBottom + (axleAnchor ? inScene(axleAnchor[1]) : -d.truckHeight)
+    const z = boltZ + (axleAnchor ? end * inScene(axleAnchor[2]) : 0)
+    if (data.present.WHEEL || data.present.TRUCK) floor = Math.min(floor, axleY - radius)
     const truck = part('TRUCK', [0, -8.8, end * 2.3])
-    if (end === -1) anchor('TRUCK', truck, [0, axleY + .70, z])
-    if (data.present.TRUCK) {
+    if (end === -1) anchor('TRUCK', truck, [x, axleY + .70, z])
+    if (data.present.TRUCK && loadedTruck) {
+      mountedStreetModel(truck, loadedTruck, [x,mountingBottom,boltZ],
+        loadedTruck.item.anchors[end > 0 ? 'frontRotateY' : 'rearRotateY'])
+    } else if (data.present.TRUCK) {
       const plate = new Mesh(plateG, m.alloy); plate.position.set(0, mountingBottom - .45, z); truck.add(plate)
       // Cast hanger: tapered, sloping arms join the pivot, with the steel axle separate.
       for (const side of [-1, 1]) {
@@ -176,15 +210,15 @@ export function createBoardModel(data, m) {
       cBetween(reusable, truck, 'lock-pin', [0,axleY-.22,z-1.46*end], [0,axleY-.55,z-1.39*end], .63,.63,m.blackAlloy,6)
     }
     const pad = part('RISER', [0,-4.15, end * 1.3])
-    if (end === 1) anchor('RISER', pad, [0, -d.deckThickness - .18, z])
+    if (end === 1) anchor('RISER', pad, [x, deckBottom - .18, boltZ])
     if (padG) {
-      const mesh = new Mesh(padG,m.riser); mesh.position.set(0,-d.deckThickness - d.riser * .5,z); pad.add(mesh)
+      const mesh = new Mesh(padG,m.riser); mesh.position.set(x,deckBottom - d.riser * .5,boltZ); pad.add(mesh)
     }
     const hardware = part('HARDWARE', [-1,4.1, end * 1.8])
-    if (end === 1) anchor('HARDWARE', hardware, [1.8, .55, z + MOUNT_HALF_Z * .6])
+    if (end === 1) anchor('HARDWARE', hardware, [1.8, .55, boltZ + MOUNT_HALF_Z * .6])
     if (data.present.HARDWARE) {
       for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-        const x = MOUNT_HALF_X * sx, mountZ = z + sz * MOUNT_HALF_Z
+        const x = MOUNT_HALF_X * sx, mountZ = boltZ + sz * MOUNT_HALF_Z
         const surfaceY = deckSurfaceHeight(x, mountZ, d)
         cBetween(reusable, hardware, 'screw-shank', [x,surfaceY+.04,mountZ], [x,surfaceY-d.hardwareLength,mountZ], .19,.19,m.steel,10)
         const y = surfaceY + (data.present.GRIP ? .175 : .045)
@@ -198,7 +232,10 @@ export function createBoardModel(data, m) {
       const idx = side > 0 ? 1 : 0
       const wheel = part('WHEEL', [side * 7.7, -12.35, end * 4.3])
       if (end === -1 && side === 1) anchor('WHEEL', wheel, [side * (lateralH - .35), axleY+.66,z])
-      if (data.present.WHEEL) {
+      if (data.present.WHEEL && loadedWheel) {
+        const rotation = loadedWheel.item.anchors[side > 0 ? 'rightRotateY' : 'leftRotateY']
+        mountedStreetModel(wheel, loadedWheel, [x + side * wheelX,axleY,z], rotation)
+      } else if (data.present.WHEEL) {
         const roller = new Mesh(wheelG,m.wheel); roller.quaternion.setFromUnitVectors(Y,X)
         roller.position.set(side * wheelX,axleY,z); wheel.add(roller)
         const outer = side * (wheelX + d.wheelWidth / 2)
@@ -208,7 +245,7 @@ export function createBoardModel(data, m) {
       const bearings = part('BEARING', [side * 11.3,-12.35, end * 4.3])
       if (end === 1 && side === 1) anchor('BEARING', bearings, [side * (lateralH - .17),axleY+.42,z])
       if (data.present.BEARING) {
-        const outer = lateralH - .30, inner = outer - d.wheelWidth
+        const outer = lateralH - axleClearance, inner = outer - d.wheelWidth
         // Eight bearings in all: one at the inner and outer face of each wheel.
         for (const s of [-1,1]) {
           const x = side * (s > 0 ? outer : inner), face = side * s
@@ -227,10 +264,10 @@ export function createBoardModel(data, m) {
     object.userData.category = parent?.userData.category || 'DECK'
   })
   const geometries = new Set([...reusable.values(), plateG, padG, wheelG, keyholes, ...bearingOuter, ...bearingSeal, ...wheelPrint, ...wheelPrintFine].filter(Boolean))
-  model.traverse(object => { if (object.isMesh) geometries.add(object.geometry) })
+  model.traverse(object => { if (object.isMesh && !object.userData.streetBorrowed) geometries.add(object.geometry) })
   return {
     model, anchors, parts, maxRadius: radius,
-    baseY: (data.present.WHEEL || data.present.TRUCK ? axleY - radius : -d.deckThickness) - .16,
+    baseY: floor - .16,
     dispose() { for (const g of geometries) g.dispose() },
     categories: Object.keys(STUDIO_SLOTS).filter(key => data.present[key])
   }

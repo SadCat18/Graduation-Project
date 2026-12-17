@@ -33,6 +33,7 @@ class BoardStudioAcceptanceTest {
     private static final String PLANS="/api/user/board-plans";
     private static final String DECK="DECK-001--width-8-25-length-31-95-wheelbase-14-25";
     private static final String BRIDGE="TRUCK-001--size-149-stage-11-standard";
+    private static final String WHEEL_54="WHEEL-001--diameter-54-hardness-99a-shape-formula-four-classic";
     @Autowired ObjectMapper json;
     @Autowired TestRestTemplate http;
     @Autowired BoardCatalogService catalog;
@@ -44,6 +45,14 @@ class BoardStudioAcceptanceTest {
         JsonNode reference=json.readTree(Files.readString(Path.of("docs/equipment-data/normalized-equipment.reference.v2.json")));
         var result=catalog.importDataset(reference,catalog.catalogVersion(),91L);
         assertThat(result.errors()).isEmpty();
+        // The released read-only reference data has older nominal values for
+        // these wheels. Apply the existing reviewed candidate only in this H2
+        // fixture, never on startup or in production.
+        var pilot=json.readTree(Files.readString(Path.of("docs/equipment-data/studio-starter-pilot-20261217.json")));
+        assertThat(catalog.importDataset(pilot,catalog.catalogVersion(),91L).errors()).isEmpty();
+        JsonNode wheel54=ok(HttpMethod.GET,BOARD+"/variants/"+WHEEL_54,null,null).path("variant").path("specs");
+        assertThat(wheel54.path("widthMm").asDouble()).isEqualTo(33.5d);
+        assertThat(wheel54.path("contactPatchMm").asDouble()).isEqualTo(16.5d);
         User owner=user("studio_accept_user","13900008134"),other=user("studio_other_user","13900008135");
         String ownerToken=token(owner),otherToken=token(other);
         assertThat(ok(HttpMethod.GET,BOARD+"/catalog?category=TRUCK&keyword=Independent",null,null).path("total").asInt()).isPositive();
@@ -89,7 +98,8 @@ class BoardStudioAcceptanceTest {
                 task.redirectOutput(log.toFile());
                 task.environment().put("REF_BACKEND",http.getRootUri());
                 task.environment().put("REF_EVIDENCE",evidence.toString());
-                task.environment().put("REF_DIST",Path.of("frontend/dist").toAbsolutePath().toString());
+                task.environment().put("REF_DIST",System.getenv().getOrDefault("REF_DIST",
+                        Path.of("frontend/dist").toAbsolutePath().toString()));
                 task.environment().put("STUDIO_BROWSER_TOKEN",ownerToken);
                 var process=task.start();
                 try {

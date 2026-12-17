@@ -2,7 +2,13 @@ const { test, expect } = require('@playwright/test')
 const path=require('node:path'), fs=require('node:fs')
 const designTestId='board-stage'
 const liveEngine=/skate-board-3d(?:\.|-)|three\.(?:core|module)/
+const deck='DECK-001--width-8-25-length-31-95-wheelbase-14-25'
+const bridge144='TRUCK-001--size-144-stage-11-standard'
 const bridge='TRUCK-001--size-149-stage-11-standard'
+const wheel52='WHEEL-001--diameter-52-hardness-99a-shape-formula-four-classic'
+const wheel54='WHEEL-001--diameter-54-hardness-99a-shape-formula-four-classic'
+const models=url=>url.endsWith('.glb')
+const expectModel=(stage,part,key)=>expect(stage).toHaveAttribute('data-model-'+part,key,{timeout:12000})
 const awaitCall=(page,pathname,method)=>page.waitForResponse(r=>new URL(r.url()).pathname===pathname&&r.request().method()===method)
 const loadEnv=page=>page.addInitScript(token=>{
   localStorage.setItem('skate_token',token)
@@ -14,6 +20,7 @@ const desktopShot=(page,name)=>page.screenshot({path:path.join(process.env.REF_E
 
 test('real studio desktop: download boundary, rendered geometry, 144→149→undo, genuine save and private-safe share',async({page})=>{
   await page.setViewportSize({width:1440,height:950})
+  await page.emulateMedia({reducedMotion:'reduce'})
   const loads=[]; const errors=[]
   page.on('request',r=>loads.push(new URL(r.url()).pathname));page.on('pageerror',e=>errors.push(e.message))
   await loadEnv(page)
@@ -29,6 +36,7 @@ test('real studio desktop: download boundary, rendered geometry, 144→149→und
   const enable=page.getByRole('button',{name:/开启实时 3D|开启 3D|进入 3D/})
   if(await enable.isVisible()){
     expect(loads.filter(x=>liveEngine.test(x))).toHaveLength(0)
+    expect(loads.filter(models)).toHaveLength(0)
     await enable.click()
   }
   await expect(stage).toHaveAttribute('data-render-state','live',{timeout:35000})
@@ -40,6 +48,10 @@ test('real studio desktop: download boundary, rendered geometry, 144→149→und
   expect(engineResources.reduce((acc,r)=>acc+r.encodedBodySize,0)).toBeLessThanOrEqual(1_500_000)
   fs.writeFileSync(path.join(process.env.REF_EVIDENCE,'renderer-resource-bytes.json'),JSON.stringify(engineResources,null,2))
   await expect(stage).toHaveAttribute('data-axle-width','20.955')
+  await expectModel(stage,'deck',deck)
+  await expectModel(stage,'truck',bridge144)
+  await expectModel(stage,'wheel',wheel52)
+  expect(loads.filter(models)).toHaveLength(3)
   await desktopShot(page,'desktop-live')
   const canvas=page.getByTestId('studio-renderer')
   const box=await canvas.boundingBox(), frame=Number(await stage.getAttribute('data-frame-count'))
@@ -57,15 +69,43 @@ test('real studio desktop: download boundary, rendered geometry, 144→149→und
   const desktopPicker=page.getByTestId('studio-picker-dialog')
   await expect(desktopPicker).toBeVisible()
   await expect(desktopPicker.getByRole('searchbox')).toBeVisible()
+  await page.waitForFunction(() => document.querySelector('.studio-stage-shell').getAnimations().every(a => a.playState !== 'running'))
+  const cameraBefore=await stage.getAttribute('data-camera-pose')
+  expect(cameraBefore).toBeTruthy()
   const variant=desktopPicker.getByRole('combobox',{name:/选择.*Stage 11 Polished Standard.*规格/})
   const choice=variant.first()
   await choice.selectOption(bridge)
   const card=choice.locator('xpath=ancestor::article[1]')
   await card.getByRole('button',{name:'加入组装',exact:true}).click()
   await expect(stage).toHaveAttribute('data-axle-width','21.590')
+  await expectModel(stage,'truck',bridge)
+  await expect(stage).toHaveAttribute('data-camera-pose',cameraBefore)
   await expect(stage).toHaveAttribute('data-view','exploded')
   await desktopPicker.getByRole('button',{name:'撤销',exact:true}).click()
   await expect(stage).toHaveAttribute('data-axle-width','20.955')
+  await expectModel(stage,'truck',bridge144)
+  expect(loads.filter(models)).toHaveLength(4)
+
+  // Switch from the public catalogue while preserving the rest of the build.
+  // Make it an active draft so the return path is also exercised.
+  await choice.selectOption(bridge)
+  await card.getByRole('button',{name:'加入组装',exact:true}).click()
+  await expectModel(stage,'truck',bridge)
+  await desktopPicker.getByRole('link',{name:'浏览配件库'}).click()
+  await expect(page).toHaveURL(/\/parts\?from=studio$/)
+  const search=page.getByRole('searchbox',{name:'品牌、型号或规格名称'})
+  await search.fill('Spitfire')
+  await page.getByRole('button',{name:'搜索',exact:true}).click()
+  const wheel=page.locator('.studio-part-card').filter({has:page.getByRole('heading',{name:/Spitfire.*Formula Four Classic/i})}).first()
+  await wheel.getByRole('combobox',{name:/规格/}).selectOption(wheel54)
+  await wheel.getByRole('button',{name:'换成此件',exact:true}).click()
+  await expect(page).toHaveURL(/\/board-studio\?browse=return$/)
+  if (await enable.isVisible()) await enable.click()
+  await expect(stage).toHaveAttribute('data-wheel-diameter','5.40')
+  await expectModel(stage,'wheel',wheel54)
+  await expectModel(stage,'truck',bridge)
+  await expectModel(stage,'deck',deck)
+  await page.getByTestId('studio-picker-open').click()
   await desktopPicker.getByRole('button',{name:'保存搭配',exact:true}).click()
   await expect(page.getByTestId('studio-preview-status')).toHaveText('我的草稿')
   await page.getByRole('textbox',{name:'搭配名称'}).fill('真实浏览器验收 · 私有名称')
@@ -82,6 +122,19 @@ test('real studio desktop: download boundary, rendered geometry, 144→149→und
   expect(link).not.toContain(snap.key)
   expect(decodeURIComponent(link)).not.toContain('私有名称')
   expect(link).toContain('t=TRUCK-001')
+  expect(link).toContain(wheel54)
+  await page.keyboard.press('Escape')
+  if (!(await desktopPicker.isVisible())) await page.getByTestId('studio-picker-open').click()
+  await desktopPicker.getByRole('button',{name:'更多搭配选项',exact:true}).click()
+  await page.getByRole('link',{name:'前往我的方案'}).click()
+  await expect(page).toHaveURL(/\/profile\/board-plans$/)
+  await page.getByRole('button',{name:'查看真实浏览器验收 · 私有名称',exact:true}).click()
+  await page.getByRole('link',{name:'打开到装板工作室',exact:true}).click()
+  await expect(page).toHaveURL(/\/board-studio\?plan=/)
+  if (await enable.isVisible()) await enable.click()
+  await expectModel(stage,'truck',bridge)
+  await expectModel(stage,'wheel',wheel54)
+  await expectModel(stage,'deck',deck)
   expect(errors).toEqual([])
 })
 

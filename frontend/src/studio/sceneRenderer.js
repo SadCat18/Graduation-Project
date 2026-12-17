@@ -7,6 +7,8 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { createBoardMaterials } from './sceneMaterials'
 import { createBoardModel } from './sceneModel'
 import { normalizeBoardScene, normalizeStageView } from './sceneDimensions'
+import { streetModelForSelection } from './streetModelRegistry'
+import { createStreetAssetCache, disposeStreetScene, loadStreetModel } from './streetModelAssets'
 
 const PRESETS = {
   assembled: { theta: .97, phi: 1.19, roll: .12, expanded: 0 },
@@ -18,6 +20,7 @@ const TRACK_KEYS = ['theta', 'phi', 'roll', 'expanded']
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n))
 const shorter = (from, to) => from + Math.atan2(Math.sin(to - from), Math.cos(to - from))
 const ACCENT = new Color(0x95d6b0)
+const STREET_SLOTS = ['DECK','TRUCK','WHEEL']
 
 export function createStageRenderer(canvas, options) {
   let renderer, materials, shadowGeometry, environmentTexture, room, pmrem
@@ -60,6 +63,8 @@ export function createStageRenderer(canvas, options) {
   const cameraSpace = new Box3(), worldBounds = new Box3()
   const hotspotWorld = new Vector3()
   const tinted = new Map()
+  const streetCache = createStreetAssetCache(loadStreetModel, value => disposeStreetScene(value.scene))
+  let selectionEpoch = 0, selectionSignature = '', appliedModels = {}
   const meshes = []
   let model, data, width = 0, height = 0, frame = 0, framesDrawn = 0, lastTime = null
   let released = false, visible = true, lost = false, needsPosition = true, reduced = !!options.reduced
@@ -72,7 +77,7 @@ export function createStageRenderer(canvas, options) {
     for (const mesh of meshes) {
       const original = mesh.userData.studioOriginalMaterial
       const chosen = mesh.userData.category === active
-      if (chosen && original.emissive) {
+      if (chosen && original?.emissive) {
         if (!tinted.has(original)) {
           const copy = original.clone()
           copy.emissive.copy(ACCENT)
@@ -85,12 +90,12 @@ export function createStageRenderer(canvas, options) {
     schedule()
   }
 
-  function setSelection(selection) {
-    const next = normalizeBoardScene(selection)
-    if (next.signature === data?.signature) return
+  function rebuild(next, assets) {
+    const candidate = createBoardModel(next, materials, assets)
     if (model) { scene.remove(model.model); model.dispose() }
     data = next
-    model = createBoardModel(data, materials)
+    model = candidate
+    appliedModels = Object.fromEntries(Object.entries(assets).map(([slot, asset]) => [slot, asset.item.key]))
     meshes.length = 0
     model.model.traverse(object => {
       if (!object.isMesh) return
@@ -100,8 +105,37 @@ export function createStageRenderer(canvas, options) {
     scene.add(model.model)
     positionParts()
     select(active)
-    needsPosition = true
+    // Swapping models does not reset an already framed camera; opening the
+    // drawer, resizing, orbiting and choosing a new preset still reframe it.
+    if (!framesDrawn) needsPosition = true
     schedule()
+  }
+
+  function setSelection(selection) {
+    if (released || lost) return
+    const next = normalizeBoardScene(selection)
+    const wanted = STREET_SLOTS.flatMap(slot => {
+      const item = streetModelForSelection(slot, selection?.[slot])
+      return item ? [[slot,item]] : []
+    })
+    const signature = JSON.stringify([next.signature, wanted.map(([slot,item]) => [slot,item.key])])
+    if (signature === selectionSignature) return
+    selectionSignature = signature
+    const epoch = ++selectionEpoch
+    const cached = () => Object.fromEntries(wanted.flatMap(([slot,item]) => {
+      const asset = streetCache.ready(item)
+      return asset ? [[slot,asset]] : []
+    }))
+    const available = cached()
+    rebuild(next, available)
+    if (wanted.every(([slot]) => available[slot])) return
+    void Promise.all(wanted.map(([,item]) => streetCache.request(item))).then(() => {
+      if (released || lost || epoch !== selectionEpoch) return
+      const completed = cached()
+      if (wanted.some(([slot]) => completed[slot] !== available[slot])) rebuild(next, completed)
+    }).catch(() => {
+      // A malformed optional asset must not take the procedural board away.
+    })
   }
 
   function setView(view) {
@@ -212,7 +246,9 @@ export function createStageRenderer(canvas, options) {
     try {
       renderer.render(scene, camera)
       framesDrawn++
-      options.frame?.(projections(), framesDrawn)
+      const pose = [...camera.position.toArray(), ...camera.quaternion.toArray(),
+        camera.left,camera.right,camera.top,camera.bottom].map(value => value.toFixed(5)).join(':')
+      options.frame?.(projections(), framesDrawn, appliedModels, pose)
       if (framesDrawn === 1) options.ready?.()
     } catch (error) {
       lost = true
@@ -247,11 +283,13 @@ export function createStageRenderer(canvas, options) {
     dispose() {
       if (released) return
       released = true
+      ++selectionEpoch
       if (frame) cancelAnimationFrame(frame)
       canvas.removeEventListener('webglcontextlost', contextLost)
       model?.dispose()
       for (const material of tinted.values()) material.dispose()
       tinted.clear(); meshes.length = 0
+      streetCache.dispose()
       materials.dispose(); shadowGeometry.dispose()
       environmentTexture.dispose(); scene.clear()
       renderer.dispose()

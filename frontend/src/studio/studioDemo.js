@@ -13,7 +13,7 @@ const item = (category,key,label,specs,sources = []) => ({category,key,productKe
 const bridge=(size, width)=>item('TRUCK', `TRUCK-001--size-${size}-stage-11-standard`, `Independent Stage 11 · ${size}`,
   {sizeCode:String(size),axleWidthInch:width,heightMm:55}, [source(bridgeBrand,'Independent 轴宽图表'),source(bridgeSeller,'NHS 配置指南')])
 const wheel=size=>item('WHEEL',`WHEEL-001--diameter-${size}-hardness-99a-shape-formula-four-classic`, `Spitfire Formula Four Classic · ${size} mm`,
-  {diameterMm:size,widthMm:size===52?32:33.5,hardnessValue:99,hardnessScale:'A'}, [source('https://www.spitfirewheels.com/formulafour/','Spitfire Formula Four 规格资料')])
+  {diameterMm:size,widthMm:size===52?32:33.5,contactPatchMm:size===52?15.5:16.5,hardnessValue:99,hardnessScale:'A'}, [source('https://www.spitfirewheels.com/formulafour/','Spitfire Formula Four 规格资料')])
 export const studyParts=Object.freeze({
   DECK:[item('DECK','DECK-001--width-8-25-length-31-95-wheelbase-14-25','街式双翘 · 8.25″', {widthInch:8.25,lengthInch:31.95,wheelbaseInch:14.25, noseInch:6.88, tailInch:6.63}, [source(deckSource,'Powell Peralta 243 K26 规格')])],
   TRUCK:[bridge(144,8.25),bridge(149,8.50)],

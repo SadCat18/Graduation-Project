@@ -13,6 +13,7 @@ const props = defineProps({
 })
 const emit = defineEmits(['select', 'available'])
 const stage = ref(null), canvas = ref(null), hotspots = ref({}), hovered = ref('')
+const modelKeys = ref({})
 const renderState = ref(props.interactive ? 'loading' : 'static')
 const descriptor = useId()
 const view = computed(() => normalizeStageView(props.view))
@@ -53,9 +54,17 @@ const showHotspots = computed(() => {
 let engine = null, mounted = false, near = false, onPage = true, booting = false, ticket = 0, drag = null
 let resizeObserver, intersectionObserver, motion, lastAnchorKey = ''
 
+function clearFrame() {
+  modelKeys.value = {}
+  if (stage.value) {
+    delete stage.value.dataset.cameraPose
+    delete stage.value.dataset.frameCount
+  }
+}
 function fail() {
   if (!mounted || !props.interactive) return
   renderState.value = 'fallback'
+  clearFrame()
   emit('available', false)
   if (engine) { engine.dispose(); engine = null }
   drag = null
@@ -80,11 +89,16 @@ async function start() {
         if (!mounted || current !== ticket) return
         renderState.value = 'live'; emit('available', true)
       },
-      frame(projected, count) {
+      frame(projected, count, models, pose) {
+        if (!mounted || current !== ticket) return
         const key = JSON.stringify(projected)
         if (lastAnchorKey !== key) { lastAnchorKey = key; hotspots.value = projected }
         // A read-only observable render count supports idle-frame regression tests.
-        if (stage.value) stage.value.dataset.frameCount = String(count)
+        if (['DECK','TRUCK','WHEEL'].some(slot => modelKeys.value[slot] !== models[slot])) modelKeys.value = models
+        if (stage.value) {
+          stage.value.dataset.frameCount = String(count)
+          stage.value.dataset.cameraPose = pose
+        }
       },
       failure: fail
     })
@@ -146,12 +160,12 @@ onBeforeUnmount(() => {
 watch(() => props.interactive, enabled => {
   if (!enabled) {
     ++ticket
-    engine?.dispose(); engine = null; drag = null; renderState.value = 'static'
+    engine?.dispose(); engine = null; drag = null; renderState.value = 'static'; clearFrame()
   } else { renderState.value = 'loading'; nextTick(start) }
 })
 watch(view, value => engine?.setView(value))
 watch(highlightedCategory, value => engine?.setActive(value))
-watch(() => sceneSpec.value.signature, () => engine?.setSelection(props.selection))
+watch([() => props.selection, () => sceneSpec.value.signature], () => engine?.setSelection(props.selection))
 
 function select(key) {
   if (STUDIO_SLOTS[key]) emit('select', key)
@@ -196,6 +210,7 @@ function keyboard(event) {
 <template>
   <figure ref="stage" class="board-stage" data-testid="board-stage"
     :data-render-state="renderState" :data-view="view"
+    :data-model-deck="modelKeys.DECK" :data-model-truck="modelKeys.TRUCK" :data-model-wheel="modelKeys.WHEEL"
     :data-deck-width="sceneSpec.dimensions.deckWidth.toFixed(3)"
     :data-axle-width="sceneSpec.dimensions.axleWidth.toFixed(3)"
     :data-wheel-diameter="sceneSpec.dimensions.wheelDiameter.toFixed(2)">
