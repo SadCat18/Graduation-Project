@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { boardApi } from '../../api/board'
 import { getRole } from '../../utils/auth'
 import { clone, errorText, labelState, money, optionLabel, reasonLabel, requestGate, safeSource, sourceDate, isReference, referenceNotice } from '../../board/state'
-import { basicFields, conditionFields, newDraft, outcomeFields, quantityFields, recordPayload, resources, scopeFields, sourceFields, specFields, templateFields, withUnknownSpecs } from '../../board/adminFields'
+import { basicFields, conditionFields, newDraft, outcomeFields, purchaseChannelFields, quantityFields, recordPayload, resources, scopeFields, sourceFields, specFields, templateFields, withUnknownSpecs } from '../../board/adminFields'
 import BoardFields from '../../components/board/BoardFields.vue'
 import BoardDemandForm from '../../components/board/BoardDemandForm.vue'
 import BoardEvaluation from '../../components/board/BoardEvaluation.vue'
@@ -84,6 +84,15 @@ onBeforeUnmount(()=>gate.invalidate())
       <fieldset v-if="resource === 'variants'"><legend>具体规格</legend><label>规格类别（按所属产品核对）<select v-model="specCategory" aria-label="规格类别（按所属产品核对）"><option value="">请按所属产品选择</option><option v-for="(_,key) in specFields" :key="key" :value="key">{{ optionLabel(key) }}</option></select></label><BoardFields v-if="specCategory" v-model="record.specs" :fields="specFields[specCategory]" /></fieldset>
       <template v-if="resource === 'rules'"><fieldset><legend>适用范围（同类OR、跨类AND）</legend><BoardFields v-model="record.scope" :fields="scopeFields" /></fieldset><fieldset><legend>有来源的规则条件</legend><p>不得自行编造范围；切换类型不会静默删除原字段，须核对高级字段和服务端校验。</p><BoardFields v-model="record.conditions" :fields="ruleFields" /><BoardFields v-if="record.type === 'COMPLETENESS'" :model-value="record.conditions.requiredQuantities || {}" :fields="quantityFields" @update:model-value="record.conditions.requiredQuantities = $event" /></fieldset><fieldset><legend>结果说明（不代替实际执行）</legend><BoardFields v-model="record.outcome" :fields="outcomeFields" /></fieldset></template>
       <fieldset v-if="resource === 'templates'"><legend>模板候选与依赖规则</legend><BoardFields v-model="record.selectionConditions" :fields="templateFields" /></fieldset>
+      <fieldset v-if="resource === 'quotes'"><legend>外部购买渠道</legend>
+        <p>独立核对链接、规格、包装和配送地区。报价启停只影响估价，不替代外链审核；渠道过期后不再作为直达链接展示。</p>
+        <button v-if="!record.purchaseChannel" type="button" :disabled="busy" @click="record.purchaseChannel = {published:false, targetType:'PRODUCT_PAGE', market:record.market || 'UNKNOWN', availability:'UNKNOWN'}">添加渠道信息</button>
+        <template v-else>
+          <BoardFields v-model="record.purchaseChannel" :fields="purchaseChannelFields" />
+          <label><input v-model="record.purchaseChannel.published" type="checkbox" :disabled="busy" /> 证据已核对，保存时对外公开渠道</label>
+          <button type="button" :disabled="busy" @click="record.purchaseChannel = null">移除渠道信息</button>
+        </template>
+      </fieldset>
       <fieldset><legend>来源与核实证据</legend><article v-for="(source,i) in record.sources || []" :key="i" class="board-item"><BoardFields :model-value="source" :fields="sourceFields" @update:model-value="record.sources[i] = $event" /><button type="button" :disabled="busy" @click="record.sources.splice(i,1)">移除来源 {{ i+1 }}</button></article><button type="button" :disabled="busy" @click="addSource">添加来源</button></fieldset>
       <label>维护备注<textarea v-model="record.notes" /></label><details><summary>高级字段（原始规格、原价与扩展字段保留）</summary><p>常规维护使用上方结构化字段。高级对象修改需主动应用；保存会保留未修改字段。</p><button type="button" @click="extraJson = JSON.stringify(recordPayload(record,editing),null,2)">同步当前表单到高级字段</button><label>高级对象<textarea v-model="extraJson" rows="12" /></label><button type="button" @click="applyExtra">应用高级字段</button><p v-if="jsonError" role="alert">{{ jsonError }}</p></details>
       <div class="board-actions"><button class="btn-primary" :disabled="busy">保存{{ editing ? '编辑' : '草稿' }}</button><button type="button" :disabled="busy" @click="load(resource,page)">返回目录（放弃未保存修改）</button></div>

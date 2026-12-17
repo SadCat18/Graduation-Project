@@ -18,7 +18,7 @@ export function safeLoginReturn(value) {
   const hash = hashIndex === -1 ? '' : value.slice(hashIndex)
   const [path, rawQuery = ''] = relative.split('?')
   if (hash && (path !== '/profile' || hash !== '#profile-video-library')) return ''
-  if (safeBoardReturn(value)) return value
+  if (safeBoardReturn(value) || value === '/board-studio') return value
   const query = parseQuery(rawQuery)
   let params = {}
   if (communityPath.test(path)) params = path.endsWith('/edit') ? pickPostContext(query) : pickCommunityQuery(query)

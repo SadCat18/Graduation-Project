@@ -81,7 +81,10 @@ onBeforeUnmount(() => gate.invalidate())
       </div>
     </section>
     <template v-else>
-      <div><button :disabled="busy" @click="load()">返回方案列表</button></div>
+      <div class="gear-save-actions">
+        <button :disabled="busy" @click="load()">返回方案列表</button>
+        <RouterLink v-if="detail.snapshot.kind === 'ASSEMBLY'" :to="{ path:'/board-studio',query:{plan:detail.snapshot.key} }">打开到装板工作室</RouterLink>
+      </div>
       <div class="gear-versions">
         <section class="card" data-testid="saved-snapshot">
           <h2>保存时快照 · {{ detail.snapshot.name }}</h2>

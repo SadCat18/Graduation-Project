@@ -279,9 +279,10 @@ onMounted(async () => {
           先定预算，再看整板和组装的差别。
         </p>
       </div>
-      <RouterLink to="/profile/board-plans">
-        <AppIcon name="collect" :size="17" /> 我的方案
-      </RouterLink>
+      <div class="gear-save-actions">
+        <RouterLink to="/board-studio"><AppIcon name="skateboard" :size="17" /> 装板工作室</RouterLink>
+        <RouterLink to="/profile/board-plans"><AppIcon name="collect" :size="17" /> 我的方案</RouterLink>
+      </div>
     </header>
     <div class="gear-workbench">
     <section class="card gear-demand" aria-labelledby="board-demand-title">

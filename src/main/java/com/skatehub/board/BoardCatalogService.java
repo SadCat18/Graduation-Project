@@ -6,8 +6,10 @@ import com.skatehub.board.entity.*;
 import com.skatehub.board.repository.*;
 import com.skatehub.service.AdminAuditLogService;
 import com.skatehub.util.PageResult;
+import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
@@ -179,14 +181,112 @@ public class BoardCatalogService {
     private static BigDecimal decimal(JsonNode node,String field){return node.hasNonNull(field)?node.get(field).decimalValue():null;}
 
     public PageResult<JsonNode> catalog(String category,int page,int size) {
-        if(page<1||page>10000||size<1||size>50||category!=null&&!CATEGORIES.contains(category))throw new BoardRequestException(400,"分类或分页参数错误");
-        var pageable=PageRequest.of(page-1,size,Sort.by("key"));var result=category==null?products.findByActiveTrue(pageable):products.findByActiveTrueAndCategory(category,pageable);
+        return catalog(category,page,size,null,null,null,null,null);
+    }
+
+    private static final Map<String,Set<String>> SEARCH_DIMENSIONS = Map.of(
+            "widthInch", Set.of("DECK","GRIP"),
+            "lengthInch", Set.of("DECK","GRIP"),
+            "axleWidthInch", Set.of("TRUCK"),
+            "heightMm", Set.of("TRUCK","RISER"),
+            "diameterMm", Set.of("WHEEL"));
+
+    public PageResult<JsonNode> catalog(String category,int page,int size,String keyword,String brand,
+                                        String variant,String dimension,String measure) {
+        if(page<1||page>10000||size<1||size>50||category!=null&&!CATEGORIES.contains(category))
+            throw new BoardRequestException(400,"分类或分页参数错误");
+        List<String> terms = keyword == null ? List.of() : Arrays.stream(keyword.strip().toLowerCase(Locale.ROOT).split("\\s+"))
+                .filter(term -> !term.isBlank()).distinct().toList();
+        if (terms.size()>8 || (keyword!=null && keyword.length()>100) || (brand!=null && brand.length()>120))
+            throw new BoardRequestException(400,"搜索词过长，请缩短后重试");
+        BigDecimal numeric = null;
+        if (dimension!=null || measure!=null) {
+            if (category==null || dimension==null || measure==null
+                    || !SEARCH_DIMENSIONS.getOrDefault(dimension,Set.of()).contains(category)
+                    || !measure.matches("[0-9]{1,5}(?:[.][0-9]{1,3})?"))
+                throw new BoardRequestException(400,"规格筛选值与分类不匹配");
+            numeric = new BigDecimal(measure);
+            if(numeric.signum()<=0) throw new BoardRequestException(400,"规格筛选值须大于 0");
+        }
+        final BigDecimal requestedMeasure = numeric;
+        String requestedBrand = brand==null ? "" : brand.strip().toLowerCase(Locale.ROOT);
+        boolean variantSearch = variant!=null || requestedMeasure!=null || !terms.isEmpty();
+        var pageable=PageRequest.of(page-1,size,Sort.by("key"));
+        Page<BoardProduct> result;
+        if (!variantSearch && requestedBrand.isEmpty()) {
+            result=category==null?products.findByActiveTrue(pageable):products.findByActiveTrueAndCategory(category,pageable);
+        } else {
+            result=products.findAll((product, query, cb) -> {
+                List<Predicate> where = new ArrayList<>();
+                where.add(cb.isTrue(product.get("active")));
+                if (category!=null) where.add(cb.equal(product.get("category"),category));
+                if (!requestedBrand.isEmpty()) where.add(cb.equal(cb.lower(product.get("brand")), requestedBrand));
+                if (variantSearch) {
+                    // A single active variant must match all variant-specific terms; a retired SKU cannot revive a product.
+                    var select = query.subquery(Integer.class);
+                    var option = select.from(BoardVariant.class);
+                    List<Predicate> candidate = new ArrayList<>();
+                    candidate.add(cb.equal(option.get("productKey"),product.get("key")));
+                    candidate.add(cb.isTrue(option.get("active")));
+                    if (variant!=null) candidate.add(cb.equal(option.get("key"),variant));
+                    if (requestedMeasure!=null) candidate.add(cb.equal(option.get(dimension),requestedMeasure));
+                    for (String term : terms) {
+                        String like = "%"+literalLike(term)+"%";
+                        String optionLike="%"+literalLike(variantSearchTerm(term))+"%";
+                        candidate.add(cb.or(
+                                cb.like(cb.lower(product.get("brand")),like,'!'),
+                                cb.like(cb.lower(product.get("model")),like,'!'),
+                                cb.like(cb.lower(product.get("key")),like,'!'),
+                                cb.like(cb.lower(option.get("key")),optionLike,'!')));
+                    }
+                    select.select(cb.literal(1)).where(candidate.toArray(Predicate[]::new));
+                    where.add(cb.exists(select));
+                }
+                return cb.and(where.toArray(Predicate[]::new));
+            },pageable);
+        }
         List<String> keys=result.getContent().stream().map(BoardProduct::getKey).toList();
-        Map<String,List<BoardVariant>> v=variants.findByProductKeyIn(keys).stream().filter(BoardVariant::isActive).collect(Collectors.groupingBy(BoardVariant::getProductKey));
+        if(keys.isEmpty())return new PageResult<>(result.getTotalElements(),List.of());
+        Map<String,BoardProduct> family = result.getContent().stream().collect(Collectors.toMap(BoardProduct::getKey,p->p));
+        Map<String,List<BoardVariant>> v=variants.findByProductKeyIn(keys).stream()
+                .filter(BoardVariant::isActive)
+                .filter(option -> variant==null||variant.equals(option.getKey()))
+                .filter(option -> requestedMeasure==null||matchesDimension(option,dimension,requestedMeasure))
+                .filter(option -> matchesTerms(option,family.get(option.getProductKey()),terms))
+                .collect(Collectors.groupingBy(BoardVariant::getProductKey));
         List<BoardQuote> q=quotes.findLatestBySourceProductKeyIn(keys);
         List<JsonNode> list=new ArrayList<>();
         for(BoardProduct p:result){ObjectNode item=publicProduct(p);ArrayNode variantList=validator.array();v.getOrDefault(p.getKey(),List.of()).stream().sorted(Comparator.comparing(BoardVariant::getKey)).forEach(row->variantList.add(publicVariant(row)));item.set("variants",variantList);item.set("displayQuotes",displayQuotes(q,p.getKey(),v.getOrDefault(p.getKey(),List.of())));list.add(item);}
         return new PageResult<>(result.getTotalElements(),list);
+    }
+
+    private static String literalLike(String value) {
+        return value.replace("!","!!").replace("%","!%").replace("_","!_");
+    }
+
+    private static String variantSearchTerm(String term) {
+        return term.matches("[0-9]+[.][0-9]+") ? term.replace('.','-') : term;
+    }
+
+    private static boolean matchesTerms(BoardVariant option,BoardProduct product,List<String> terms) {
+        if(terms.isEmpty())return true;
+        if(product==null)return false;
+        String key=option.getKey().toLowerCase(Locale.ROOT), brand=product.getBrand().toLowerCase(Locale.ROOT),
+                model=product.getModel().toLowerCase(Locale.ROOT), family=product.getKey().toLowerCase(Locale.ROOT);
+        return terms.stream().allMatch(term->brand.contains(term)||model.contains(term)||family.contains(term)
+                ||key.contains(variantSearchTerm(term)));
+    }
+
+    private static boolean matchesDimension(BoardVariant option,String dimension,BigDecimal target) {
+        BigDecimal value = switch (dimension) {
+            case "widthInch" -> option.getWidthInch();
+            case "lengthInch" -> option.getLengthInch();
+            case "axleWidthInch" -> option.getAxleWidthInch();
+            case "heightMm" -> option.getHeightMm();
+            case "diameterMm" -> option.getDiameterMm();
+            default -> null;
+        };
+        return value!=null && value.compareTo(target)==0;
     }
     public JsonNode variant(String key) {
         BoardVariant v=variants.findByKey(key).filter(row->row.isActive()||validator.parse(row.getContentJson()).path("historicalOnly").asBoolean()).orElseThrow(()->new BoardRequestException(404,"规格不存在"));
@@ -207,8 +307,25 @@ public class BoardCatalogService {
         Set<String> keys=visible.stream().map(BoardVariant::getKey).collect(Collectors.toSet());Map<String,BoardQuote> latest=new TreeMap<>();
         for(BoardQuote q:rows)if(q.getSourceProductKey().equals(productKey))latest.merge(q.getKey(),q,(a,b)->a.getVersion()>b.getVersion()?a:b);
         ArrayNode result=validator.array();for(BoardQuote q:latest.values())if(q.getVariantKey()==null||keys.contains(q.getVariantKey())){
-            ObjectNode item=view(validator.parse(q.getContentJson()),"key variantKey version currency amountCents displayPrice priceKind market purchaseScope packageQuantity packageUnit shippingCents taxCents landedPriceConfirmed collectedAt collectedDate validUntil verificationStatus pricingMode priceAssumptions promotion");
-            String temporal=referenceTimeStatus(validator.parse(q.getContentJson()),clock.instant());
+            JsonNode quote = validator.parse(q.getContentJson());
+            ObjectNode item=view(quote,"key variantKey version currency amountCents displayPrice priceKind market purchaseScope packageQuantity packageUnit shippingCents taxCents landedPriceConfirmed collectedAt collectedDate validUntil verificationStatus pricingMode priceAssumptions promotion");
+            String temporal=referenceTimeStatus(quote,clock.instant());
+            JsonNode channel = quote.path("purchaseChannel");
+            if(channel.isObject() && !channel.path("published").asBoolean()) {
+                ArrayNode filtered = validator.array();
+                for (JsonNode source : item.path("sources"))
+                    if (!Objects.equals(text(source,"url"),text(channel,"url"))) filtered.add(source);
+                item.set("sources",filtered);
+            }
+            if(channel.path("published").asBoolean()) {
+                ObjectNode safe = view(channel,"url targetType displayName market variantLabel availability checkedAt expiresAt");
+                Instant expiry = time(channel.get("expiresAt")), checked = time(channel.get("checkedAt"));
+                boolean conceptIsCurrent = checked!=null && expiry!=null && !checked.isAfter(clock.instant())
+                        && expiry.isAfter(clock.instant()) && visible.stream().anyMatch(BoardVariant::isActive);
+                safe.put("status",conceptIsCurrent?"CHECKED":"EXPIRED");
+                if(!conceptIsCurrent)safe.remove("url");
+                item.set("purchaseChannel",safe);
+            }
             item.put("referenceTemporalStatus",temporal);item.put("historicalOnly","EXPIRED".equals(temporal)||visible.stream().noneMatch(BoardVariant::isActive));
             item.put("active",q.isActive());item.put("exactPriceEligible",eligible(List.of(q),q.getVariantKey()));item.put("referencePriceEligible",q.isActive()&&visible.stream().anyMatch(v->v.isActive()&&(q.getVariantKey()==null||q.getVariantKey().equals(v.getKey())))&&referenceQuote(validator.parse(q.getContentJson()),clock.instant()));result.add(item);
         }return result;

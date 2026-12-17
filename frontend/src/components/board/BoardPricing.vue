@@ -12,6 +12,12 @@ const difference = computed(() => {
   if (!Number.isSafeInteger(totalCents) || totalCents < 0 || !Number.isSafeInteger(budgetDeltaCents)) return null
   return Number.isSafeInteger(props.budgetCents) && props.budgetCents > 0 ? props.budgetCents - totalCents : budgetDeltaCents
 })
+const emptyStudioSubtotal = computed(() => {
+  const ev = props.evaluation
+  return ev.demand?.pricingPolicy === 'KNOWN_PACKAGES' && ev.totalCents == null &&
+    !(Number.isSafeInteger(ev.knownSubtotalCents) && ev.knownSubtotalCents > 0) &&
+    !ev.items?.some(item => Number.isSafeInteger(item.lineTotalCents))
+})
 const notes = computed(() => estimateNotes(props.evaluation))
 const origins = computed(() => props.sources
   ? (props.evaluation.items || []).flatMap(item => [...(item.sources || []), ...(item.quoteSources || [])])
@@ -20,7 +26,7 @@ const origins = computed(() => props.sources
 <template>
   <div class="board-pricing">
     <div :class="{ 'gear-figures': showBudget }">
-      <p><strong><span>{{ priceLabel(evaluation) }}</span> {{ money(evaluation.totalCents == null ? evaluation.knownSubtotalCents : evaluation.totalCents) }}</strong></p>
+      <p><strong v-if="emptyStudioSubtotal">暂无可核报价</strong><strong v-else><span>{{ priceLabel(evaluation) }}</span> {{ money(evaluation.totalCents == null ? evaluation.knownSubtotalCents : evaluation.totalCents) }}</strong></p>
       <p v-if="showBudget && difference != null" :class="{ 'gear-over': difference < 0 }">
         <strong><span>{{ isReference(evaluation) ? '参考' : '' }}{{ difference >= 0 ? '预算剩余' : '超出预算' }}</span> {{ money(Math.abs(difference)) }}</strong>
       </p>

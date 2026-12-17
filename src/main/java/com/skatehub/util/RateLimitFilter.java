@@ -45,7 +45,8 @@ public class RateLimitFilter extends OncePerRequestFilter {
     private final ObjectMapper objectMapper;
     private static final Set<String> BOARD_COMPUTATION_PATHS=Set.of(
             "/api/skate/board-assistant/recommend", "/api/skate/board-assistant/evaluate",
-            "/api/skate/board-assistant/replacements", "/api/skate/board-assistant/compare");
+            "/api/skate/board-assistant/replacements", "/api/skate/board-assistant/compare",
+            "/api/skate/board-studio/recommend");
 
     @Override
     protected void doFilterInternal(HttpServletRequest request,
@@ -102,7 +103,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
             return RequestLimit.simple("upload:user:" + userKey(), properties.getUploadUserPerMinute(), Duration.ofMinutes(1));
         }
         if (HttpMethod.POST.matches(method) && BOARD_COMPUTATION_PATHS.contains(path)) {
-            // One IP budget across all four expensive public operations, not four independent allowances.
+            // One IP budget across both workspaces' expensive board operations.
             return RequestLimit.simple("board:ip:" + clientIp(request), properties.getBoardIpPerMinute(), Duration.ofMinutes(1));
         }
         if (path.startsWith("/api/messages/") && mutates(method)) {

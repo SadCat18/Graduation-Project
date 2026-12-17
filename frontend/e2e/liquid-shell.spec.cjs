@@ -268,7 +268,7 @@ test.describe('touch navigation', () => {
       const button = nav.getByRole('button', { name: label, exact: true })
       await button.tap()
       await expect(picker).toBeInViewport({ ratio: 1 })
-      await expect(picker.locator('a .destination-icon svg')).toHaveCount(label === '选装备' ? 3 : 4)
+      await expect(picker.locator('a .destination-icon svg')).toHaveCount(label === '选装备' ? 5 : 4)
     }
     await nav.getByRole('link', { name: '去滑板', exact: true }).tap()
     await expect(page).toHaveURL(/\/activities$/)

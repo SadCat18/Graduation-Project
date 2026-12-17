@@ -13,6 +13,16 @@ export const basicFields = {
   templates: [choice('purpose','模板用途','ACTION_BEGINNER CRUISE_BEGINNER BALANCED_BEGINNER'),list('requiredCategories','必需类别（逗号分隔）'),list('reasonCodes','理由编号（逗号分隔）'),verification]
 }
 for (const fields of Object.values(basicFields)) fields.push(choice('pricingMode','计价模式（未填写沿用精确规则）','EXACT REFERENCE'), list('priceAssumptions','估算假设（每行一项）'))
+export const purchaseChannelFields = [
+  text('displayName','外部店铺名称'), text('url','已核对的 HTTPS 外链'),
+  choice('targetType','外链到达范围','VARIANT_PAGE PRODUCT_PAGE STORE_PAGE'),
+  choice('market','渠道服务地区','CN OVERSEAS UNKNOWN'),
+  text('variantLabel','在店铺应选的规格'), text('externalSku','可独立核对的商家规格编号'),
+  choice('availability','核对时的供货状态','IN_STOCK OUT_OF_STOCK UNKNOWN'),
+  text('checkedAt','渠道核对时间（ISO8601，含时区）'),
+  text('expiresAt','链接复核截止（ISO8601，含时区）'),
+  text('evidenceRef','独立核对证据位置（不公开）')
+]
 export const sourceFields = [text('url','来源链接'),text('title','来源标题'),text('collectedDate','来源采集日（YYYY-MM-DD）'),text('collectedAt','采集时间（ISO8601）'),verification,text('evidenceRef','可复核证据位置'),text('note','依据与待核实事项')]
 export const scopeFields = [list('productKeys','适用产品编号（逗号分隔）'),list('variantKeys','适用规格编号（逗号分隔）'),text('construction','适用桥结构（未知留空）')]
 const ends = [bool('minInclusive','包含区间下限'),bool('maxInclusive','包含区间上限')]

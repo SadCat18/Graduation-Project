@@ -25,6 +25,8 @@ const groups = [
   ] },
   { title: '选装备', icon: 'box', links: [
     ['选板助手', '/board-assistant', 'skateboard', '按预算和用途挑滑板'],
+    ['装板工作室', '/board-studio', 'skateboard', '旋转示范板，自己换配件'],
+    ['配件库', '/parts', 'box', '找规格、比较型号和渠道'],
     ['装备知识', '/skate?tab=equipment', 'box', '看配件与护具介绍'],
     ['我的方案', '/profile/board-plans', 'collect', '回看保存的搭配']
   ] },

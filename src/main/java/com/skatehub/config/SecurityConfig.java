@@ -72,7 +72,8 @@ public class SecurityConfig {
                                 "/api/skate/board-assistant/recommend",
                                 "/api/skate/board-assistant/evaluate",
                                 "/api/skate/board-assistant/replacements",
-                                "/api/skate/board-assistant/compare").permitAll()
+                                "/api/skate/board-assistant/compare",
+                                "/api/skate/board-studio/recommend").permitAll()
                         .requestMatchers("/api/ai/chat", "/api/ai/execute", "/api/ai/config").hasRole("ADMIN")
                         .requestMatchers("/api/auth/bootstrap-admin", "/api/admin/**").hasRole("ADMIN")
                         .anyRequest().authenticated())
