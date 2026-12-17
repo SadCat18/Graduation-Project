@@ -50,7 +50,7 @@
     padding: 20px 24px; border: 1px solid var(--theme-tint-line); border-radius: 15px; background: var(--theme-inset);
   }
   .street-shell .board-page .board-form label { align-content: start; }
-  .street-shell .board-page .board-form label :is(input,select) { min-height: 43px; }
+  .street-shell .board-page .board-form label :is(input,select) { box-sizing: border-box; min-height: 44px; }
   .street-shell .coach-shell .coach-hero { padding: 17px 22px; background: var(--theme-inset); border-color: var(--theme-tint-line); box-shadow: none; }
   .street-shell .coach-shell .coach-hero::after { display: none; }
   .street-shell .coach-shell .hero-copy { align-self: center; }
