@@ -120,10 +120,11 @@ public class PrivateAttachmentStorage {
 
     void storeThumbnail(MultipartFile file, PrivateMessage message) {
         String name = file.getOriginalFilename();
-        if (!"video".equals(message.getMessageType()) || !"image/jpeg".equalsIgnoreCase(file.getContentType())
+        if (!("video".equals(message.getMessageType()) || "image".equals(message.getMessageType()))
+                || !"image/jpeg".equalsIgnoreCase(file.getContentType())
                 || name == null || !name.matches("(?i)[^/\\\\\\p{Cc}]+\\.jpe?g") || file.isEmpty()
                 || file.getSize() > 256 * 1024) {
-            throw new BizException("仅视频可附带不超过 256 KiB 的 JPEG 缩略图");
+            throw new BizException("仅图片和视频可附带不超过 256 KiB 的 JPEG 缩略图");
         }
         byte[] jpeg = encodeThumbnail(file);
         message.setThumbnailKey(save(() -> new ByteArrayInputStream(jpeg), jpeg.length, "image/jpeg", "jpg"));

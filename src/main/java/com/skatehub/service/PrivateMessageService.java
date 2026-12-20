@@ -299,7 +299,7 @@ public class PrivateMessageService {
                 .filter(m -> "NORMAL".equals(m.getStatus()) && m.getAttachmentKey() != null)
                 .map(m -> {
                     if (thumbnail) {
-                        if (!"video".equals(m.getMessageType())) return null;
+                        if (!("video".equals(m.getMessageType()) || "image".equals(m.getMessageType()))) return null;
                         var preview = storage.open(m.getThumbnailKey(), "image/jpeg", m.getThumbnailSize());
                         return preview == null ? null : new Attachment(preview, "thumbnail.jpg", "image/jpeg");
                     }
@@ -389,7 +389,8 @@ public class PrivateMessageService {
                         message.getAttachmentName(), message.getAttachmentType(), message.getAttachmentSize()))
                 .voiceListened("voice".equals(message.getMessageType()) && currentKey.equals(message.getReceiverId())
                         ? message.isVoiceListened() : null)
-                .hasThumbnail("video".equals(message.getMessageType()) ? message.getThumbnailKey() != null : null)
+                .hasThumbnail(("video".equals(message.getMessageType()) || "image".equals(message.getMessageType()))
+                        ? message.getThumbnailKey() != null : null)
                 .readStatus(message.getReadStatus())
                 .status(message.getStatus())
                 .createTime(message.getCreateTime())

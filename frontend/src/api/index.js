@@ -24,6 +24,11 @@ async function privateBlob(path, { contentType, size }, kind, signal) {
   return blob
 }
 
+function privateThumbnail({ conversationId, messageId }, signal) {
+  return privateBlob(`/api/messages/conversations/${conversationId}/messages/${messageId}/thumbnail`,
+    { contentType: 'image/jpeg' }, 'thumbnail', signal)
+}
+
 export const api = {
   register: (data) => http.post('/api/auth/register', data),
   userLogin: (data) => http.post('/api/auth/login/user', data),
@@ -146,18 +151,17 @@ export const api = {
   privateHistoryContext: (conversationId, messageId) => http.get(`/api/messages/conversations/${conversationId}/history/${messageId}`),
   privateConversationSpark: (conversationId) => http.get(`/api/messages/conversations/${conversationId}/spark`),
   sendPrivateMessage: (conversationId, data) => http.post(`/api/messages/conversations/${conversationId}/send`, data),
-  sendPrivateAttachment(conversationId, file, replyToMessageId, thumbnail) {
+  sendPrivateAttachment(conversationId, file, replyToMessageId, thumbnail, upload) {
     const body = new FormData()
     body.append('file', file)
     if (thumbnail) body.append('thumbnail', thumbnail, 'thumbnail.jpg')
     if (replyToMessageId) body.append('replyToMessageId', String(replyToMessageId))
-    return http.post(`/api/messages/conversations/${conversationId}/send`, body, { timeout: 120000 })
+    return http.post(`/api/messages/conversations/${conversationId}/send`, body, { timeout: 120000, ...upload })
   },
   listenPrivateVoice: ({ conversationId, messageId }) =>
     http.post(`/api/messages/conversations/${conversationId}/messages/${messageId}/listened`),
-  videoThumbnail: ({ conversationId, messageId }, signal) =>
-    privateBlob(`/api/messages/conversations/${conversationId}/messages/${messageId}/thumbnail`,
-      { contentType: 'image/jpeg' }, 'thumbnail', signal),
+  videoThumbnail: privateThumbnail,
+  imageThumbnail: privateThumbnail,
   privateAttachment({ conversationId, messageId, messageType, attachment }, signal) {
     return privateBlob(`/api/messages/conversations/${conversationId}/messages/${messageId}/attachment`,
       attachment, messageType, signal)

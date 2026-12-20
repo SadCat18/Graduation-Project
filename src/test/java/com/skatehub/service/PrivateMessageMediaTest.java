@@ -300,6 +300,68 @@ class PrivateMessageMediaTest {
     }
 
     @Test
+    void imageThumbnailIsPrivateAndOriginalRemainsAvailable() throws Exception {
+        var out = new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(80, 40, BufferedImage.TYPE_INT_RGB), "png", out);
+        var original = new MockMultipartFile("file", "picture.png", "image/png", out.toByteArray());
+        var sender = actor(111, "USER");
+        var receiver = actor(222, "USER");
+        var old = data(mvc.perform(multipart(base + "/send").file(original).with(sender))).get("message");
+        assertThat(old.path("hasThumbnail").isBoolean()).isTrue();
+        assertThat(old.path("hasThumbnail").asBoolean()).isFalse();
+        String oldPath = base + "/messages/" + old.get("messageId");
+        mvc.perform(get(oldPath + "/thumbnail").with(receiver)).andExpect(status().isNotFound());
+        mvc.perform(get(oldPath + "/attachment").with(receiver)).andExpect(content().bytes(original.getBytes()));
+
+        var sent = data(mvc.perform(multipart(base + "/send").file(original).file(poster(64))
+                .param("replyToMessageId", old.get("messageId").asText()).with(sender))).get("message");
+        assertThat(sent.path("messageType").asText()).isEqualTo("image");
+        assertThat(sent.path("hasThumbnail").asBoolean()).isTrue();
+        assertThat(sent.at("/replyTo/preview").asText()).isEqualTo("[图片]");
+        assertThat(sent.toString()).doesNotContain("thumbnailKey", "thumbnailSize");
+        assertThat(data(mvc.perform(get(base + "/messages").param("size", "1").with(receiver)))
+                .at("/list/0/hasThumbnail").asBoolean()).isTrue();
+        String path = base + "/messages/" + sent.get("messageId");
+        for (var member : List.of(sender, receiver)) {
+            byte[] preview = mvc.perform(get(path + "/thumbnail").with(member)).andExpect(status().isOk())
+                    .andExpect(content().contentType("image/jpeg"))
+                    .andExpect(header().string("Cache-Control", containsString("no-store")))
+                    .andExpect(header().string("X-Content-Type-Options", "nosniff"))
+                    .andReturn().getResponse().getContentAsByteArray();
+            assertThat(ImageIO.read(new ByteArrayInputStream(preview)).getWidth()).isEqualTo(64);
+            assertThat(new String(preview, java.nio.charset.StandardCharsets.ISO_8859_1))
+                    .doesNotContain("discard-trailing-payload");
+            mvc.perform(get(path + "/attachment").with(member)).andExpect(content().bytes(original.getBytes()));
+        }
+        mvc.perform(get(path + "/thumbnail")).andExpect(status().isUnauthorized());
+        mvc.perform(get(path + "/thumbnail").with(actor(333, "USER"))).andExpect(status().isNotFound());
+        mvc.perform(get(path + "/thumbnail").with(actor(222, "ADMIN"))).andExpect(status().isForbidden());
+        jdbc.update("update tb_private_message set status='DELETED' where message_id=?", sent.get("messageId").asLong());
+        mvc.perform(get(path + "/thumbnail").with(receiver)).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void invalidImageThumbnailRollsBackBothFiles() throws Exception {
+        Files.createDirectories(files.resolve("store"));
+        long rows = messages.count(), stored = fileCount();
+        var out = new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(16, 16, BufferedImage.TYPE_INT_RGB), "png", out);
+        var original = new MockMultipartFile("file", "picture.png", "image/png", out.toByteArray());
+        for (var bad : List.of(poster(641), new MockMultipartFile("thumbnail", "bad.jpg", "image/jpeg", new byte[8]),
+                new MockMultipartFile("thumbnail", "bad.jpg", "image/jpeg", new byte[256 * 1024 + 1]))) {
+            mvc.perform(multipart(base + "/send").file(original).file(bad).with(actor(111, "USER")))
+                    .andExpect(jsonPath("$.code").value(500));
+        }
+        var thumbnail = poster(32);
+        tx.executeWithoutResult(status -> {
+            service.sendAttachment(new CurrentUser(111L, "USER", "test"), id, original, thumbnail, null);
+            status.setRollbackOnly();
+        });
+        assertThat(messages.count()).isEqualTo(rows);
+        assertThat(fileCount()).isEqualTo(stored);
+    }
+
+    @Test
     void thumbnailIsReencodedAndBoundToPrivateVideo() throws Exception {
         var video = new MockMultipartFile("file","clip.mp4","video/mp4",clip("clip.mp4"));
         var sender = actor(111,"USER");

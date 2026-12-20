@@ -205,13 +205,13 @@
                       </button>
                       <MessageVideo v-else-if="message.messageType === 'video'" :message="message" :signal="media.signal" @resize="isNearBottom() && scrollToBottom()"
                         :disabled="!!recording" @open="stopAudio" />
-                      <MessageAttachment v-else-if="message.attachment" :message="message" />
+                      <MessageAttachment v-else-if="message.attachment" :message="message" :thumbnails="thumbnails" />
                       <p v-else>{{ message.content }}</p>
                       <i v-if="unheard(message)" class="unheard" aria-label="未听"></i>
                     </div>
                     <span class="message-meta">
                       {{ times[index].time }}
-                      <em v-if="message.deliveryStatus === 'sending'">发送中...</em>
+                      <em v-if="message.deliveryStatus === 'sending'">{{ message.photo ? '发送中 ' + message.photo.percent + '%' : '发送中...' }}</em>
                       <em v-else-if="message.deliveryStatus === 'failed'">发送失败</em>
                       <em v-else-if="isMine(message)">{{ message.readStatus === '1' ? '已读' : '已发送' }}</em>
                       <button v-if="message.messageId" class="message-action" type="button" @click="reply(message)">引用</button>
@@ -302,7 +302,10 @@
               </div>
               <div v-if="pendingFile" class="chosen-file">
                 <MessageVideo v-if="pendingVideo" :file="pendingFile" :signal="media.signal" @open="stopAudio" />
-                <img v-else-if="previewUrl" :src="previewUrl" alt="待发送图片" />
+                <img v-else-if="pendingImage" :src="pendingImage.url" alt="待发送图片" />
+                <label v-if="pendingImage" class="original-option">
+                  <input v-model="pendingImage.original" type="checkbox" />原图
+                </label>
                 <button v-if="isVoice(pendingFile)" class="voice-play" type="button" @click="playVoice(pendingFile)">
                   {{ playing === 'preview' ? '暂停' : '试听' }} {{ voiceSeconds(pendingFile) }}″
                 </button>
@@ -346,6 +349,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { gsap } from 'gsap'
 import { useRoute, useRouter } from 'vue-router'
 import { unheard, useMessageVoice } from '../utils/messageVoice'
+import { prepareImage } from '../utils/messageImage'
 import { videoThumbnail } from '../utils/videoThumbnail'
 import MessageProfile from '../components/MessageProfile.vue'
 import MessageVideo from '../components/MessageVideo.vue'
@@ -416,7 +420,8 @@ const replyTo = ref(null)
 const stickersOpen = ref(false)
 const savingSticker = ref(false)
 let ownerToken = getToken()
-const previewUrl = ref('')
+const pendingImage = ref(null)
+const thumbnails = new Map()
 const picker = ref(null)
 const photo = ref(null)
 const movie = ref(null)
@@ -506,6 +511,7 @@ function changeThread(id) {
   markActive()
   voiceMode.value = false
   media.abort()
+  thumbnails.clear()
   media = new AbortController()
   if (attachmentMenu.value?.open) attachmentMenu.value.close()
   cancelVoice()
@@ -586,8 +592,8 @@ async function saveSticker(message) {
 
 function clearAttachment() {
   if (isVoice(pendingFile.value)) stopAudio()
-  if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
-  previewUrl.value = ''
+  pendingImage.value?.dispose()
+  pendingImage.value = null
   pendingFile.value = null
 }
 
@@ -662,7 +668,7 @@ function stageAttachment(files) {
     if (video && (!mime || file.type !== mime)) file = new File([file], file.name, { type: mime || video[0], lastModified: file.lastModified })
     voiceMode.value = false
     pendingFile.value = file
-    if (image) previewUrl.value = URL.createObjectURL(file)
+    if (image) pendingImage.value = prepareImage(file, media.signal)
     if (follow) scrollToBottom()
   }
 }
@@ -1063,7 +1069,7 @@ function buildOptimisticMessage(content, existingMessage = null) {
   }
 }
 
-async function sendOptimistic(content, existingMessage = null, file = existingMessage?.file) {
+async function sendOptimistic(content, existingMessage = null, file = existingMessage?.file, image = existingMessage?.photo) {
   const context = captureThread()
   const current = () => isCurrentThread(context)
   const followSend = isNearBottom()
@@ -1073,7 +1079,12 @@ async function sendOptimistic(content, existingMessage = null, file = existingMe
   if (file) {
     optimistic.file = file
     optimistic.attachment = { fileName: file.name, size: file.size }
-    if (file.type.startsWith('video/')) {
+    if (image) {
+      image.percent = 0
+      optimistic.photo = image
+      optimistic.messageType = 'image'
+      optimistic.content = '[图片]'
+    } else if (file.type.startsWith('video/')) {
       optimistic.messageType = 'video'
       optimistic.content = '[视频]'
     } else if (isVoice(file)) {
@@ -1090,13 +1101,28 @@ async function sendOptimistic(content, existingMessage = null, file = existingMe
   let sentMessage
   try {
     animateSendPress()
-    const thumbnail = optimistic.messageType === 'video' ? await videoThumbnail(file, media.signal) : null
-    if (!current()) return
-    const result = file
-      ? await api.sendPrivateAttachment(context.id, file, replyToMessageId, ...(thumbnail ? [thumbnail] : []))
-      : await api.sendPrivateMessage(context.id, replyToMessageId ? { content, replyToMessageId } : { content })
+    let result
+    if (image) {
+      const { smaller, thumbnail } = await image.ready
+      if (!current()) return
+      const payload = image.original || !smaller ? file : smaller
+      const cover = thumbnail?.size < payload.size ? thumbnail : null
+      result = await api.sendPrivateAttachment(context.id, payload, replyToMessageId, cover, {
+        signal: media.signal,
+        onUploadProgress({ loaded, total }) {
+          if (current() && total) image.percent = Math.min(99, Math.floor(100 * loaded / total))
+        }
+      })
+    } else {
+      const thumbnail = optimistic.messageType === 'video' ? await videoThumbnail(file, media.signal) : null
+      if (!current()) return
+      result = file
+        ? await api.sendPrivateAttachment(context.id, file, replyToMessageId, ...(thumbnail ? [thumbnail] : []))
+        : await api.sendPrivateMessage(context.id, replyToMessageId ? { content, replyToMessageId } : { content })
+    }
     if (!current()) return
     sentMessage = { ...(result?.message || result), clientId: clientKey, deliveryStatus: 'sent' }
+    image?.dispose()
     if (sentMessage.messageId && spark.value?.todayState !== 'BOTH') void updateSpark()
     if (Number(sentMessage.messageId) <= pendingReceipt) sentMessage.readStatus = '1'
   } catch (error) {
@@ -1109,6 +1135,9 @@ async function sendOptimistic(content, existingMessage = null, file = existingMe
       if (isVoice(file)) {
         voiceMode.value = false
         pendingFile.value = file
+      } else if (image) {
+        pendingFile.value = file
+        pendingImage.value = image
       } else if (file) stageAttachment([file])
       else messageInput.value = content
     } else {
@@ -1135,8 +1164,10 @@ async function sendMessage() {
   if (!selectedConversationId.value || sendDisabled.value) return
   if (pendingFile.value) {
     const file = pendingFile.value
+    const image = pendingImage.value
+    pendingImage.value = null
     clearAttachment()
-    return sendOptimistic('', null, file)
+    return sendOptimistic('', null, file, image)
   }
   messageInput.value = ''
   await sendOptimistic(content)
@@ -1289,6 +1320,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  thumbnails.clear()
   media.abort()
   window.visualViewport?.removeEventListener('resize', fitKeyboard)
   window.visualViewport?.removeEventListener('scroll', fitKeyboard)
@@ -1848,6 +1880,8 @@ onBeforeUnmount(() => {
   background: var(--night-surface-muted, #f1f3f0);
   border-radius: 10px;
 }
+.original-option { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; font-size: 13px; cursor: pointer; }
+.original-option input[type="checkbox"] { width: 16px; height: 16px; min-height: 0; margin: 0; }
 .chosen-file img { width: 44px; height: 44px; object-fit: contain; border-radius: 6px; }
 .chosen-file span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .chosen-file button { margin-left: auto; min-width: 36px; min-height: 36px; font-size: 20px; border: none; background: transparent; cursor: pointer; }

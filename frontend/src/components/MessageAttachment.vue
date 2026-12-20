@@ -1,16 +1,19 @@
 <template>
   <div v-if="image" ref="preview" class="preview">
-    <template v-if="url">
+    <img v-if="message.photo" class="local" :src="message.photo.url" alt="本地图片" />
+    <template v-else-if="url">
       <button class="thumbnail" type="button" aria-label="放大图片" @click="openImage">
         <img :src="url" :alt="message.attachment.fileName" @error="previewFailed" />
       </button>
       <dialog ref="viewer" class="viewer" aria-label="图片预览" @close="onClose" @click.self="viewer.close()">
         <div class="viewer-actions">
-          <button type="button" @click="original = !original">{{ original ? '适应屏幕' : '原始尺寸' }}</button>
+          <button v-if="!small || full" type="button" @click="original = !original">{{ original ? '适应屏幕' : '原始尺寸' }}</button>
           <button type="button" autofocus @click="viewer.close()">关闭</button>
         </div>
         <div v-if="viewing" class="image-scroll" tabindex="0" @click.self="viewer.close()">
-          <img :src="url" :alt="message.attachment.fileName" :class="{ original }" />
+          <button v-if="fullFailed" type="button" @click="loadFull">大图加载失败，重试</button>
+          <span v-else-if="small && !full">大图加载中…</span>
+          <img v-else :src="full || url" :alt="message.attachment.fileName" :class="{ original }" @error="fullFailed = true" />
         </div>
       </dialog>
     </template>
@@ -30,8 +33,8 @@
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { api } from '../api'
 
-const props = defineProps({ message: { type: Object, required: true } })
-const image = computed(() => props.message.messageType === 'image' && props.message.messageId)
+const props = defineProps({ thumbnails: { type: Map, required: true }, message: { type: Object, required: true } })
+const image = computed(() => props.message.messageType === 'image')
 const size = computed(() => {
   const bytes = props.message.attachment.size
   if (bytes < 1024) return bytes + ' B'
@@ -47,16 +50,41 @@ const busy = ref(false)
 const failed = ref(false)
 let observer
 let request
+const small = ref(false)
+const full = ref('')
+const fullFailed = ref(false)
+let fullRequest
+
+function releaseFull() {
+  fullRequest?.abort()
+  if (full.value) URL.revokeObjectURL(full.value)
+  full.value = ''
+  fullFailed.value = false
+}
+
+async function loadFull() {
+  releaseFull()
+  fullRequest = new AbortController()
+  const { signal } = fullRequest
+  try {
+    const blob = await api.privateAttachment(props.message, signal)
+    if (!signal.aborted) full.value = URL.createObjectURL(blob)
+  } catch {
+    if (!signal.aborted) fullFailed.value = true
+  }
+}
 
 function openImage(event) {
   event.currentTarget.focus({ preventScroll: true })
   original.value = false
   viewing.value = true
   viewer.value.showModal()
+  if (small.value) loadFull()
 }
 
 function onClose() {
   if (viewer.value?.open) return
+  releaseFull()
   viewing.value = false
   if (!visible) release()
 }
@@ -70,17 +98,34 @@ function release() {
 
 function previewFailed() {
   release()
-  failed.value = true
+  if (small.value) {
+    props.thumbnails.delete(props.message.messageId)
+    load(false)
+  } else failed.value = true
 }
 
-async function load() {
-  if (busy.value || url.value) return
+async function load(useThumbnail = true) {
+  if (!props.message.messageId || busy.value || url.value) return
   request = new AbortController()
   const { signal } = request
   failed.value = false
   busy.value = true
   try {
-    const blob = await api.privateAttachment(props.message, signal)
+    const { message, thumbnails } = props
+    const id = message.messageId
+    let blob
+    small.value = false
+    if (useThumbnail && image.value && message.hasThumbnail) {
+      blob = thumbnails.get(id) || await api.imageThumbnail(message, signal).catch(() => null)
+      if (signal.aborted) return
+      if (blob) {
+        small.value = true
+        thumbnails.delete(id)
+        thumbnails.set(id, blob)
+        if (thumbnails.size > 24) thumbnails.delete(thumbnails.keys().next().value)
+      }
+    }
+    if (!blob) blob = await api.privateAttachment(message, signal)
     if (signal.aborted) return
     const src = URL.createObjectURL(blob)
     if (image.value) {
@@ -106,14 +151,15 @@ function observeImage() {
     visible = entries.at(-1).isIntersecting
     if (visible) load()
     else if (!viewer.value?.open) release()
-  })
+  }, { root: preview.value.closest('.message-scroll'), rootMargin: '160px 0px' })
   observer.observe(preview.value)
 }
 onMounted(observeImage)
-watch(image, observeImage, { flush: 'post' })
+watch(() => props.message.messageId, () => { if (visible) load() })
 onBeforeUnmount(() => {
   observer?.disconnect()
   viewer.value?.close()
+  releaseFull()
   release()
 })
 </script>
@@ -132,7 +178,7 @@ onBeforeUnmount(() => {
   padding: 0;
   cursor: zoom-in;
 }
-.thumbnail img {
+.local, .thumbnail img {
   display: block;
   width: 100%;
   height: 160px;
@@ -171,6 +217,7 @@ onBeforeUnmount(() => {
   overflow: auto;
   overscroll-behavior: contain;
 }
+.image-scroll > :is(button,span) { margin: auto; }
 .image-scroll img {
   margin: auto;
   flex: none;

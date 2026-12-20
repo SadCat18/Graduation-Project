@@ -220,6 +220,7 @@ test.describe('private media', () => {
       expect(request.headers()['content-type']).toContain('multipart/form-data; boundary=')
       const body = request.postDataBuffer()
       const image = body.includes(png)
+      if (image) expect(body.includes(Buffer.from('name="thumbnail"'))).toBe(false)
       const fileName = image ? '练习.png' : '资料.zip'
       expect(body.includes(Buffer.from(`name="file"; filename="${fileName}"`))).toBe(true)
       if (!image) expect(body.includes(zip)).toBe(true)
@@ -1227,4 +1228,120 @@ test.describe('chat avatar card', () => {
     })
     await expect(card).toHaveCount(0)
   })
+})
+
+test('private photo sends smaller JPEG or exact original with a bounded thumbnail', async ({ page }, info) => {
+  const { thread, history, unexpected } = await mockThread(page, { width: 390, height: 844 })
+  const jpeg = Buffer.from(await page.evaluate(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 3072
+    canvas.height = 2048
+    const ctx = canvas.getContext('2d')
+    let seed = 42
+    for (let y = 0; y < canvas.height; y += 5) {
+      for (let x = 0; x < canvas.width; x += 5) {
+        seed = (1664525 * seed + 1013904223) >>> 0
+        ctx.fillStyle = '#' + (seed & 0xffffff).toString(16).padStart(6, '0')
+        ctx.fillRect(x, y, 5, 5)
+      }
+    }
+    return canvas.toDataURL('image/jpeg', 0.97).split(',')[1]
+  }), 'base64')
+  const uploads = []
+  let confirm
+  const pending = new Promise(resolve => { confirm = resolve })
+  await page.route('**' + thread + '/send', async route => {
+    const req = route.request()
+    const data = await new Response(req.postDataBuffer(), { headers: {
+      'Content-Type': req.headers()['content-type']
+    } }).formData()
+    const file = Buffer.from(await data.get('file').arrayBuffer())
+    const thumb = data.has('thumbnail') && Buffer.from(await data.get('thumbnail').arrayBuffer())
+    uploads.push({ file, thumb })
+    if (uploads.length === 1) await pending
+    const message = { ...history[59], messageId: 60 + uploads.length, messageType: 'image', hasThumbnail: !!thumb,
+      attachment: { fileName: 'photo.jpg', contentType: 'image/jpeg', size: file.length } }
+    history.push(message)
+    return route.fulfill({ json: { code: 200, data: { message } } })
+  })
+  let thumbs = 0, originals = 0
+  await page.route('**' + thread + '/messages/*/{thumbnail,attachment}', route => {
+    expect(route.request().headers().authorization).toBe('Bearer mock-token')
+    const [, id, type] = route.request().url().match(/messages\/(\d+)\/(thumbnail|attachment)$/)
+    const small = type === 'thumbnail'
+    if (small) thumbs++
+    else originals++
+    return route.fulfill({ contentType: 'image/jpeg', body: uploads[id - 61][small ? 'thumb' : 'file'] })
+  })
+  await page.goto('/messages')
+  await page.locator('.conversation-item').click()
+  const chat = page.locator('.message-scroll')
+  const pic = page.locator('.thumbnail img').first()
+  const send = async original => {
+    await page.locator('.composer input[accept*=".jpg"]').setInputFiles({ name: 'photo.jpg', mimeType: 'image/jpeg', buffer: jpeg })
+    const local = page.getByAltText('待发送图片')
+    await expect(local).toBeVisible()
+    const toggle = page.getByRole('checkbox', { name: '原图' })
+    await expect(toggle).not.toBeChecked()
+    if (original) await toggle.check()
+    await expect(toggle).toBeInViewport({ ratio: 1 })
+    if (original) await page.screenshot({ path: info.outputPath('original-option.png') })
+    const src = await local.getAttribute('src')
+    await page.locator('.composer .btn-primary').click()
+    return src
+  }
+  // Fulfilling a Playwright route bypasses Chromium's network upload events.
+  await page.evaluate(() => {
+    const send = XMLHttpRequest.prototype.send
+    XMLHttpRequest.prototype.send = function (body) {
+      const result = send.call(this, body)
+      if (body instanceof FormData) {
+        this.upload.dispatchEvent(new ProgressEvent('progress', { lengthComputable: true, loaded: 100, total: 100 }))
+      }
+      return result
+    }
+  })
+  const src = await send(false)
+  await expect.poll(() => uploads.length).toBe(1)
+  await expect(page.getByAltText('本地图片')).toHaveAttribute('src', src)
+  await expect(page.locator('.message-meta').last()).toContainText('发送中 99%')
+  await page.screenshot({ path: info.outputPath('progress.png') })
+  confirm()
+  const width = el => el.naturalWidth
+  await expect.poll(() => pic.evaluate(width)).toBe(480)
+  expect(originals).toBe(0)
+  await chat.evaluate(el => { el.scrollTop = 0 })
+  await expect(pic).toHaveCount(0)
+  await chat.evaluate(el => { el.scrollTop = el.scrollHeight })
+  await expect.poll(() => pic.evaluate(width)).toBe(480)
+  expect(thumbs).toBe(1)
+  await pic.click()
+  const viewer = page.getByRole('dialog', { name: '图片预览' })
+  await expect.poll(() => viewer.locator('img').evaluate(width)).toBe(2048)
+  expect(originals).toBe(1)
+  await viewer.getByText('关闭').click()
+  await send(true)
+  await expect.poll(() => uploads.length).toBe(2)
+  await expect(page.locator('.thumbnail img')).toHaveCount(2)
+  expect(uploads[0].file.length).toBeLessThan(jpeg.length)
+  expect(uploads[1].file.equals(jpeg)).toBe(true)
+  for (const { file, thumb } of uploads) {
+    expect(thumb.subarray(0, 3).toString('hex')).toBe('ffd8ff')
+    expect(thumb.length).toBeLessThanOrEqual(262144)
+    expect(thumb.length).toBeLessThan(file.length)
+  }
+  console.log('JPEG bytes', { original: jpeg.length, sent: uploads[0].file.length, thumbnail: uploads[0].thumb.length })
+  const old = await pic.getAttribute('src')
+  await page.goBack()
+  await expect(page.locator('.conversation-item')).toBeVisible()
+  expect(await page.evaluate(async url => fetch(url).then(() => false, () => true), old)).toBe(true)
+  await page.locator('.conversation-item').click()
+  await expect.poll(() => thumbs).toBe(4)
+  await page.evaluate(() => { HTMLCanvasElement.prototype.toBlob = callback => callback(null) })
+  await send(false)
+  await expect.poll(() => uploads.length).toBe(3)
+  expect(uploads[2].file.equals(jpeg)).toBe(true)
+  expect(uploads[2].thumb).toBe(false)
+  await expect.poll(() => originals).toBe(2)
+  expect(unexpected).toEqual([])
 })
