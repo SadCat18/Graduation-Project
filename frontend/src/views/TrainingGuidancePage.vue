@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { api } from '../api'
 import { trainingApi, USER_TRAINING as root, pathKey } from '../api/training'
 import { useTrainingWork, clone } from '../training/work'
 import { can, chinaDate, displayText, label } from '../training/display'
@@ -14,7 +14,25 @@ import TrainingChanges from '../components/training/TrainingChanges.vue'
 import TrainingStatus from '../components/training/TrainingStatus.vue'
 import '../training/training.css'
 const work = useTrainingWork(root)
-const route = useRoute()
+const libraryTraining = ref(null)
+const libraryUnavailable = ref(false)
+const continueLibrary = '/skate?tab=training#today-training'
+const shortDate = value => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value || '')) return value
+  const date = new Date(value + 'T12:00:00+08:00')
+  if (Number.isNaN(date.getTime())) return value
+  return new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: 'long', day: 'numeric', weekday: 'short' }).format(date)
+}
+function refreshLibrary() {
+  libraryUnavailable.value = false
+  return work.read('library', async () => {
+    try { return { data: await api.currentTrainingPlan() } }
+    catch { return { unavailable: true } }
+  }, ({ data, unavailable }) => {
+    libraryTraining.value = data?.userPlan ? data : null
+    libraryUnavailable.value = !!unavailable
+  })
+}
 const plan = ref(null), task = ref(null), templates = ref([]), templateDetail = ref(null), chosenTemplate = ref(null), preview = ref(null), previewPayload = ref(null)
 const desiredPlanId = ref(null)
 const setupDraft = ref(newTrainingDraft()), previewHeading = ref(null)
@@ -24,7 +42,7 @@ const validPreview = computed(() => preview.value && sameSetup(livePayload.value
 const tab = ref('today'), today = ref(null), viewDate = ref(''), stats = ref(null), review = ref(null), selectedSuggestion = ref(null)
 const pages = reactive({ plans: null, records: null, suggestions: null, adjustments: null })
 const question = ref(''), aiContext = ref(null), aiReply = ref(null), stateAction = ref(''), resumeLevel = ref(''), safetyAcknowledged = ref(false)
-const tabs = { today: '今日与任务', records: '练习历史', suggestions: '待确认建议', adjustments: '调整历史', plans: '计划历史', setup: '建立新计划' }
+const tabs = { today: '今天练什么', records: '我的记录', suggestions: '计划建议', adjustments: '调整历史', plans: '计划历史', setup: '按我的时间排练习' }
 const locked = computed(() => work.writing.value || !!work.busy.aiExplain)
 const writeLocked = computed(() => !work.ready.value || locked.value || !!work.pending.value)
 const hasOperationStatus = computed(() => !!(work.notice.value || work.writing.value || work.pending.value || work.failure.value || Object.values(work.errors).some(Boolean)))
@@ -33,7 +51,7 @@ const currentDate = computed(() => plan.value?.today?.date || chinaDate())
 const allowedFeedback = computed(() => can(plan.value, 'FEEDBACK') && can(task.value, 'FEEDBACK'))
 function clearAi() { work.cancel('aiContext'); work.cancel('aiExplain'); aiContext.value = null; aiReply.value = null }
 watch(question, clearAi)
-watch(work.ready, ready => { if (!ready) { desiredPlanId.value = null; plan.value = null; task.value = null; review.value = null; stats.value = null; today.value = null; templateDetail.value = null; templates.value = []; changeSetup(); setupDraft.value = newTrainingDraft(); chosenTemplate.value = null; for (const key in pages) pages[key] = null; aiContext.value = null; aiReply.value = null } })
+watch(work.ready, ready => { if (!ready) { libraryTraining.value = null; libraryUnavailable.value = false; desiredPlanId.value = null; plan.value = null; task.value = null; review.value = null; stats.value = null; today.value = null; templateDetail.value = null; templates.value = []; changeSetup(); setupDraft.value = newTrainingDraft(); chosenTemplate.value = null; for (const key in pages) pages[key] = null; aiContext.value = null; aiReply.value = null } })
 function installPlan(data) {
   for (const key of ['records','suggestions','adjustments']) pages[key] = null
   desiredPlanId.value = data?.id ?? null
@@ -53,12 +71,13 @@ async function refresh() {
   work.invalidate(); clearAi()
   work.read('templates', () => trainingApi.get(`${root}/templates`), data => { templates.value = data })
   const path = plan.value ? planPath() : `${root}/current`
-  await work.read('plan', () => trainingApi.get(path), data => { installPlan(data); panels() })
+  await Promise.all([work.read('plan', () => trainingApi.get(path), data => { installPlan(data); panels() }), refreshLibrary()])
   if (tab.value === 'plans') loadPage('plans')
 }
 function setTab(value) {
   if (locked.value) return
   work.invalidate(); tab.value = value; task.value = null; stateAction.value = ''; clearAi()
+  if (value === 'today' && !libraryTraining.value) refreshLibrary()
   if (value === 'setup' && chosenTemplate.value && !templateDetail.value) selectTemplate(chosenTemplate.value)
   if (['plans','records','suggestions','adjustments'].includes(value)) loadPage(value)
 }
@@ -139,18 +158,31 @@ onMounted(async () => { await work.init(); await refresh() })
   <section class="training-page training-studio">
     <header class="training-studio-head"><h1>我的训练</h1><RouterLink to="/skate?tab=training" class="training-library-link">训练计划库</RouterLink></header>
     <TrainingStatus v-if="hasOperationStatus" :work="work" :blocked="locked || !!work.busy.plan" @retry="retryWrite" @refresh="refresh" />
-    <nav class="training-tabs" aria-label="训练区域"><button v-for="(name,key) in tabs" :key="key" type="button" :aria-current="tab === key ? 'page' : undefined" :disabled="locked || !work.ready.value" @click="setTab(key)">{{ name }}</button></nav>
-    <p v-if="Object.values(work.busy).some(Boolean)" role="status">正在读取训练资料…</p>
-    <aside v-if="route.query.legacy === '1'" class="card training-legacy" aria-label="已加入的训练">
-      <strong>课程库的训练与你在这里创建的个人排期分开。</strong>
-      <p>如果你已经加入推荐计划，回到课程库就能接着练，不需要再创建一套计划。</p>
-      <RouterLink to="/skate?tab=training#today-training">继续已加入的训练</RouterLink>
-    </aside>
-    <section v-if="work.ready.value && tab === 'today' && !plan && !work.busy.plan && !work.errors.plan" class="card training-empty">
-      <p class="training-eyebrow">练习从这里开始</p><h2>今天还没有训练安排</h2>
-      <p>选一个训练模板和方便练习的日子，先看看排期，再决定要不要开始。</p>
-      <button class="btn-primary" type="button" @click="setTab('setup')">建立个人计划</button>
+    <nav class="training-tabs" aria-label="训练区域">
+      <button v-for="key in ['today','records']" :key="key" type="button" :aria-current="tab === key ? 'page' : undefined" :disabled="locked || !work.ready.value" @click="setTab(key)">{{ tabs[key] }}</button>
+      <details class="training-more"><summary>更多选项</summary>
+        <div class="training-more-menu">
+          <button v-for="key in ['setup','suggestions','adjustments','plans']" :key="key" type="button" :aria-current="tab === key ? 'page' : undefined" :disabled="locked || !work.ready.value" @click="setTab(key); $event.currentTarget.closest('details').open = false">{{ tabs[key] }}</button>
+        </div>
+      </details>
+    </nav>
+    <p v-if="Object.values(work.busy).some(Boolean)" role="status">正在加载训练…</p>
+    <section v-if="work.ready.value && tab === 'today' && libraryTraining" class="card training-legacy" aria-label="已加入的课程计划">
+      <p class="training-eyebrow">课程计划 · 已完成 {{ libraryTraining.userPlan.completedDays }} 天</p>
+      <h2>{{ libraryTraining.plan?.planName || '已加入的课程计划' }}</h2>
+      <p v-if="libraryTraining.nextTask">下一节：{{ libraryTraining.nextTask.taskTitle }}</p>
+      <RouterLink :to="continueLibrary" class="training-library-link">{{ libraryTraining.nextTask ? '继续训练' : '查看课程进度' }}</RouterLink>
     </section>
+    <aside v-else-if="work.ready.value && tab === 'today' && libraryUnavailable" class="card training-legacy" aria-label="课程计划暂时无法读取">
+      <p>暂时无法读取已加入的课程计划。</p><RouterLink :to="continueLibrary">去训练计划库查看</RouterLink>
+    </aside>
+    <section v-if="work.ready.value && tab === 'today' && !plan && !work.busy.plan && !work.busy.library && !work.errors.plan && !libraryTraining && !libraryUnavailable" class="card training-empty">
+      <h2>还没开始训练</h2>
+      <p>可以先跟着入门课程练，也可以按空闲时间排一个计划。</p>
+      <RouterLink class="training-library-link" to="/skate?tab=training">选一套课程</RouterLink>
+      <button class="training-secondary-action" type="button" @click="setTab('setup')">{{ tabs.setup }}</button>
+    </section>
+    <p v-if="work.ready.value && tab === 'today' && !plan && libraryTraining && !work.busy.plan && !work.errors.plan" class="training-personal-link"><button class="training-secondary-action" type="button" @click="setTab('setup')">想按自己的时间练？建立个人计划</button></p>
     <section v-if="tab === 'setup'" class="training-setup-grid">
       <div class="card training-setup-card">
         <p class="training-eyebrow">01 · 选内容和时间</p><h2>建立个人训练计划</h2>
@@ -166,18 +198,18 @@ onMounted(async () => { await work.init(); await refresh() })
           <ol class="preview-days">
             <li v-for="item in validPreview.tasks || []" :key="item.id" class="training-item">
               <strong>{{ item.title }}</strong>
-              <p v-for="segment in item.segments || []" :key="segment.id">{{ segment.date }} · {{ segment.minutes }} 分钟</p>
+              <p v-for="segment in item.segments || []" :key="segment.id">{{ shortDate(segment.date) }} · {{ segment.minutes }} 分钟</p>
             </li>
           </ol>
           <p>确认后才会建立计划。</p><button class="btn-primary" :disabled="writeLocked" @click="createPlan">确认建立计划</button>
           <details v-if="validPreview.limitations"><summary>教学与安全说明</summary><p>{{ validPreview.limitations }}</p></details>
         </template>
-        <template v-else><h3>排期会显示在这里</h3><p>填完训练需求，点“预览训练安排”。修改需求后要重新预览。</p></template>
+        <template v-else><h3>看看哪天练什么</h3><p>选好每周能练的日子，再预览安排。</p></template>
         <details v-if="templateDetail"><summary>查看模板与训练来源</summary><h3>{{ templateDetail.title }}</h3><p>{{ templateDetail.limitations }}</p><TrainingSources :sources="templateDetail.sources || []" /><details v-for="item in templateDetail.tasks || []" :key="item.id"><summary>教学内容：{{ item.title }}</summary><ol><li v-for="(step,index) in item.steps || []" :key="index">{{ step }}</li></ol><TrainingSources :sources="item.sources || []" /></details></details>
       </section>
     </section>
     <section v-if="plan && tab !== 'setup' && tab !== 'plans'" class="training-plan-summary" aria-label="当前训练计划">
-      <div><h2>{{ plan.goal }}</h2><p>计划版本 {{ plan.version }} · 中国时间</p></div>
+      <div><h2>{{ plan.goal }}</h2><p>个人排期 · 计划版本 {{ plan.version }}</p></div>
       <strong class="plan-state">{{ label(plan.status) }}</strong>
       <div v-if="plan.safetyAlerts?.length || plan.contentAvailable === false || plan.blockedReasons?.length" class="training-plan-alerts">
       <p v-for="(alert,index) in plan.safetyAlerts || []" :key="index" class="training-warning">安全提醒：{{ displayText(alert) }}</p><p v-if="plan.contentAvailable === false" class="training-warning">所用教学内容当前不可用，请查看安全提醒与历史快照。</p><p v-for="reason in plan.blockedReasons || []" :key="reason">{{ label(reason) }}</p>
@@ -191,7 +223,7 @@ onMounted(async () => { await work.init(); await refresh() })
       <details class="task-date-control"><summary>查看其他日期</summary><div><label>查看日期（中国时间）<input v-model="viewDate" type="date" :min="plan.settings.startDate" :disabled="locked" /></label><button type="button" :disabled="locked || viewDate < plan.settings.startDate" @click="loadToday">查看该日安排</button></div></details>
       <h3 class="training-all-tasks">全部练习项目</h3>
       <div class="training-task-list"><button v-for="item in plan.tasks || []" :key="item.id" type="button" :disabled="locked" @click="selectTask(item)"><strong>查看任务：{{ item.title }}</strong><small>{{ label(item.status) }} · {{ label(item.selfAssessment) }}</small></button></div>
-      <section v-if="task" aria-label="任务教学与反馈" class="training-item"><h3>{{ task.title }}</h3><p>{{ task.goal }}</p><p>执行：{{ label(task.status) }}；动作自评：{{ label(task.selfAssessment) }}</p><p>前置：{{ (task.prerequisites || []).map(key => plan.tasks.find(item => item.definitionId === key)?.title || key).join('、') || '无额外前置' }}</p><ol><li v-for="(step,index) in task.steps || []" :key="index">{{ step }}</li></ol><p>{{ task.suggestedPractice }} · 资料建议 {{ task.suggestedMinutes }} 分钟</p><p v-for="(note,index) in task.safetyNotes || []" :key="index" class="training-warning">{{ note }}</p><p>{{ task.limitations }}</p><p>推进条件说明：{{ task.advanceCondition }}；实际允许操作仍由服务端决定。</p><TrainingSources :sources="task.sources || []" /><details><summary>查看困难对应的固定指导</summary><p v-for="(text,key) in task.guidance || {}" :key="key">{{ label(key) }}：{{ text }}</p></details><p v-for="reason in task.blockedReasons || []" :key="reason">{{ label(reason) }}</p><p v-for="segment in task.segments || []" :key="segment.id">安排 {{ segment.date }} · {{ segment.minutes }} 分钟 · {{ label(segment.status) }}（只读）</p><TrainingFeedback :key="`${task.id}-${plan.version}`" :task="task" :date="currentDate" :disabled="writeLocked || !allowedFeedback" @submit="feedback" /></section>
+      <section v-if="task" aria-label="任务教学与反馈" class="training-item"><h3>{{ task.title }}</h3><p>{{ task.goal }}</p><p>执行：{{ label(task.status) }}；动作自评：{{ label(task.selfAssessment) }}</p><p>前置：{{ (task.prerequisites || []).map(key => plan.tasks.find(item => item.definitionId === key)?.title || key).join('、') || '无额外前置' }}</p><ol><li v-for="(step,index) in task.steps || []" :key="index">{{ step }}</li></ol><p>{{ task.suggestedPractice }} · 资料建议 {{ task.suggestedMinutes }} 分钟</p><p v-for="(note,index) in task.safetyNotes || []" :key="index" class="training-warning">{{ note }}</p><p>{{ task.limitations }}</p><p>继续下一节前：{{ task.advanceCondition }}</p><TrainingSources :sources="task.sources || []" /><details><summary>查看困难对应的固定指导</summary><p v-for="(text,key) in task.guidance || {}" :key="key">{{ label(key) }}：{{ text }}</p></details><p v-for="reason in task.blockedReasons || []" :key="reason">{{ label(reason) }}</p><p v-for="segment in task.segments || []" :key="segment.id">安排 {{ segment.date }} · {{ segment.minutes }} 分钟 · {{ label(segment.status) }}（只读）</p><TrainingFeedback :key="`${task.id}-${plan.version}`" :task="task" :date="currentDate" :disabled="writeLocked || !allowedFeedback" @submit="feedback" /></section>
     </section>
     <section v-if="['plans','records','suggestions','adjustments'].includes(tab)" class="card">
       <h2>{{ tabs[tab] }}</h2><p v-if="tab !== 'plans' && !plan">请先选择当前或历史计划。</p><p v-if="pages[tab] && !pages[tab].list?.length">暂无此类记录。</p>
@@ -232,6 +264,13 @@ onMounted(async () => { await work.init(); await refresh() })
 .training-library-link,.training-tabs button{display:inline-flex;align-items:center;min-height:44px;padding:7px 14px;border:1px solid var(--lg-border,#d9e4de);border-radius:13px;color:var(--lg-text,#152622);background:var(--lg-surface,#fff);text-decoration:none;font:inherit}
 .training-tabs{padding:5px;display:flex;gap:5px;width:fit-content;border-radius:18px;border:1px solid var(--lg-border,#d9e4de);background:var(--lg-glass,var(--lg-surface,#fff));backdrop-filter:blur(16px)}
 .training-tabs button{box-shadow:none;background:transparent;border-color:transparent;text-align:left}
+.training-more{position:relative;align-self:center}
+.training-more summary{min-height:44px;display:flex;align-items:center;gap:.35rem;padding:7px 12px;cursor:pointer;border-radius:12px}
+.training-more summary::after{content:'⌄'}
+.training-more-menu{position:absolute;z-index:2;inset-inline-end:0;min-width:190px;display:grid;padding:6px;background:var(--lg-surface,#fff);border:1px solid var(--lg-border,#d9e4de);border-radius:14px;box-shadow:0 6px 20px #0002}
+.training-more-menu button{justify-content:flex-start}
+.training-secondary-action{margin-inline-start:.5rem}
+.training-personal-link .training-secondary-action{margin:0}
 .training-tabs button[aria-current]{background:var(--lg-primary,#205b49);color:var(--lg-on-primary,#fff)}
 .training-studio .card{padding:18px 22px;background:var(--lg-surface,#fff);border:1px solid var(--lg-border,#d9e4de);border-radius:20px;box-shadow:none}
 .training-studio .card h2{margin:0 0 10px;font-size:24px;line-height:32px}

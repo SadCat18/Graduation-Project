@@ -6,7 +6,7 @@ const answer = {
   reply: '这十分钟只练一件事：后脚碰到地面时，前脚还能稳稳留在板上。\n0–2分钟｜穿好护具，在平整空地扶着固定栏杆，先练前脚承重。\n2–5分钟｜板停稳后，试着让后脚轻触地面。\n5–10分钟｜站稳后再尝试低速滑行，后脚轻轻蹭地减速。\n安全提醒：重心不稳就先下板，今天不用勉强练完。',
   suggestions: ['前脚应该放在哪里？', '后脚一落地就晃怎么办？'],
   references: [
-    {sourceType: 'TRICK', sourceId: 1, title: 'Foot Brake 脚刹', routePath: '/skate?tab=tricks'},
+    {sourceType: 'TRICK', sourceId: 1, title: 'Foot Brake 脚刹', routePath: '/skate?tab=tricks&trickId=1'},
     {sourceType: 'FAQ', sourceId: 2, title: '平地练习注意事项'}
   ]
 }
@@ -104,15 +104,18 @@ for (const [width, height, theme, reduce] of [[1366,768,'light',false],[1366,768
     await expect(log.locator('.is-interval')).toHaveCount(3)
     await expect(log.locator('.is-interval').first()).toBeInViewport()
     await expect(input).toBeEnabled()
+    await expect(log.getByRole('button',{name:'去练习：Foot Brake 脚刹'})).toBeVisible()
+    await expect(log.getByText('平地练习注意事项')).toBeHidden()
+    await log.getByText('查看参考资料（1）',{exact:true}).click()
     await expect(log.getByText('平地练习注意事项')).toBeVisible()
     await expect(log.getByRole('button',{name:/平地练习注意事项/})).toHaveCount(0)
-    await expect(log.getByRole('button',{name:'脚刹和低速控板',exact:false})).toContainText('文字课程')
+    await expect(log.locator('.related-card')).toHaveCount(0)
     const replyRail = (await bounds(log.locator('.message-assistant .message-card'))).x
     sameEdge(replyRail, waitBubble.x)
-    sameEdge((await bounds(log.locator('.related-card'))).x, replyRail)
     if (width > 520) sameEdge((await bounds(log.locator('.message-assistant .avatar-chip'))).x, field.x)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     await page.screenshot({path: info.outputPath('answer.png')})
+    await log.getByText('继续问',{exact:true}).click()
     await log.getByRole('button',{name:answer.suggestions[0]}).click()
     await expect(input).toHaveValue(answer.suggestions[0])
     expect(sends).toBe(1)

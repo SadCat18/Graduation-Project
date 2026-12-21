@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 750 200">
+ <rect width="750" height="200" fill="#e7eee5"/>
+ <path d="M250 16v168m250-168v168" stroke="#b8cabc" stroke-width="1"/>
+ <defs>
+  <g id="board" fill="none" stroke="#263e37" stroke-width="3">
+   <path d="M46 154q11 5 27 4h108q16 0 23-6" stroke-width="5" stroke-linecap="round"/>
+   <circle cx="77" cy="166" r="6"/><circle cx="181" cy="166" r="6"/>
+   <path d="M26 175h200" stroke="#a9bcb1"/>
+  </g>
+ </defs>
+ <g font-family="system-ui,sans-serif" font-weight="700" font-size="15" fill="#256050">
+  <text x="23" y="35">01</text><text x="273" y="35">02</text><text x="523" y="35">03</text>
+ </g>
+ <g fill="none" stroke="#263e37" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
+  <use href="#board"/>
+  <circle cx="124" cy="43" r="15" fill="#f9f6e3"/>
+  <path d="m124 61 2 43m-1-30-26 17-24 1m52-19 24 13 26 2m-51 17-21 20-32 23h20m33-43 23 19 26 24h15"/>
+  <use href="#board" x="250"/>
+  <circle cx="367" cy="43" r="15" fill="#f9f6e3"/>
+  <path d="m367 61 1 44m-1-30-24 17-21 2m46-19 25 14 20 2m-45 14-21 20-25 23h19"/>
+  <path d="m369 105 33 21 17 42h17" stroke="#39816a"/>
+  <use href="#board" x="500"/>
+  <circle cx="614" cy="44" r="15" fill="#f9f6e3"/>
+  <path d="m614 62 2 42m-1-30-25 16-22 2m47-18 27 15 19 5m-45 11-22 20-22 23h19"/>
+  <path d="m617 106 31 26 15 36h22" stroke="#39816a"/>
+  <path d="M689 163h18m-16 7h7" stroke="#bb7b42" stroke-width="2"/>
+ </g>
+</svg>
