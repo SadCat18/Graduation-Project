@@ -52,7 +52,7 @@ test('four groups work by keyboard and anchors; direct tabs survive refresh and 
  await learn.press('Enter');await nav.getByRole('link',{name:'训练计划',exact:true}).click();await expect(page).toHaveURL(/tab=training/);await expect(page.getByRole('tab',{name:'训练计划',exact:true})).toHaveAttribute('aria-selected','true');await page.reload();await expect(page.getByRole('tab',{name:'训练计划',exact:true})).toHaveAttribute('aria-selected','true');await page.goBack();await expect(page).toHaveURL(/tab=equipment/);await expect(page.locator('.equipment-card')).toHaveCount(18)
  await nav.getByRole('button',{name:'社区',exact:true}).click();await nav.getByRole('link',{name:'滑板资讯',exact:true}).click();await expect(page).toHaveURL(/\/#skate-news$/);await expect(page.locator('#skate-news')).toBeFocused();expect((await page.locator('#skate-news').boundingBox()).y).toBeGreaterThan(60)
  await page.getByRole('link',{name:'滑板知识网站首页'}).click();await expect(page).toHaveURL(/\/$/)
- await page.goto('/skate?tab=invalid');await expect(page.getByRole('tab',{name:'动作打卡'})).toHaveAttribute('aria-selected','true');await screenshot(page,info,'desktop-navigation');expect(observed.errors).toEqual([])
+ await page.goto('/skate?tab=invalid');await expect(page.getByRole('tab',{name:'学习路径'})).toHaveAttribute('aria-selected','true');await screenshot(page,info,'desktop-navigation');expect(observed.errors).toEqual([])
 })
 
 test('mobile group disclosure and category guides stay usable without overflow',async({page},info)=>{
@@ -209,5 +209,5 @@ test('search opens the exact action, refresh retains it, invalid action does not
   await expect(page.locator('.module-panel h2')).toContainText('Kickturn')
   await page.goto('/skate?tab=tricks&trickId=999')
   await expect(page.getByText('找不到这个动作，请在动作列表中重新选择。')).toBeVisible()
-  await expect(page.locator('.module-panel h2')).not.toContainText('Ollie')
+  await expect(page.locator('#action-record')).toHaveCount(0)
 })

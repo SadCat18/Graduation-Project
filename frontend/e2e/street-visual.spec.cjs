@@ -57,7 +57,7 @@ test('desktop home presents the street identity and both main paths', async ({ p
   await capture(page, info, '01-home-desktop')
   await hero.getByRole('link', { name: '开始第一次练习' }).click()
   await expect(page).toHaveURL(/\/skate\?tab=tricks$/)
-  await expect(page.getByRole('tab', { name: '动作打卡' })).toHaveAttribute('aria-selected','true')
+  await expect(page.getByRole('tab', { name: '学习路径' })).toHaveAttribute('aria-selected','true')
   await expect(page.getByRole('button', { name: /Ollie/ }).last()).toBeVisible()
   await page.evaluate(() => scrollTo(0, 0))
   await capture(page, info, '03-learning-desktop')

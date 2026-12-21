@@ -33,7 +33,8 @@ const trickHeading = ref(null), navRef = ref(null)
 const uploads = new Map(), checkinFile = ref(null), trainingFile = ref(null)
 const practiceFileError = ref(''), trainingFileError = ref('')
 const trickFilter = ref(''), trickLevel = ref('')
-const trickCoverFailed = ref(false), eventLoading = ref(false), eventError = ref('')
+const recordOpen = ref(false), stageGuide = ref(null)
+const eventLoading = ref(false), eventError = ref('')
 let changeOrigin = '', eventsEpoch = 0
 
 function onTabsKey(event) {
@@ -83,6 +84,23 @@ function selectStage(key) {
   changeOrigin = 'stage'
   return router.replace({ path: '/skate', query })
 }
+function beginStagePractice() {
+  if (stageExercise.value) return chooseTrick(stageExercise.value.trickId)
+  if (stageGuide.value) {
+    stageGuide.value.open = true
+    focusContent(stageGuide.value.querySelector('summary'))
+  }
+}
+function toggleRecord(event) {
+  recordOpen.value = event.target.open
+}
+function clearPracticeAttachment(target, form, message) {
+  target.value = null
+  form.mediaUrls = ''
+  message.value = ''
+}
+function clearCheckinAttachment() { clearPracticeAttachment(checkinFile, checkinForm, practiceFileError) }
+function clearTrainingAttachment() { clearPracticeAttachment(trainingFile, trainingForm, trainingFileError) }
 function focusTrick() {
   focusContent(trickHeading.value)
 }
@@ -119,6 +137,18 @@ const planLoading = ref(false), planError = ref(''), requestedPlan = ref(null)
 let planSequence = 0
 const coverage = computed(() => selectedPlanDetail.value?.scheduleCoverage)
 const viewedPlans = reactive(new Map())
+const starterPlan = computed(() => plans.value.find(plan =>
+  Number(plan.durationDays) === 3 && /^AI 老师新手安全\s*3\s*天计划$/.test(plan.planName || '')))
+const orderedPlans = computed(() => [...plans.value].sort((a, b) => {
+  function priority(plan) {
+    if (currentTraining.value?.userPlan?.planId === plan.planId) return 0
+    if (starterPlan.value?.planId === plan.planId && viewedPlans.get(plan.planId) === true) return 1
+    if (viewedPlans.get(plan.planId) === true) return 2
+    if (viewedPlans.get(plan.planId) === false) return 4
+    return 3
+  }
+  return priority(a) - priority(b)
+}))
 function planPreviewLabel(plan) {
   if (currentTraining.value?.userPlan?.planId === plan.planId) return '进行中'
   if (!viewedPlans.has(plan.planId)) return '查看安排'
@@ -129,7 +159,7 @@ const selectedPlanInProgress = computed(() => !!selectedPlanDetail.value?.plan &
 const videos = ref([])
 
 const checkinForm = reactive({
-  practiceMinutes: 30,
+  practiceMinutes: '',
   masterStatus: 'PRACTICING',
   content: '',
   mediaUrls: '',
@@ -137,7 +167,7 @@ const checkinForm = reactive({
 })
 
 const trainingForm = reactive({
-  practiceMinutes: 30,
+  practiceMinutes: '',
   content: '',
   mediaUrls: ''
 })
@@ -155,7 +185,7 @@ const equipmentFilter = reactive({
 })
 
 const tabs = [
-  { key: 'tricks', label: '动作打卡', icon: 'target' },
+  { key: 'tricks', label: '学习路径', icon: 'target' },
   { key: 'training', label: '训练计划', icon: 'activity' },
   { key: 'events', label: '赛事活动', icon: 'trophy' },
   { key: 'equipment', label: '装备库', icon: 'box' }
@@ -199,7 +229,7 @@ const selectedTrick = computed(() => tricks.value.find(item => item.trickId === 
 const todayTask = computed(() => currentTraining.value?.nextTask || null)
 watch(() => [currentTraining.value?.userPlan?.userPlanId, todayTask.value?.taskId], ([planId, taskId], [previousPlanId, previousTaskId]) => {
   if (planId !== previousPlanId || taskId !== previousTaskId) {
-    Object.assign(trainingForm, { practiceMinutes: suggestedMinutes(todayTask.value?.targetMinutes), content: '', mediaUrls: '' })
+    Object.assign(trainingForm, { practiceMinutes: '', content: '', mediaUrls: '' })
     trainingFile.value = null; trainingFileError.value = ''
   }
 })
@@ -211,6 +241,8 @@ const currentStage = computed(() => {
   return (id && learningStages.value.find(stage => stage.tricks.some(trick => trick.trickId === id)))
     || requestedStage.value || learningStages.value[0]
 })
+const isFootBrake = computed(() => /^foot brake(?:\b|$)|^脚刹/u.test(String(selectedTrick.value?.trickName || '').toLowerCase()))
+const footBrakeSteps = ['前脚承重，膝盖放松', '后脚靠近板侧，先轻触地面', '慢慢增加摩擦，失稳就停']
 const stageExercise = computed(() => currentStage.value.tricks.find(item => item.trickId === selectedTrickId.value)
   || currentStage.value.tricks[0])
 const otherStageTricks = computed(() => currentStage.value.tricks.filter(item => item !== stageExercise.value))
@@ -228,8 +260,8 @@ function revealSelectedTrick() {
   const button = list?.querySelector('[aria-pressed="true"]')
   if (!button) return
   const outer = list.getBoundingClientRect(), row = button.getBoundingClientRect()
-  if (row.top < outer.top || row.bottom > outer.bottom) {
-    list.scrollTop += row.top - outer.top - (outer.height - row.height) / 2
+  if (row.top < outer.top || row.bottom > outer.bottom || row.top < 0 || row.bottom > window.innerHeight) {
+    button.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
   }
 }
 function resetTrickFilters() {
@@ -341,11 +373,11 @@ function applySelectedTrick(trickId) {
     else uploads.delete(selectedTrickId.value)
   }
   checkinFile.value = uploads.get(trickId) || null
-  practiceFileError.value = ''; trickCoverFailed.value = false
+  practiceFileError.value = ''; recordOpen.value = false
   selectedTrickId.value = trickId
   // Visibility is deliberately reset for a different action unless that action has a draft.
   Object.assign(checkinForm, checkinDrafts.get(trickId) || {
-    practiceMinutes: 30, masterStatus: 'PRACTICING', content: '', mediaUrls: '', isPublic: '0'
+    practiceMinutes: '', masterStatus: 'PRACTICING', content: '', mediaUrls: '', isPublic: '0'
   })
   void loadTrickHistory(trickId)
 }
@@ -371,12 +403,12 @@ async function syncSkateRoute() {
     applySelectedTrick(selected ?? null)
   }
   if (tab === 'training') {
-    // List entries do not include schedule coverage. Don't recommend the
-    // first arbitrary plan or fetch every detail to guess which is open.
+    // Only preview the current/explicit plan or the editorial starter.
+    // Availability is always based on its actual task coverage.
     const explicit = route.query.planId !== undefined
     const id = explicit ? positiveId(route.query.planId) : currentTraining.value?.userPlan?.planId
     const plan = plans.value.find(p => p.planId === id)
-      || (!explicit && plans.value.length === 1 ? plans.value[0] : null)
+      || (!explicit ? starterPlan.value || (plans.value.length === 1 ? plans.value[0] : null) : null)
     if (!plan && explicit) {
       ++planSequence
       requestedPlan.value = null; selectedPlanDetail.value = null; planLoading.value = false; planError.value = ''
@@ -392,11 +424,12 @@ async function syncSkateRoute() {
   }
   await nextTick()
   if (sequence !== routeSequence || route.path !== '/skate') return
-  if (tab === 'tricks' && origin !== 'inline') revealSelectedTrick()
+  if (tab === 'tricks') revealSelectedTrick()
   const taskId = positiveId(route.query.taskId)
   const equipmentId = positiveId(route.query.equipmentId)
   const detail = tab === 'tricks' && route.query.trickId && selectedTrickId.value && origin !== 'stage' ? trickHeading.value
     : tab === 'training' && taskId ? document.getElementById('training-task-' + taskId)
+    : tab === 'training' && route.hash === '#today-training' ? document.getElementById('today-training')
     : tab === 'equipment' && equipmentId ? document.getElementById('equipment-' + equipmentId)
     : null
   if (detail && (origin !== 'inline' || window.innerWidth <= 850)) focusContent(detail)
@@ -421,11 +454,12 @@ async function submitCheckin() {
     }
     const result = await api.submitTrickCheckin(trickId, payload)
     if (selectedTrickId.value === trickId) {
+      checkinForm.practiceMinutes = ''
       checkinForm.content = ''
       checkinForm.mediaUrls = ''
       await loadTrickHistory(trickId)
     } else if (checkinDrafts.has(trickId)) {
-      Object.assign(checkinDrafts.get(trickId), { content: '', mediaUrls: '' })
+      Object.assign(checkinDrafts.get(trickId), { practiceMinutes: '', content: '', mediaUrls: '' })
     }
     showSuccess(`打卡成功，经验 +${result?.expAwarded || 0}`)
   } catch (e) {
@@ -487,7 +521,7 @@ async function joinPlan(planId) {
 async function quitCurrentTraining() {
   const userPlanId = currentTraining.value?.userPlan?.userPlanId
   if (!userPlanId || actionLoading.value || !requireLogin()) return
-  if (!window.confirm('确定退出当前训练计划？退出后将不再显示该计划的今日任务。')) return
+  if (!window.confirm('确定退出当前训练计划？退出后不再显示这个计划的待练任务。')) return
   actionLoading.value = true
   error.value = ''
   try {
@@ -517,7 +551,7 @@ async function completeTodayTask() {
     }
     const result = await api.completeTrainingTask(taskId, { ...trainingForm })
     trackProductEvent('COMPLETE_TRAINING_TASK', 'TRAINING_TASK', taskId)
-    Object.assign(trainingForm, { practiceMinutes: suggestedMinutes(todayTask.value?.targetMinutes), content: '', mediaUrls: '' })
+    Object.assign(trainingForm, { practiceMinutes: '', content: '', mediaUrls: '' })
     trainingFile.value = null; trainingFileError.value = ''
     await loadCurrentTraining()
     const planText = result?.completedPlan ? `，完整计划经验 +${result?.planExpAwarded || 0}` : ''
@@ -716,7 +750,7 @@ function statusLabel(status) {
   }[status] || status || '未知'
 }
 
-watch(() => [route.path, route.query.tab, route.query.trickId, route.query.planId, route.query.taskId, route.query.equipmentId, route.query.stage], syncSkateRoute)
+watch(() => [route.path, route.query.tab, route.query.trickId, route.query.planId, route.query.taskId, route.query.equipmentId, route.query.stage, route.hash], syncSkateRoute)
 onMounted(() => {
   if (activeTab.value === 'tricks' && requestedStage.value && route.query.trickId === undefined) {
     focusContent(document.querySelector('#skate-panel-tricks .module-heading'))
@@ -730,8 +764,8 @@ onMounted(() => {
     <header class="learn-hero">
       <div>
         <p class="eyebrow">SKATEHUB · 学滑板</p>
-        <h1>滑板专业</h1>
-        <p class="hero-copy">循序练习动作，也可查看训练计划、赛事和装备。</p>
+        <h1>学滑板</h1>
+        <p class="hero-copy">从站稳、滑行和刹停开始。</p>
       </div>
       <RouterLink to="/training-guidance" class="btn-soft hero-link">我的训练</RouterLink>
     </header>
@@ -751,7 +785,7 @@ onMounted(() => {
     <div v-for="tab in tabs" :key="'panel-' + tab.key" :id="'skate-panel-' + tab.key" :hidden="activeTab !== tab.key" role="tabpanel"
       :aria-labelledby="'skate-tab-' + tab.key" class="skate-tab-panel">
     <template v-if="activeTab === tab.key">
-    <h2 class="module-heading">{{ tab.key === 'tricks' ? '学习路径' : tab.label }}</h2>
+    <h2 class="module-heading" :class="{ 'visually-hidden': tab.key === 'tricks' }">{{ tab.key === 'tricks' ? '学习路径' : tab.label }}</h2>
     <ContentSkeleton v-if="loading" :label="'正在加载' + tab.label" :variant="tab.key === 'equipment' || tab.key === 'events' ? 'card' : 'article'" />
     <template v-else-if="loadedModules[tab.key]">
     <p v-if="routeNotice" role="status" class="muted">{{ routeNotice }}</p>
@@ -775,18 +809,17 @@ onMounted(() => {
           </div>
           <SkateboardSketch class="lesson-board" />
         </div>
-        <p>{{ currentStage.task }}</p>
+        <p class="stage-intro">{{ currentStage.task }}</p>
         <div class="stage-actions">
-          <a v-if="stageExercise" class="btn-primary" href="#action-record" @click.prevent="chooseTrick(stageExercise.trickId)">记录{{ trickChineseName(stageExercise.trickName) || stageExercise.trickName }}</a>
-          <RouterLink v-else class="btn-primary" to="/training-guidance">建立训练计划</RouterLink>
-          <button type="button" class="stage-coach" @click="askCoachForStage(currentStage)">向 AI 提问</button>
+          <button type="button" class="btn-primary" @click="beginStagePractice">开始练习</button>
+          <button type="button" class="stage-coach" @click="askCoachForStage(currentStage)">问 AI 老师</button>
         </div>
-        <details v-if="currentStage.guide.length" :key="currentStage.key" class="stage-notes">
+        <details v-if="currentStage.guide.length" :key="currentStage.key" ref="stageGuide" class="stage-notes">
           <summary>练习要点（{{ currentStage.guide.length }} 条）</summary>
           <ol class="stage-steps"><li v-for="point in currentStage.guide" :key="point">{{ point }}</li></ol>
         </details>
         <nav v-if="currentStage.videos.length || otherStageTricks.length" class="stage-links" aria-label="本阶段课程和动作">
-          <button v-for="video in currentStage.videos" :key="'video-' + video.videoId" type="button" class="btn-soft" @click="openStageVideo(video, currentStage)">{{ lessonMedia(video.url).direct || lessonMedia(video.url).external ? '视频课' : '文字课' }} · {{ video.title }}</button>
+          <button v-for="video in currentStage.videos" :key="'video-' + video.videoId" type="button" class="btn-soft" @click="openStageVideo(video, currentStage)">{{ lessonMedia(video.url).direct || lessonMedia(video.url).external ? '视频' : '文字课' }} · {{ video.title?.replace(/^AI 老师[：:]\s*/, '') }}</button>
           <button v-for="trick in otherStageTricks" :key="'trick-' + trick.trickId" type="button" class="btn-soft" @click="chooseTrick(trick.trickId)">{{ trick.trickName }}</button>
         </nav>
       </article>
@@ -817,25 +850,29 @@ onMounted(() => {
         <button v-if="trickFilter || trickLevel" type="button" class="btn-soft reset-tricks" @click="resetTrickFilters">清除筛选</button>
       </aside>
 
-      <article class="module-panel action-detail">
+      <article v-if="selectedTrick" class="module-panel action-detail">
         <h2 id="action-record" :ref="element => { if (element) trickHeading = element }">
-          {{ recordOutsideFilter ? '选择匹配的动作' : trickEnglishName(selectedTrick?.trickName) || '选择一个动作' }}
+          {{ recordOutsideFilter ? '选择匹配的动作' : trickEnglishName(selectedTrick?.trickName) }}
           <small v-if="!recordOutsideFilter && selectedTrick && trickChineseName(selectedTrick.trickName)" class="trick-heading-cn">{{ trickChineseName(selectedTrick.trickName) }}</small>
         </h2>
         <p v-if="recordOutsideFilter" role="status" class="lesson-description">「{{ selectedTrick.trickName }}」不在筛选结果中。清除筛选后可继续记录。</p>
         <template v-else>
-        <p v-if="!selectedTrick || selectedTrick.description" class="lesson-description">{{ selectedTrick?.description || '从动作库中选择要练习的动作。' }}</p>
-        <img v-if="selectedTrick?.coverUrl && !trickCoverFailed" class="panel-image" :src="selectedTrick.coverUrl" alt="" loading="lazy" decoding="async" @error="trickCoverFailed = true">
+        <p v-if="selectedTrick.description" class="lesson-description">{{ selectedTrick.description }}</p>
+        <figure v-if="isFootBrake" class="foot-brake-sequence" aria-label="脚刹动作分解">
+          <img src="../assets/foot-brake-sequence.svg" alt="" width="750" height="200" decoding="async">
+          <figcaption><ol><li v-for="step in footBrakeSteps" :key="step">{{ step }}</li></ol></figcaption>
+        </figure>
         <div v-if="!isLoggedIn" class="record-head">
           <p role="note" class="muted">打卡前请先登录，离开页面不会保留草稿。</p>
           <RouterLink class="btn-primary" :to="loginLink">登录后打卡</RouterLink>
         </div>
         <template v-else-if="selectedTrickId">
-        <div class="record-head"><h4>记录练习</h4></div>
+        <details :open="recordOpen" class="record-disclosure" @toggle="toggleRecord">
+        <summary>记录练习</summary>
         <form class="record-form" @submit.prevent="submitCheckin"><fieldset :disabled="!isLoggedIn || !selectedTrickId || actionLoading">
         <div class="form-grid">
           <label>练习时长（分钟）
-            <input v-model.number="checkinForm.practiceMinutes" type="number" min="1" max="600">
+            <input v-model.number="checkinForm.practiceMinutes" placeholder="填本次练习时间" type="number" min="1" max="600" required>
           </label>
           <label>掌握状态
             <select v-model="checkinForm.masterStatus">
@@ -853,15 +890,15 @@ onMounted(() => {
           </label>
         </div>
         <label>练习心得
-          <textarea v-model="checkinForm.content" placeholder="今天的落地、重心或失败点"></textarea>
+          <textarea v-model="checkinForm.content" placeholder="今天练了什么？下次想改哪一步？"></textarea>
         </label>
-        <label>添加照片或视频（选填）
-          <input type="file" accept="image/*,video/*" @change="onCheckinFile">
+        <label class="practice-file"><span>添加照片或视频（选填）</span>
+          <input class="visually-hidden" type="file" accept="image/*,video/*" @change="onCheckinFile">
         </label>
-        <p v-if="checkinFile" class="muted">{{ checkinFile.name }} <button type="button" @click="checkinFile = null">移除</button></p>
+        <p v-if="checkinFile || checkinForm.mediaUrls" class="muted">{{ checkinFile?.name || '已添加附件' }} <button class="text-action" type="button" @click="clearCheckinAttachment">移除</button></p>
         <p v-if="practiceFileError" role="alert">{{ practiceFileError }}</p>
         <button class="btn-primary" :disabled="!validMinutes(checkinForm.practiceMinutes)">{{ actionLoading ? '正在提交…' : '提交动作打卡' }}</button>
-        </fieldset></form>
+        </fieldset></form></details>
 
         <div class="history-block">
           <h3>历史练习记录</h3>
@@ -879,23 +916,23 @@ onMounted(() => {
       </article>
     </section>
 
-    <section v-if="activeTab === 'training'" id="today-training" class="module-panel training-overview">
-      <div class="record-head"><h3>今日训练</h3><RouterLink v-if="visibleTraining" :to="{ path:'/training-guidance', query:{ legacy:'1' } }">查看当前安排</RouterLink></div>
+    <section v-if="activeTab === 'training' && (visibleTraining || !plans.length)" id="today-training" class="module-panel training-overview">
+      <div class="record-head"><h3>继续训练</h3><RouterLink v-if="visibleTraining" to="/training-guidance">我的训练</RouterLink></div>
       <template v-if="visibleTraining">
         <p class="muted">{{ currentTraining.plan?.planName || '当前训练计划' }} · 已完成 {{ currentTraining.userPlan.completedDays }} 天</p>
         <div v-if="todayTask" class="today-card">
           <strong>{{ todayTask.taskTitle }}</strong>
           <p>{{ todayTask.taskContent }}</p>
-          <p class="muted">建议 {{ suggestedMinutes(todayTask.targetMinutes) }} 分钟；下方填本次实际时间。</p>
+          <p class="muted">建议 {{ suggestedMinutes(todayTask.targetMinutes) }} 分钟</p>
           <form @submit.prevent="completeTodayTask">
             <div class="form-grid">
-              <label>实际时长<input v-model.number="trainingForm.practiceMinutes" type="number" min="1" max="600"></label>
-              <label>添加照片或视频（选填）<input type="file" accept="image/*,video/*" @change="onTrainingFile"></label>
+              <label>实际时长（分钟）<input v-model.number="trainingForm.practiceMinutes" placeholder="填本次练习时间" type="number" min="1" max="600" required></label>
+              <label class="practice-file"><span>添加照片或视频（选填）</span><input class="visually-hidden" type="file" accept="image/*,video/*" @change="onTrainingFile"></label>
             </div>
-            <p v-if="trainingFile" class="muted">{{ trainingFile.name }} <button type="button" @click="trainingFile = null">移除</button></p>
+            <p v-if="trainingFile || trainingForm.mediaUrls" class="muted">{{ trainingFile?.name || '已添加附件' }} <button class="text-action" type="button" @click="clearTrainingAttachment">移除</button></p>
             <p v-if="trainingFileError" role="alert">{{ trainingFileError }}</p>
             <label>训练总结<textarea v-model="trainingForm.content" placeholder="今天完成了什么，哪里还需要练"></textarea></label>
-            <button class="btn-primary" :disabled="actionLoading || !validMinutes(trainingForm.practiceMinutes)">完成今日任务</button>
+            <button class="btn-primary" :disabled="actionLoading || !validMinutes(trainingForm.practiceMinutes)">完成这节练习</button>
           </form>
         </div>
         <p v-else class="muted">当前没有可继续的任务。</p>
@@ -907,13 +944,13 @@ onMounted(() => {
     <div v-if="activeTab === 'training' && plans.length" class="module-grid plans-grid">
       <aside class="module-list plan-picker" aria-label="可预览的计划">
         <button
-          v-for="plan in plans"
+          v-for="plan in orderedPlans"
           :key="plan.planId"
           type="button"
           :class="['list-row', { selected: requestedPlan?.planId === plan.planId }]"
           :aria-pressed="requestedPlan?.planId === plan.planId" @click="selectPlan(plan)"
         >
-          <span>{{ plan.planName }}</span>
+          <span>{{ plan.planName }} <small v-if="plan.planId === starterPlan?.planId && viewedPlans.get(plan.planId) === true" class="starter-mark">推荐入门</small></span>
           <em>{{ plan.durationDays }} 天 <template v-if="plan.difficultyLevel">· Lv.{{ plan.difficultyLevel }} </template>· {{ planPreviewLabel(plan) }}</em>
         </button>
       </aside>
@@ -922,18 +959,18 @@ onMounted(() => {
         <h2 id="plan-preview">{{ requestedPlan?.planName || '训练安排' }}</h2>
         <ContentSkeleton v-if="planLoading" label="正在读取训练安排" />
         <p v-else-if="planError" role="alert">训练详情加载失败：{{ planError }} <button type="button" @click="showPlan(requestedPlan)">重试训练详情</button></p>
-        <p v-else-if="!selectedPlanDetail" class="muted">选择计划查看练习内容和时长，任务齐全后即可加入。</p>
-        <section v-if="selectedPlanDetail" class="coverage-notice" aria-label="任务资料覆盖">
+        <p v-else-if="!selectedPlanDetail" class="muted">选一套计划，看看每天练什么。</p>
+        <section v-if="selectedPlanDetail" class="coverage-notice" aria-label="计划可用状态">
           <template v-if="coverage && Number.isInteger(coverage.declaredDays) && coverage.declaredDays > 0 && Array.isArray(coverage.availableDays) && Array.isArray(coverage.missingDays)">
-            <strong>已开放 {{ coverage.availableDays.length }}/{{ coverage.declaredDays }} 天{{ selectedPlanInProgress ? '' : coverage.complete === true ? ' · 可加入' : ' · 仅供预览' }}</strong>
-            <p v-if="coverage.missingDays.length">第 {{ coverage.missingDays.join('、') }} 天的练习还未开放。</p>
+            <strong v-if="coverage.complete === true">{{ coverage.declaredDays }} 天练习{{ selectedPlanInProgress ? '' : ' · 可以开始' }}</strong>
+            <strong v-else>{{ coverage.availableDays.length }}/{{ coverage.declaredDays }} 天可看，暂不能加入</strong>
           </template>
           <strong v-else>暂时无法确认每天的安排。</strong>
         </section>
         <p v-if="selectedPlanDetail?.plan?.description" class="muted">{{ selectedPlanDetail.plan.description }}</p>
-        <p v-if="selectedPlanInProgress" class="muted">此计划正在进行中，可在上方继续训练。</p>
-        <template v-else-if="selectedPlanDetail?.plan">
-          <button class="btn-primary" type="button" :disabled="actionLoading || coverage?.complete !== true" @click="joinPlan(selectedPlanDetail.plan.planId)">加入训练计划</button>
+        <p v-if="selectedPlanInProgress" class="muted">已加入，可在上方继续。</p>
+        <template v-else-if="selectedPlanDetail?.plan && coverage?.complete === true">
+          <button class="btn-primary" type="button" :disabled="actionLoading" @click="joinPlan(selectedPlanDetail.plan.planId)">加入训练计划</button>
         </template>
 
         <div class="task-list">
@@ -1133,6 +1170,7 @@ onMounted(() => {
 .history-block{margin-top:19px;border-top:1px solid var(--lg-border,#d9e2dc);padding-top:16px}
 .timeline-item,.task-row{border-top:1px solid var(--lg-border,#d9e2dc);padding:10px 3px;font-variant-numeric:tabular-nums}
 .timeline-item span{display:block;font-size:13px;color:var(--lg-muted,#536862)}
+.starter-mark{display:inline-block;font-size:11px;color:var(--lg-accent,#217261);margin-inline-start:4px}
 .task-list{margin-top:13px}.task-row{display:grid;grid-template-columns:64px minmax(0,1fr) auto;gap:8px;align-items:center}
 .today-card{background:var(--lg-soft,#edf5ee);padding:16px 18px;border-radius:15px;margin:13px 0}
 .today-card p{margin:4px 0 8px}
@@ -1165,6 +1203,23 @@ onMounted(() => {
 .gear-price{color:var(--lg-text,#162621);font-weight:640}
 .gear-note{margin:12px 2px 0;font-size:14px;line-height:22px}
 .external-link{display:inline-flex;align-items:center;font-size:13px;text-decoration:none;margin-left:0}
+.skate-page .visually-hidden{position:absolute;width:1px;height:1px;min-height:0;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+.skate-page .stage-actions>.btn-primary{font-weight:720;border-radius:12px}
+.stage-actions>.btn-primary:hover{filter:brightness(1.06)}
+.lesson-preview{background:var(--lg-surface,#fff)}
+.action-workbench:not(:has(.action-detail)){grid-template-columns:minmax(0,1fr)}
+.action-workbench:not(:has(.action-detail)) .trick-scroll{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:4px;max-height:17rem}
+.action-workbench:not(:has(.action-detail)) .trick-filters{grid-template-columns:minmax(0,2fr) minmax(0,1fr)}
+.record-disclosure{margin-top:18px;padding:0 14px;background:var(--lg-soft,#edf5ee);border:1px solid var(--lg-border,#d9e2dc);border-radius:14px}
+.record-disclosure summary{cursor:pointer;padding:12px 0;min-height:44px;font-weight:720}
+.record-disclosure form{padding-bottom:14px}
+.skate-page .practice-file{position:relative;display:inline-flex;align-items:center;width:fit-content;min-height:44px;padding:7px 12px;background:var(--lg-surface,#fff);border:1px solid var(--lg-border,#d9e2dc);border-radius:10px;cursor:pointer}
+.practice-file:focus-within{outline:2px solid var(--lg-accent,#217261);outline-offset:2px}
+.skate-page .text-action{padding:3px 8px;background:transparent;color:var(--lg-accent,#217261);box-shadow:none;border:0}
+.foot-brake-sequence{margin:14px 0 4px;border-radius:14px;overflow:hidden;border:1px solid var(--lg-border,#d9e2dc);background:var(--lg-soft,#edf5ee)}
+.foot-brake-sequence img{display:block;width:100%;height:auto}
+.foot-brake-sequence ol{margin:0;padding:10px 14px 12px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;list-style:none;text-align:center;font-size:14px;line-height:1.45}
+@media(max-width:480px){.foot-brake-sequence ol{font-size:12px;padding:8px 6px;gap:4px}.action-workbench:not(:has(.action-detail)) .trick-scroll{grid-template-columns:repeat(2,minmax(0,1fr))}.record-disclosure .form-grid{grid-template-columns:minmax(0,1fr)}}
 /* One visual priority: the selected practice is stronger than tabs and supporting links. */
 .learn-hero{align-items:center}
 .learn-hero .eyebrow{display:none}
