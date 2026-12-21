@@ -209,5 +209,5 @@ test('search opens the exact action, refresh retains it, invalid action does not
   await expect(page.locator('.module-panel h2')).toContainText('Kickturn')
   await page.goto('/skate?tab=tricks&trickId=999')
   await expect(page.getByText('找不到这个动作，请在动作列表中重新选择。')).toBeVisible()
-  await expect(page.locator('.module-panel h2')).not.toContainText('Ollie')
+  await expect(page.locator('#action-record')).toHaveCount(0)
 })
