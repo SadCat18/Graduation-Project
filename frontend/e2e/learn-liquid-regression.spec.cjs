@@ -80,7 +80,7 @@ test('personal arrangement retains matching draft and rejects the old preview af
     '/api/user/training-guidance/plans':() => { writes++; return training(3) }
   })
   await page.goto('/training-guidance')
-  await expect(page.getByRole('heading',{name:'还没开始训练'})).toBeVisible()
+  await expect(page.getByRole('heading',{name:'暂无进行中的训练'})).toBeVisible()
   await page.getByRole('button',{name:'按我的时间排练习'}).click()
   await page.getByLabel('训练模板').selectOption({index:1})
   await page.getByLabel('我的训练目标').fill('先练稳平地脚刹')

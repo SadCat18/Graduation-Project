@@ -12,8 +12,8 @@ import { TrainingError, USER_TRAINING as root, ADMIN_TRAINING as adminRoot } fro
 import { setAuth } from '../utils/auth'
 import { chinaDate } from '../training/display'
 import evidence from '../../tests/fixtures/training/service-examples.json'
-const m=vi.hoisted(()=>({api:{get:vi.fn(),preview:vi.fn(),send:vi.fn(),explain:vi.fn()},currentTrainingPlan:vi.fn()}))
-vi.mock('../api',()=>({api:{ currentTrainingPlan:m.currentTrainingPlan }}))
+const m=vi.hoisted(()=>({api:{get:vi.fn(),preview:vi.fn(),send:vi.fn(),explain:vi.fn()},currentTrainingPlan:vi.fn(),trainingRecords:vi.fn()}))
+vi.mock('../api',()=>({api:{ currentTrainingPlan:m.currentTrainingPlan,trainingRecords:m.trainingRecords }}))
 vi.mock('../api/training',async original=>({...await original(),trainingApi:m.api}))
 vi.mock('vue-router',()=>({onBeforeRouteLeave:vi.fn(), useRoute:()=>({query:{}})}))
 const clone=v=>JSON.parse(JSON.stringify(v)), example=n=>clone(evidence.examples[n].response.data)
@@ -23,7 +23,7 @@ async function settle(){await flushPromises();await new Promise(r=>setTimeout(r,
 async function mountPage(C=User){w=mount(C,{global:{stubs:{RouterLink:true}}});await settle()}
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return {promise,resolve,reject}}
 beforeEach(()=>{
- vi.resetAllMocks();vi.stubGlobal('crypto',webcrypto);localStorage.clear();sessionStorage.clear();setAuth('SYNTHETIC_USER','USER','test');plan=example(3);m.currentTrainingPlan.mockResolvedValue(null)
+ vi.resetAllMocks();vi.stubGlobal('crypto',webcrypto);localStorage.clear();sessionStorage.clear();setAuth('SYNTHETIC_USER','USER','test');plan=example(3);m.currentTrainingPlan.mockResolvedValue(null);m.trainingRecords.mockResolvedValue([])
  m.api.get.mockImplementation(async(path,params)=>{
   if(path===root+'/templates')return example(0)
   if(path===root+'/current'||path===root+'/plans/'+plan.id)return clone(plan)
@@ -69,7 +69,7 @@ it('preview is not create, creates with string template/version and never uses t
 })
 it('keeps matching input and preview when tabbing away; a changed draft hides the old confirmation',async()=>{
  await fillSetupForm()
- await button('今天练什么').trigger('click');await settle();expect(w.text()).toContain('还没开始训练')
+ await button('今天练什么').trigger('click');await settle();expect(w.text()).toContain('暂无进行中的训练')
  await button('按我的时间排练习').trigger('click');await settle()
  const setup=w.findComponent(Setup),field=setup.find('input[type=text],input:not([type])')
  expect(field.element.value).toBe('先练稳脚刹');expect(button('确认建立计划')).toBeTruthy()
@@ -128,7 +128,7 @@ it('shows a real enrolled library plan without falsely claiming that no training
  await mountPage()
  expect(w.text()).toContain('已完成 1 天')
  expect(w.text()).toContain('下一节：低速滑行与脚刹')
- expect(w.text()).not.toContain('还没开始训练')
+ expect(w.text()).not.toContain('暂无进行中的训练')
  expect(w.findAll('router-link-stub').some(x=>x.attributes('to')==='/skate?tab=training#today-training')).toBe(true)
  expect(m.api.send).not.toHaveBeenCalled()
 })
@@ -137,5 +137,18 @@ it('distinguishes a failed status read from an empty training library',async()=>
  m.currentTrainingPlan.mockRejectedValue(new Error('unavailable in fixture'))
  await mountPage()
  expect(w.text()).toContain('暂时无法读取已加入的课程计划')
- expect(w.text()).not.toContain('还没开始训练')
+ expect(w.text()).not.toContain('暂无进行中的训练')
+})
+
+it('shows completed course records even with no active plan or personal arrangement',async()=>{
+ const previous=m.api.get.getMockImplementation()
+ m.api.get.mockImplementation((path,params)=>path.endsWith('/current')?Promise.resolve(null):previous(path,params))
+ m.trainingRecords.mockResolvedValue([{recordId:80,practiceMinutes:12,createTime:'2026-12-20T06:20:00',content:'最后一节已练完'}])
+ await mountPage();await settle()
+ expect(w.text()).toContain('暂无进行中的训练')
+ expect(m.trainingRecords).not.toHaveBeenCalled()
+ await button('我的记录').trigger('click');await settle()
+ expect(w.get('[aria-label="课程练习记录"]').text()).toContain('最后一节已练完')
+ expect(w.text()).not.toContain('请先选择当前或历史计划')
+ expect(m.api.send).not.toHaveBeenCalled()
 })
