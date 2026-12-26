@@ -63,7 +63,7 @@ it('keeps a recoverable draft but shows a single question and one honest wait st
   expect(view.get('.coach-wait[role="status"]').text()).toContain('正在准备回答')
   expect(view.get('.wait-track').attributes('aria-hidden')).toBe('true')
   await vi.advanceTimersByTimeAsync(8100)
-  expect(view.get('.coach-wait').text()).toContain('不用重复发送')
+  expect(view.get('.coach-wait').text()).toContain('问题已保留')
   const index = deferred()
   api.aiCoachSessions.mockReturnValueOnce(index.promise)
   pending.resolve({ sessionId: 'A', reply: '先在平地练。' })
@@ -132,4 +132,23 @@ it('allows a follow-up while refreshing history, ignores stale titles, and keeps
   expect(view.text()).not.toContain('较早标题')
   expect(view.findAll('.message-user')).toHaveLength(2)
   expect(view.find('.coach-wait').exists()).toBe(false)
+})
+
+it('prioritizes one precise training task and folds supporting references and prompts', async () => {
+  api.aiCoachChat.mockResolvedValueOnce({
+    reply:'先在低速练习。', sessionId:'A',
+    references:[
+      {sourceType:'VIDEO', sourceId:4, title:'脚刹文字课', routePath:'/videos/4'},
+      {sourceType:'TRICK', sourceId:21, title:'Foot Brake', routePath:'/skate?tab=tricks&trickId=21'},
+      {sourceType:'TASK', sourceId:22, title:'低速脚刹', routePath:'/skate?tab=training&planId=7&taskId=22'}
+    ],
+    suggestions:['如何检查站姿？']
+  })
+  await start()
+  await send(question)
+  expect(view.findAll('.coach-practice')).toHaveLength(1)
+  expect(view.get('.coach-practice').text()).toBe('去练习：低速脚刹')
+  expect(view.get('details.coach-references').element.open).toBe(false)
+  expect(view.get('details.suggestion-wrap').element.open).toBe(false)
+  expect(view.findAll('.coach-reference-card')).toHaveLength(2)
 })

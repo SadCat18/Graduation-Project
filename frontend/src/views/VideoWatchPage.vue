@@ -15,6 +15,12 @@ const brokenThumbnails = ref(new Set())
 let sequence = 0, copyTimer
 const id = computed(() => Number(route.params.id))
 const media = computed(() => lessonMedia(video.value?.url))
+const textLesson = computed(() => !media.value.direct && !media.value.external)
+const practiceRoute = computed(() => {
+  const stages = { brake: 'braking', protection: 'basics', gear: 'basics', ollie: 'ollie' }
+  const stage = route.query.stage || stages[lessonTopic(video.value?.title)]
+  return { path: '/skate', query: { tab: 'tricks', ...(stage ? { stage } : {}) } }
+})
 const cover = computed(() => coverError.value ? '' : normalizeMediaUrl(video.value?.cover))
 const externalHost = computed(() => media.value.external ? new URL(media.value.external).hostname : '')
 const notes = computed(() => lessonFocus(video.value))
@@ -117,6 +123,7 @@ onBeforeUnmount(() => { sequence++; window.clearTimeout(copyTimer) })
     </section>
     <template v-else-if="video">
       <div class="lesson-title">
+        <p v-if="textLesson" class="lesson-eyebrow">文字课</p>
         <h1 ref="titleRef">{{ video.title || '滑板教学' }}</h1>
         <p v-if="date(video.createTime)" class="lesson-note">发布于 {{ date(video.createTime) }}</p>
       </div>
@@ -125,26 +132,28 @@ onBeforeUnmount(() => { sequence++; window.clearTimeout(copyTimer) })
           <video v-if="media.direct && !playerError" :key="video.videoId" class="lesson-player"
             :src="media.direct" :poster="cover || undefined" controls playsinline preload="metadata"
             :aria-label="video.title || '教学视频'" @error="playerError = true"></video>
-          <section v-else class="lesson-panel media-unavailable" aria-label="视频播放状态">
+          <section v-else-if="media.external || playerError" class="lesson-panel media-unavailable" aria-label="视频播放状态">
             <img v-if="cover" :src="cover" alt="" @error="coverError = true" />
             <div>
-              <p class="lesson-eyebrow">{{ media.external ? '外部视频' : '文字学习' }}</p>
+              <p class="lesson-eyebrow">{{ media.external ? '外部视频' : '播放失败' }}</p>
               <h2>{{ media.external ? '到原站观看' : '视频暂不可播放' }}</h2>
               <p v-if="media.external">此来源不支持站内播放，将在 {{ externalHost }} 打开。</p>
-              <p v-else-if="playerError">视频文件加载失败。可以重试，或阅读本页的文字提示。</p>
-              <p v-else>这节课没有可用的播放地址。可以先看下面的简介与练习要点。</p>
+              <p v-else>视频加载失败，可以重试，或先看本页的练习要点。</p>
               <a v-if="media.external" :href="media.external" class="lesson-control lesson-primary" target="_blank" rel="noopener noreferrer">打开原视频</a>
               <button v-if="playerError" type="button" class="lesson-control" @click="playerError = false">重试播放</button>
             </div>
           </section>
           <section class="lesson-panel lesson-prose">
-            <h2>课程简介</h2>
-            <p v-for="(line,index) in intro" :key="index">{{ line }}</p>
-            <p v-if="!intro.length" class="lesson-note">这节课还没有文字简介。</p>
             <template v-if="notes.length">
-              <h2>练习时注意</h2>
+              <h2>先这样练</h2>
               <ol><li v-for="note in notes" :key="note">{{ note }}</li></ol>
             </template>
+            <template v-if="intro.length">
+              <h2>这节课讲什么</h2>
+              <p v-for="(line,index) in intro" :key="index">{{ line }}</p>
+            </template>
+            <p v-if="!intro.length && !notes.length" class="lesson-note">这节课还没有文字要点，可以先去学习路径找对应动作。</p>
+            <RouterLink :to="practiceRoute" class="lesson-control lesson-primary lesson-practice">去学习路径练习</RouterLink>
             <details v-if="video.creatorSeries || trickTags.length || qualityScore !== null" class="lesson-meta">
               <summary>课程资料</summary>
               <p v-if="video.creatorSeries">创作者系列：{{ video.creatorSeries }}</p>
@@ -162,7 +171,7 @@ onBeforeUnmount(() => { sequence++; window.clearTimeout(copyTimer) })
               <AppIcon v-else name="play" :size="18" />
             </span>
             <span><strong>{{ item.title || '滑板教学' }}</strong>
-              <small>{{ lessonMedia(item.url).direct || lessonMedia(item.url).external ? '查看课程' : '查看文字介绍' }}</small></span>
+              <small>{{ lessonMedia(item.url).direct || lessonMedia(item.url).external ? '查看课程' : '阅读文字课' }}</small></span>
           </button>
         </aside>
       </div>
@@ -189,6 +198,7 @@ onBeforeUnmount(() => { sequence++; window.clearTimeout(copyTimer) })
 .media-unavailable img{max-width:200px;aspect-ratio:4/3;object-fit:cover;border-radius:14px}
 .lesson-prose{font-size:16px;line-height:26px}
 .lesson-prose h2:not(:first-child){margin-top:24px}
+.lesson-practice{margin-top:17px}
 .lesson-prose ol{margin:0;padding-left:1.45rem}
 .lesson-prose li+li{margin-top:8px}
 .lesson-related{padding:17px}

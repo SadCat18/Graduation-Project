@@ -83,10 +83,11 @@ test('F02/F08/F09/D01 real DOM fields, zero/precision comparison and null-price 
 })
 test('F03/F06/UX02 coverage, business-code category failure retry and truthful source link',async({page})=>{
  let categories=0;const errors=await setup(page,async(u,_req,route)=>{
+  if(u.pathname==='/api/skate/tricks')return [{trickId:21,trickName:'Foot Brake 脚刹',difficultyLevel:1,category:'基础滑行'}]
   if(u.pathname==='/api/skate/equipments/categories'&&++categories===1){await route.fulfill({json:{code:500,message:'SYNTHETIC_CATEGORIES_FAILED'}});return true}
   if(u.pathname==='/api/skate/equipments')return {total:60,list:[{equipment:{equipmentId:1,equipmentName:'SYNTHETIC工具',category:'工具',buyUrl:'https://www.dobyheart.com/'}}]}
  })
- await page.goto('/skate');await expect(page.getByText('打卡前请先登录，离开页面不会保留草稿。')).toBeVisible();await page.getByRole('tab',{name:'训练计划',exact:true}).click();await expect(page.getByLabel('任务资料覆盖')).toContainText('已开放 3/7 天 · 仅供预览');await expect(page.locator('.task-row')).toHaveCount(3)
+ await page.goto('/skate?tab=tricks&trickId=21');await expect(page.getByText('打卡前请先登录，离开页面不会保留草稿。')).toBeVisible();await page.getByRole('tab',{name:'训练计划',exact:true}).click();await expect(page.getByLabel('计划可用状态')).toContainText('3/7 天可看，暂不能加入');await expect(page.getByRole('button',{name:'加入训练计划'})).toHaveCount(0);await expect(page.locator('.task-row')).toHaveCount(3)
  await page.getByRole('tab',{name:'装备库',exact:true}).click();await expect(page.getByRole('button',{name:'重试装备分类'})).toBeVisible();await page.getByRole('button',{name:'重试装备分类'}).click();await expect(page.getByLabel('装备分类').locator('option[value="工具"]')).toHaveCount(1);await expect(page.getByLabel('装备分类').locator('option[value="砂纸"]')).toHaveCount(1);await expect(page.getByRole('link',{name:'站点首页'})).toHaveAttribute('href','https://www.dobyheart.com/');expect(errors).toEqual([])
 })
 test('F04 same summary list/detail and failed reviews are not zero, raw tags remain associated',async({page})=>{

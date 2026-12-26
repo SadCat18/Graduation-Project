@@ -550,6 +550,16 @@ function openVideo(video) {
 function resourceLabel(reference) { return referenceLabels[reference.sourceType] || '站内资料' }
 function validReference(reference) { return typeof reference.routePath === 'string' && /^\/(?:skate(?:\?|$)|videos\/\d+(?:\?|$)|community\/post\/\d+(?:\?|$)|activities\/\d+(?:\?|$))/.test(reference.routePath) }
 
+function primaryPractice(references = []) {
+  const available = references.filter(validReference)
+  return available.find(reference => /[?&]taskId=\d+(?:&|$)/.test(reference.routePath)) ||
+    available.find(reference => /[?&]trickId=\d+(?:&|$)/.test(reference.routePath))
+}
+function extraReferences(references = []) {
+  const main = primaryPractice(references)
+  return references.filter(reference => reference !== main)
+}
+
 function openReference(reference) {
   if (!validReference(reference)) return
   if (reference.sourceType === 'VIDEO' && reference.sourceId) return openVideo({videoId:reference.sourceId})
@@ -713,11 +723,15 @@ onBeforeUnmount(() => {
                       <span>{{ block.text }}</span>
                     </p>
                   </div>
-                  <div v-if="item.role === 'assistant' && item.references?.length" class="coach-references">
-                    <span class="coach-references-title">参考资料</span>
+                  <button v-if="item.role === 'assistant' && primaryPractice(item.references)" type="button"
+                    class="coach-practice" @click="openReference(primaryPractice(item.references))">
+                    去练习：{{ primaryPractice(item.references).title }}
+                  </button>
+                  <details v-if="item.role === 'assistant' && extraReferences(item.references).length" class="coach-references">
+                    <summary class="coach-references-title">查看参考资料（{{ extraReferences(item.references).length }}）</summary>
                     <div class="coach-reference-list">
                       <component
-                        v-for="reference in item.references"
+                        v-for="reference in extraReferences(item.references)"
                         :is="validReference(reference) ? 'button' : 'span'"
                         :key="`${reference.sourceType}-${reference.sourceId}-${reference.title}`"
                         :type="validReference(reference) ? 'button' : undefined"
@@ -728,9 +742,9 @@ onBeforeUnmount(() => {
                         <span class="coach-reference-title">{{ reference.title }}</span>
                       </component>
                     </div>
-                  </div>
-                  <div v-if="item.role === 'assistant' && item.suggestions?.length" class="suggestion-wrap">
-                    <span class="suggestion-title">想继续问</span>
+                  </details>
+                  <details v-if="item.role === 'assistant' && item.suggestions?.length" class="suggestion-wrap">
+                    <summary class="suggestion-title">继续问</summary>
                     <div class="suggestion-list">
                       <button
                         v-for="suggestion in item.suggestions"
@@ -743,7 +757,7 @@ onBeforeUnmount(() => {
                         {{ suggestion }}
                       </button>
                     </div>
-                  </div>
+                  </details>
                 </div>
               </div>
 
@@ -759,14 +773,12 @@ onBeforeUnmount(() => {
                       <circle cx="42" cy="28.5" r="2.5" stroke-width="1.8" />
                     </g>
                   </svg>
-                  <span>{{ slowReply ? '还在等回复，不用重复发送' : '正在准备回答…' }}</span>
+                  <span>{{ slowReply ? '这次回复比平时慢，问题已保留。' : '正在准备回答…' }}</span>
                 </div>
               </div>
             </template>
-        <aside v-if="hasRelatedContent" class="related-card" aria-label="延伸阅读">
-          <div class="section-head related-head">
-            <h3>站内相关内容</h3>
-          </div>
+        <details v-if="hasRelatedContent && !(messages.at(-1)?.references?.length)" class="related-card" aria-label="延伸阅读">
+          <summary class="related-head">更多站内内容</summary>
 
           <div v-if="relatedContent.posts.length" class="related-block">
             <div class="related-label">相关帖子</div>
@@ -813,7 +825,7 @@ onBeforeUnmount(() => {
               <span v-if="activity.activityType" class="related-desc">{{ activity.activityType }}</span>
             </button>
           </div>
-        </aside>
+        </details>
             <div v-if="messagesError && !historyMessageError" class="coach-recovery">
               <p class="error" role="alert">{{ messagesError }}</p>
               <button type="button" class="btn-soft" :disabled="sessionsLoading" @click="checkHistory">查看历史会话</button>
@@ -969,7 +981,9 @@ onBeforeUnmount(() => {
 .coach-answer-line.is-tip{background:var(--lg-surface,#fff);border-radius:10px;padding:5px 8px}
 .answer-index{flex:0 0 19px;text-align:center;font-weight:720;color:var(--lg-accent,#217261)}
 .coach-references,.suggestion-wrap{margin-top:10px;border-top:1px solid var(--lg-border,#dce6de);padding-top:8px}
-.coach-references-title,.suggestion-title{display:block;color:var(--lg-muted,#50635c);font-size:13px;line-height:20px;margin-bottom:4px}
+.coach-practice{margin-top:12px;min-height:44px;max-width:100%;padding:7px 13px;border-radius:10px;background:var(--lg-primary,#195b49);color:var(--lg-on-primary,#fff);border:0;text-align:left;white-space:normal;overflow-wrap:anywhere}
+.coach-references-title,.suggestion-title,.related-head{cursor:pointer;min-height:32px}
+.coach-references-title,.suggestion-title{display:list-item;color:var(--lg-muted,#50635c);font-size:13px;line-height:20px;margin-bottom:4px}
 .coach-reference-list,.suggestion-list,.quick-strip{display:flex;gap:6px;flex-wrap:wrap}
 .coach-reference-card,.suggestion-chip,.quick-pill,.refresh-pill{border:1px solid var(--lg-border,#dce6de);background:var(--lg-surface,#fff);border-radius:11px;box-shadow:none;min-height:44px;max-width:100%;color:var(--lg-text,#152622);padding:5px 9px;text-align:left;font-size:13px;line-height:20px;white-space:normal;overflow-wrap:anywhere}
 .coach-reference-card{display:grid;align-content:center;gap:1px;min-width:0}
