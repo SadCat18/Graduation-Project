@@ -9,7 +9,26 @@ function emitAuthChanged() {
   }
 }
 
+const videoMarker = 'pm_video_context'
+const videoCookie = '; Path=/api/messages; SameSite=Strict'
+function clearVideoContext() {
+  document.cookie = videoMarker + '=; Max-Age=0' + videoCookie
+  localStorage.removeItem(videoMarker)
+}
+
+export function ensureVideoContext() {
+  let value = localStorage.getItem(videoMarker)
+  if (!/^[a-f0-9]{32}$/.test(value)) {
+    const bytes = crypto.getRandomValues(new Uint8Array(16))
+    value = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
+    localStorage.setItem(videoMarker, value)
+  }
+  document.cookie = videoMarker + '=' + value + videoCookie + (location.protocol === 'https:' ? '; Secure' : '')
+  return value
+}
+
 export function setAuth(token, role, name) {
+  clearVideoContext()
   localStorage.setItem(TOKEN_KEY, token || '')
   localStorage.setItem(ROLE_KEY, role || '')
   localStorage.setItem(NAME_KEY, name || '')
@@ -17,6 +36,7 @@ export function setAuth(token, role, name) {
 }
 
 export function clearAuth() {
+  clearVideoContext()
   const clearByRules = (storage) => {
     if (!storage) return
     const keys = []

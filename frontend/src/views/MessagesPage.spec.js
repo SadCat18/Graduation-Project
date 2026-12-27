@@ -643,6 +643,30 @@ describe('private attachments and Shanghai dates', () => {
       expect(api.sendPrivateAttachment.mock.calls[1][1]).toBe(sent)
     })
 
+  it('keeps original video and reports speed, ETA and pending confirmation without declaring success', async () => {
+    const wrapper = await mountPage()
+    const file = new File(['video'], 'clip.mp4', { type: 'video/mp4' })
+    await choose(wrapper, file)
+    await wrapper.get('.original-option input').setValue(true)
+    let finish
+    api.sendPrivateAttachment.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    const [, payload, , , options] = api.sendPrivateAttachment.mock.calls[0]
+    expect(payload).toBe(file)
+    options.onUploadProgress({ loaded: 25, total: 100, rate: 1048576, estimated: 4.1 })
+    await flushPromises()
+    expect(wrapper.get('.mine .message-meta em').text()).toBe('25% · 1.0 MB/s · 约5秒')
+    options.onUploadProgress({ loaded: 100, total: 100 })
+    await flushPromises()
+    expect(wrapper.get('.mine .message-meta em').text()).toBe('等待确认')
+    await wrapper.vm.selectConversation(2)
+    expect(options.signal.aborted).toBe(true)
+    finish({ message: { ...initialMessage, messageId: 81 } })
+    await flushPromises()
+    expect(wrapper.find('[data-message-id="81"]').exists()).toBe(false)
+  })
+
   it('keeps a single pending paste, rejects replacement, isolates drafts and releases previews', async () => {
     const wrapper = await mountPage()
     const input = wrapper.get('textarea')

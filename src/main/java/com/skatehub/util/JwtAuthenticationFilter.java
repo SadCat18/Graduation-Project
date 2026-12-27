@@ -56,7 +56,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         filterChain.doFilter(request, response);
     }
 
-    private boolean isAccountActive(CurrentUser currentUser) {
+    public boolean isAccountActive(CurrentUser currentUser) {
         if (currentUser == null || currentUser.id() == null || currentUser.role() == null) {
             return false;
         }

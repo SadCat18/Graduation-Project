@@ -37,6 +37,7 @@ import java.util.regex.Pattern;
 public class RateLimitFilter extends OncePerRequestFilter {
 
     private static final Pattern MESSAGE_SEND = Pattern.compile("/api/messages/conversations/[0-9]+/send");
+    private static final Pattern VIDEO_ACCESS = Pattern.compile("/api/messages/conversations/[0-9]+/messages/[0-9]+/video");
     private static final Pattern MESSAGE_RECEIPT = Pattern.compile(
             "/api/messages/conversations/[0-9]+/(?:read|messages/[0-9]+/listened)");
 
@@ -108,6 +109,9 @@ public class RateLimitFilter extends OncePerRequestFilter {
         }
         if (path.startsWith("/api/messages/") && mutates(method)) {
             String account = userKey();
+            if ((HttpMethod.POST.matches(method) || HttpMethod.DELETE.matches(method)) && VIDEO_ACCESS.matcher(path).matches()) {
+                return RequestLimit.simple("messages:video-access:" + account, 60, Duration.ofMinutes(1));
+            }
             if (HttpMethod.POST.matches(method) && MESSAGE_SEND.matcher(path).matches()) {
                 String type = request.getContentType();
                 // Classify before multipart parsing. Never read the upload into the filter.

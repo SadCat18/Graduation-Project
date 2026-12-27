@@ -284,7 +284,7 @@ public class PrivateMessageService {
         }
     }
 
-    public record Attachment(FileSystemResource resource, String name, String type) {}
+    public record Attachment(FileSystemResource resource, String name, String type, String messageType) {}
 
     public Attachment attachment(CurrentUser currentUser, Long conversationId, Long messageId, boolean thumbnail) {
         Long userId = participantKey(currentUser);
@@ -301,10 +301,10 @@ public class PrivateMessageService {
                     if (thumbnail) {
                         if (!("video".equals(m.getMessageType()) || "image".equals(m.getMessageType()))) return null;
                         var preview = storage.open(m.getThumbnailKey(), "image/jpeg", m.getThumbnailSize());
-                        return preview == null ? null : new Attachment(preview, "thumbnail.jpg", "image/jpeg");
+                        return preview == null ? null : new Attachment(preview, "thumbnail.jpg", "image/jpeg", m.getMessageType());
                     }
                     FileSystemResource resource = storage.open(m);
-                    return resource == null ? null : new Attachment(resource, m.getAttachmentName(), m.getAttachmentType());
+                    return resource == null ? null : new Attachment(resource, m.getAttachmentName(), m.getAttachmentType(), m.getMessageType());
                 }).orElse(null);
     }
 

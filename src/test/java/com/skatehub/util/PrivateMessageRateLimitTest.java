@@ -51,6 +51,20 @@ class PrivateMessageRateLimitTest {
         SecurityContextHolder.clearContext();
     }
 
+    @Test
+    void openingAndClosingVideosDoesNotConsumeSendOrReadBudgets() throws Exception {
+        String path = BASE + "2/messages/3/video";
+        for (int i = 0; i < 30; i++) {
+            check("POST", path, null, 200);
+            check("DELETE", path, null, 200);
+        }
+        check("POST", path, null, 429);
+        check("GET", path, null, 200);
+        check("HEAD", path, null, 200);
+        check("POST", BASE + "2/send", "application/json", 200);
+        check("POST", BASE + "2/read", "application/json", 200);
+    }
+
     private void check(String method, String path, String contentType, int expected) throws Exception {
         var request = new MockHttpServletRequest(method, path);
         request.setContentType(contentType);

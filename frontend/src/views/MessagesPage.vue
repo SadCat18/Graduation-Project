@@ -211,7 +211,11 @@
                     </div>
                     <span class="message-meta">
                       {{ times[index].time }}
-                      <em v-if="message.deliveryStatus === 'sending'">{{ message.photo ? '发送中 ' + message.photo.percent + '%' : '发送中...' }}</em>
+                      <template v-if="message.deliveryStatus === 'sending' && message.transfer">
+                        <em>{{ message.transfer.text }}</em>
+                        <button v-if="message.transfer.cancel" class="message-action" type="button" @click="message.transfer.cancel">取消</button>
+                      </template>
+                      <em v-else-if="message.deliveryStatus === 'sending'">{{ message.photo ? '发送中 ' + message.photo.percent + '%' : '发送中...' }}</em>
                       <em v-else-if="message.deliveryStatus === 'failed'">发送失败</em>
                       <em v-else-if="isMine(message)">{{ message.readStatus === '1' ? '已读' : '已发送' }}</em>
                       <button v-if="message.messageId" class="message-action" type="button" @click="reply(message)">引用</button>
@@ -303,7 +307,10 @@
               <div v-if="pendingFile" class="chosen-file">
                 <MessageVideo v-if="pendingVideo" :file="pendingFile" :signal="media.signal" @open="stopAudio" />
                 <img v-else-if="pendingImage" :src="pendingImage.url" alt="待发送图片" />
-                <label v-if="pendingImage" class="original-option">
+                <label v-if="pendingVideo" class="original-option">
+                  <input v-model="originalVideo" type="checkbox" />原画
+                </label>
+                <label v-else-if="pendingImage" class="original-option">
                   <input v-model="pendingImage.original" type="checkbox" />原图
                 </label>
                 <button v-if="isVoice(pendingFile)" class="voice-play" type="button" @click="playVoice(pendingFile)">
@@ -350,6 +357,7 @@ import { gsap } from 'gsap'
 import { useRoute, useRouter } from 'vue-router'
 import { unheard, useMessageVoice } from '../utils/messageVoice'
 import { prepareImage } from '../utils/messageImage'
+import { compressVideo, videoProgress } from '../utils/messageVideo'
 import { videoThumbnail } from '../utils/videoThumbnail'
 import MessageProfile from '../components/MessageProfile.vue'
 import MessageVideo from '../components/MessageVideo.vue'
@@ -428,6 +436,7 @@ const movie = ref(null)
 const album = ref(null)
 const attachmentMenu = ref(null)
 const pendingFile = ref(null)
+const originalVideo = ref(false)
 const videoTypes = {
   '.mp4': ['video/mp4'],
   '.mov': ['video/quicktime'],
@@ -595,6 +604,7 @@ function clearAttachment() {
   pendingImage.value?.dispose()
   pendingImage.value = null
   pendingFile.value = null
+  originalVideo.value = false
 }
 
 function removeAttachment() {
@@ -1069,7 +1079,7 @@ function buildOptimisticMessage(content, existingMessage = null) {
   }
 }
 
-async function sendOptimistic(content, existingMessage = null, file = existingMessage?.file, image = existingMessage?.photo) {
+async function sendOptimistic(content, existingMessage = null, file = existingMessage?.file, image = existingMessage?.photo, original = existingMessage?.original) {
   const context = captureThread()
   const current = () => isCurrentThread(context)
   const followSend = isNearBottom()
@@ -1087,6 +1097,8 @@ async function sendOptimistic(content, existingMessage = null, file = existingMe
     } else if (file.type.startsWith('video/')) {
       optimistic.messageType = 'video'
       optimistic.content = '[视频]'
+      optimistic.original = original
+      optimistic.transfer = reactive({ text: '准备上传…', cancel: null })
     } else if (isVoice(file)) {
       optimistic.messageType = 'voice'
       optimistic.attachment.durationMs = (file.size - 44) / 32
@@ -1098,7 +1110,7 @@ async function sendOptimistic(content, existingMessage = null, file = existingMe
   pendingReceipt = 0
   sendingMessage.value = true
   sendError.value = ''
-  let sentMessage
+  let sentMessage, compressed
   try {
     animateSendPress()
     let result
@@ -1113,11 +1125,38 @@ async function sendOptimistic(content, existingMessage = null, file = existingMe
           if (current() && total) image.percent = Math.min(99, Math.floor(100 * loaded / total))
         }
       })
-    } else {
-      const thumbnail = optimistic.messageType === 'video' ? await videoThumbnail(file, media.signal) : null
+    } else if (optimistic.transfer) {
+      const { transfer } = optimistic
+      const { signal } = media
+      const thumbnail = videoThumbnail(file, signal)
+      let payload = file
+      if (!original) {
+        const job = new AbortController()
+        transfer.text = '正在优化视频…'
+        transfer.cancel = () => job.abort()
+        signal.addEventListener('abort', transfer.cancel, { once: true })
+        compressed = await compressVideo(file, job.signal, percent => { transfer.text = '压缩中 ' + percent + '%' })
+        payload = compressed.payload
+        signal.removeEventListener('abort', transfer.cancel)
+        transfer.cancel = null
+        if (!current()) return
+        if (job.signal.aborted) {
+          messages.value = messages.value.filter(item => item.clientId !== clientKey)
+          pendingFile.value = file
+          replyTo.value ||= optimistic.replyTo
+          return
+        }
+      }
+      transfer.text = '上传中 0%'
+      const cover = await thumbnail
       if (!current()) return
+      result = await api.sendPrivateAttachment(context.id, payload, replyToMessageId, cover, {
+        signal,
+        onUploadProgress(event) { if (current()) transfer.text = videoProgress(event) }
+      })
+    } else {
       result = file
-        ? await api.sendPrivateAttachment(context.id, file, replyToMessageId, ...(thumbnail ? [thumbnail] : []))
+        ? await api.sendPrivateAttachment(context.id, file, replyToMessageId)
         : await api.sendPrivateMessage(context.id, replyToMessageId ? { content, replyToMessageId } : { content })
     }
     if (!current()) return
@@ -1138,7 +1177,10 @@ async function sendOptimistic(content, existingMessage = null, file = existingMe
       } else if (image) {
         pendingFile.value = file
         pendingImage.value = image
-      } else if (file) stageAttachment([file])
+      } else if (file) {
+        stageAttachment([file])
+        if (pendingVideo.value) originalVideo.value = original
+      }
       else messageInput.value = content
     } else {
       messages.value = messages.value.map(item => item.clientId === clientKey ? { ...item, deliveryStatus: 'failed' } : item)
@@ -1146,6 +1188,7 @@ async function sendOptimistic(content, existingMessage = null, file = existingMe
     sendError.value = reason
     return
   } finally {
+    void compressed?.dispose?.()
     if (current()) sendingMessage.value = false
   }
   const follow = isNearBottom()
@@ -1165,9 +1208,10 @@ async function sendMessage() {
   if (pendingFile.value) {
     const file = pendingFile.value
     const image = pendingImage.value
+    const original = originalVideo.value
     pendingImage.value = null
     clearAttachment()
-    return sendOptimistic('', null, file, image)
+    return sendOptimistic('', null, file, image, original)
   }
   messageInput.value = ''
   await sendOptimistic(content)

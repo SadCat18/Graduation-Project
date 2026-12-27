@@ -911,11 +911,33 @@ for (const width of [390, 1440]) test('private video capture and playback at ' +
   })
   const attachment = { fileName: 'clip.webm', contentType: 'video/webm', size: bytes.length }
   Object.assign(history[58], { messageType: 'video', content: '[视频]', attachment })
-  await page.route('**' + thread + '/messages/59/attachment', route => {
-    expect(route.request().headers().authorization).toBe('Bearer mock-token')
+  const path = thread + '/messages/59/video'
+  let grants = 0, closes = 0, corrupt = false
+  await page.route('**' + path + '*', async route => {
+    const req = route.request()
+    const headers = await req.allHeaders()
+    if (req.method() !== 'GET') {
+      expect(headers.authorization).toBe('Bearer mock-token')
+      if (req.method() === 'DELETE') {
+        closes++
+        return route.fulfill({ json: { code: 200 } })
+      }
+      expect(headers.cookie).toMatch(/pm_video_context=[a-f0-9]{32}/)
+      if (++grants === 1) return route.fulfill({ status: 401 })
+      return route.fulfill({ json: { code: 200, data: { url: path, downloadUrl: path + '?download=true', expiresInSeconds: 300 } } })
+    }
+    expect(headers.authorization).toBeUndefined()
+    const url = new URL(req.url())
+    if (url.search) {
+      expect(url.search).toBe('?download=true')
+      return route.fulfill({ contentType: 'video/webm', headers: { 'Content-Disposition': 'attachment; filename="clip.webm"' }, body: bytes })
+    }
+    expect(headers.range).toMatch(/^bytes=\d+-/)
+    const from = parseInt(headers.range.slice(6), 10)
     loads++
-    if (loads === 1) return route.fulfill({ contentType: 'application/json', body: '{}' })
-    return route.fulfill({ contentType: 'video/webm', body: loads === 2 ? bytes : Buffer.alloc(bytes.length) })
+    return route.fulfill({ status: 206, contentType: 'video/webm',
+      headers: { 'Content-Range': `bytes ${from}-${bytes.length - 1}/${bytes.length}`, 'Accept-Ranges': 'bytes' },
+      body: (corrupt ? Buffer.alloc(bytes.length) : bytes).subarray(from) })
   })
   await page.route('**' + thread + '/send', route => {
     sends++
@@ -1002,29 +1024,34 @@ for (const width of [390, 1440]) test('private video capture and playback at ' +
   const open = received.locator('.video-open')
   await open.click()
   await expect(page.getByText('视频加载失败', { exact: false })).toBeVisible()
+  expect(await page.evaluate(() => localStorage.getItem('skate_token'))).toBe('mock-token')
   await expect(page.locator('dialog[open] a')).toHaveCount(0)
   await button('关闭').click()
   await open.click()
   await player.evaluate(el => el.play())
   await expect.poll(() => player.evaluate(el => el.currentTime)).toBeGreaterThan(0)
   const running = await player.elementHandle()
-  const url = await player.getAttribute('src')
+  expect(await player.getAttribute('src')).toBe(path)
+  expect(loads).toBeGreaterThan(0)
   await page.screenshot({ path: info.outputPath('playing.png') })
   await button('关闭').click()
-  await expect.poll(() => page.evaluate(src => fetch(src).then(() => true, () => false), url)).toBe(false)
+  await expect.poll(() => closes).toBe(2)
   expect(await running.evaluate(el => el.paused && !el.hasAttribute('src'))).toBe(true)
+  corrupt = true
   await open.click()
   await expect(page.getByText('浏览器无法播放此视频，可下载后查看')).toBeVisible()
   const download = page.waitForEvent('download')
   await page.getByText('下载视频').click()
   expect((await download).suggestedFilename()).toBe('clip.webm')
-  const lastUrl = await page.locator('dialog[open] a').getAttribute('href')
+  expect((await download).url()).toBe(new URL(path + '?download=true', page.url()).href)
+  expect(grants).toBe(4)
+  await expect(page.locator('dialog[open] a')).toHaveAttribute('href', path + '?download=true')
   await page.evaluate(() => {
     localStorage.setItem('skate_token', 'other-fixture')
     window.dispatchEvent(new StorageEvent('storage', { key: 'skate_token' }))
   })
   await expect(page.locator('dialog[open]')).toHaveCount(0)
-  expect(await page.evaluate(src => fetch(src).then(() => true, () => false), lastUrl)).toBe(false)
+  await expect.poll(() => closes).toBe(3)
 })
 
 test('a late read receipt never fades already-visible messages or drops the composer', async ({ page }) => {

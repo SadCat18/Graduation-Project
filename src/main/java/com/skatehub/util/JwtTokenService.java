@@ -48,12 +48,20 @@ public class JwtTokenService {
                 .compact();
     }
 
-    public CurrentUser parse(String token) {
-        Claims claims = Jwts.parser()
+    private Claims claims(String token) {
+        return Jwts.parser()
                 .verifyWith(key)
                 .build()
                 .parseSignedClaims(token)
                 .getPayload();
+    }
+
+    public Instant expiresAt(String token) {
+        return claims(token).getExpiration().toInstant();
+    }
+
+    public CurrentUser parse(String token) {
+        Claims claims = claims(token);
         Long id = Long.valueOf(claims.getSubject());
         String role = claims.get("role", String.class);
         String name = claims.get("name", String.class);

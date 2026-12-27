@@ -40,7 +40,10 @@ public class MemberIdentityService {
     }
 
     public CurrentUser messagingActor() {
-        CurrentUser actor = SecurityUtils.currentUser();
+        return messagingActor(SecurityUtils.currentUser());
+    }
+
+    public CurrentUser messagingActor(CurrentUser actor) {
         if ("ADMIN".equals(actor.role())) {
             users.findByManagedAdminId(actor.id()).ifPresent(MemberIdentityService::requireActive);
         }

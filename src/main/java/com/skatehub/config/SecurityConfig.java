@@ -50,6 +50,9 @@ public class SecurityConfig {
                                 writeSecurityError(response, HttpServletResponse.SC_FORBIDDEN, "无权访问")))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.GET, "/api/auth/captcha").permitAll()
+                        // Native media requests have no Bearer header. PrivateVideoController checks the scoped grant.
+                        .requestMatchers(HttpMethod.GET, "/api/messages/conversations/{cid}/messages/{mid}/video").permitAll()
+                        .requestMatchers(HttpMethod.HEAD, "/api/messages/conversations/{cid}/messages/{mid}/video").permitAll()
                         .requestMatchers(HttpMethod.POST,
                                 "/api/auth/register",
                                 "/api/auth/login/user",

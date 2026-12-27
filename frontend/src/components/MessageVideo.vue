@@ -4,21 +4,22 @@
     <small v-else>{{ name }}</small>
     <span aria-hidden="true">▶</span>
   </button>
-  <dialog ref="viewer" class="video-viewer" aria-label="视频预览" @click.self="viewer.close()" @close="release">
+  <dialog ref="viewer" class="video-viewer" aria-label="视频预览" @click.self="close" @cancel.prevent="close">
     <header>
-      <a v-if="url" :href="url" :download="name">下载视频</a>
-      <button type="button" autofocus @click="viewer.close()">关闭</button>
+      <a v-if="downloadUrl" :href="downloadUrl" :download="name" @click="download">下载视频</a>
+      <button type="button" autofocus @click="close">关闭</button>
     </header>
     <p v-if="failed" role="alert">视频加载失败，请关闭后重试</p>
     <p v-else-if="!url">视频加载中…</p>
     <p v-else-if="unsupported" role="alert">浏览器无法播放此视频，可下载后查看</p>
-    <video v-else ref="player" :src="url" controls playsinline preload="metadata" @error="unsupported = true"></video>
+    <video v-else ref="player" :src="url" controls playsinline preload="metadata" @play="schedule" @pause="schedule" @error="recover"></video>
   </dialog>
 </template>
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { videoThumbnail } from '../utils/videoThumbnail'
+import { videoAccess } from '../api/privateVideo'
 import { api } from '../api'
 
 const props = defineProps({ file: File, message: Object, disabled: Boolean, signal: AbortSignal })
@@ -64,31 +65,99 @@ const player = ref(null)
 const url = ref('')
 const failed = ref(false)
 const unsupported = ref(false)
-let request
+let grant, renewAt, timer, retried
+const downloadUrl = ref('')
 
 function release() {
-  request?.abort()
+  clearTimeout(timer)
+  window.removeEventListener('pagehide', close)
+  document.removeEventListener('visibilitychange', schedule)
+  props.signal?.removeEventListener('abort', close)
   if (player.value) {
     player.value.pause()
     player.value.removeAttribute('src')
     player.value.load()
   }
-  if (url.value) URL.revokeObjectURL(url.value)
-  url.value = ''
+  if (url.value.startsWith('blob:')) URL.revokeObjectURL(url.value)
+  url.value = downloadUrl.value = ''
+  grant?.close()
+  grant = null
 }
 
-async function open() {
-  emit('open')
-  failed.value = unsupported.value = false
-  viewer.value.showModal()
-  request = new AbortController()
-  const { signal } = request
+function close() {
+  viewer.value?.close()
+  release()
+}
+
+function schedule() {
+  clearTimeout(timer)
+  if (!grant || !player.value || player.value.paused || document.hidden) return
+  timer = setTimeout(authorize, Math.max(0, renewAt - Date.now()))
+}
+
+async function authorize() {
+  const active = grant
+  if (!active) return false
   try {
-    const data = props.file || props.message.file || await api.privateAttachment(props.message, signal)
-    if (!signal.aborted) url.value = URL.createObjectURL(data)
+    const data = await active.authorize()
+    if (grant !== active) return false
+    const ttl = Math.min(300, data.expiresInSeconds)
+    renewAt = Date.now() + Math.max(ttl - 60, ttl / 2, 1) * 1000
+    url.value = data.url
+    downloadUrl.value = data.downloadUrl
+    schedule()
+    return true
   } catch {
-    if (!signal.aborted) failed.value = true
+    if (grant === active) {
+      failed.value = true
+      release()
+    }
+    return false
   }
+}
+
+async function download(event) {
+  if (!grant) return
+  if (Date.now() < renewAt) return grant.downloading()
+  event.preventDefault()
+  const link = event.currentTarget
+  if (await authorize()) link.click()
+}
+
+async function recover(event) {
+  const video = event.currentTarget
+  if (!url.value || video !== player.value) return
+  if (!grant || retried) {
+    clearTimeout(timer)
+    unsupported.value = true
+    return
+  }
+  retried = true
+  const position = video.currentTime
+  const resume = !video.paused
+  if (!await authorize() || video !== player.value) return
+  video.load()
+  video.currentTime = position
+  if (resume) video.play().catch(() => {})
+}
+
+function open() {
+  if (props.signal?.aborted) return
+  emit('open')
+  failed.value = unsupported.value = retried = false
+  viewer.value.showModal()
+  window.addEventListener('pagehide', close)
+  props.signal?.addEventListener('abort', close, { once: true })
+  const local = props.file || props.message.file
+  if (local) {
+    url.value = downloadUrl.value = URL.createObjectURL(local)
+    return
+  }
+  try {
+    grant = videoAccess(props.message, close)
+    document.addEventListener('visibilitychange', schedule)
+    void authorize()
+  } catch { failed.value = true }
 }
 
 onBeforeUnmount(release)
