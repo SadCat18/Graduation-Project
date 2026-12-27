@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import http from './http'
+import { api } from './index'
 import { getRole, getToken, setAuth } from '../utils/auth'
 
 const adapter = http.defaults.adapter
@@ -49,3 +50,15 @@ for (const asEnvelope of [false, true]) {
     expect(getRole()).toBe('USER')
   })
 }
+
+it('removes the upload timeout only for private videos', async () => {
+  const timeouts = []
+  http.defaults.adapter = async config => {
+    timeouts.push(config.timeout)
+    return { status: 200, config, data: { code: 200, data: {} } }
+  }
+  for (const type of ['video/mp4', 'video/quicktime', 'video/x-m4v', 'video/webm', 'image/jpeg', 'application/pdf', 'audio/wav']) {
+    await api.sendPrivateAttachment(7, new File(['a'], 'sample', { type }))
+  }
+  expect(timeouts).toEqual([0, 0, 0, 0, 120000, 120000, 120000])
+})

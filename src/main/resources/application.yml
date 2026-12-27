@@ -34,8 +34,8 @@ spring:
       timeout: ${REDIS_TIMEOUT:3000ms}
   servlet:
     multipart:
-      max-file-size: 300MB
-      max-request-size: 300MB
+      max-file-size: 2048MB
+      max-request-size: 2050MB
   flyway:
     enabled: ${FLYWAY_ENABLED:true}
     baseline-on-migrate: ${FLYWAY_BASELINE_ON_MIGRATE:true}

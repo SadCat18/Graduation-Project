@@ -436,7 +436,7 @@ const videoTypes = {
 }
 
 const pendingVideo = computed(() => pendingFile.value?.type.startsWith('video/'))
-const fileHint = '支持 MP4、MOV、M4V、WebM（最多 50 MiB）、JPG、JPEG、PNG（最多 10 MiB、2500 万像素）和 PDF、DOCX、XLSX、PPTX、ZIP、UTF-8 TXT / MD（最多 20 MiB）'
+const fileHint = '支持 MP4、MOV、M4V、WebM（最多 2 GiB）、JPG、JPEG、PNG（最多 10 MiB、2500 万像素）和 PDF、DOCX、XLSX、PPTX、ZIP、UTF-8 TXT / MD（最多 20 MiB）'
 const messageInput = ref('')
 const conversationKeyword = ref('')
 const unreadOnly = ref(false)
@@ -662,7 +662,7 @@ function stageAttachment(files) {
   else if (file.name.length > 150 || /[\\/\p{Cc}]/u.test(file.name)) sendError.value = '请使用不含路径和控制字符的文件名，最多 150 个字符'
   else if (['.heic', '.heif'].includes(ext) || /^image\/hei[cf]/.test(mime)) sendError.value = '暂不支持 HEIC / HEIF，请选择 JPEG 或 PNG 图片'
   else if (video ? mime && !video.includes(mime) : mime.startsWith('video/')) sendError.value = '视频格式与扩展名不匹配'
-  else if (!picker.value.accept.split(',').includes(ext) || file.size > (video ? 50 : image ? 10 : 20) * 1048576) sendError.value = fileHint
+  else if (!picker.value.accept.split(',').includes(ext) || file.size > (video ? 2048 : image ? 10 : 20) * 1048576) sendError.value = fileHint
   else {
     const follow = isNearBottom()
     if (video && (!mime || file.type !== mime)) file = new File([file], file.name, { type: mime || video[0], lastModified: file.lastModified })

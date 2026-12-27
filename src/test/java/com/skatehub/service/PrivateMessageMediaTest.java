@@ -243,7 +243,7 @@ class PrivateMessageMediaTest {
                 new MockMultipartFile("file","a.mp4","application/octet-stream",mp4),
                 new MockMultipartFile("file","a.mp4",null,mp4),
                 new MockMultipartFile("file","a.mp4","video/mp4",mp4) {
-                    @Override public long getSize() { return 50L * 1024 * 1024 + 1; }
+                    @Override public long getSize() { return 2_147_483_649L; }
                 })) {
             mvc.perform(multipart(base+"/send").file(file).with(actor(111,"USER")))
                     .andExpect(jsonPath("$.code").value(500));

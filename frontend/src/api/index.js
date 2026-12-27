@@ -156,7 +156,7 @@ export const api = {
     body.append('file', file)
     if (thumbnail) body.append('thumbnail', thumbnail, 'thumbnail.jpg')
     if (replyToMessageId) body.append('replyToMessageId', String(replyToMessageId))
-    return http.post(`/api/messages/conversations/${conversationId}/send`, body, { timeout: 120000, ...upload })
+    return http.post(`/api/messages/conversations/${conversationId}/send`, body, { timeout: file.type.startsWith('video/') ? 0 : 120000, ...upload })
   },
   listenPrivateVoice: ({ conversationId, messageId }) =>
     http.post(`/api/messages/conversations/${conversationId}/messages/${messageId}/listened`),

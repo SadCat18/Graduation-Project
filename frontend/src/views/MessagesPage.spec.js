@@ -607,7 +607,8 @@ describe('private attachments and Shanghai dates', () => {
     const wrapper = await mountPage()
     for (const [name, type, size, error] of [
       ['bad.mp4', 'video/webm', 10, '不匹配'], ['bad.mov', 'application/octet-stream', 10, '不匹配'],
-      ['photo.heic', 'image/heic', 10, 'HEIC'], ['big.webm', 'video/webm', 52428801, '50 MiB']
+      ['photo.heic', 'image/heic', 10, 'HEIC'], ['big.webm', 'video/webm', 2 ** 31 + 1, '2 GiB'],
+      ['big.png', 'image/png', 10 * 1024 ** 2 + 1, '10 MiB'], ['big.pdf', 'application/pdf', 20 * 1024 ** 2 + 1, '20 MiB']
     ]) {
       const file = new File(['a'], name, { type })
       Object.defineProperty(file, 'size', { value: size })
@@ -615,8 +616,12 @@ describe('private attachments and Shanghai dates', () => {
       expect(wrapper.get('.composer-error').text()).toContain(error)
       expect(wrapper.find('.chosen-file').exists()).toBe(false)
     }
+  })
+
+  it.each([50 * 1024 ** 2 + 1, 2 ** 31])('stages a %i byte private video', async size => {
+    const wrapper = await mountPage()
     const file = new File(['a'], 'edge.m4v', { type: 'video/x-m4v' })
-    Object.defineProperty(file, 'size', { value: 52428800 })
+    Object.defineProperty(file, 'size', { value: size })
     await wrapper.get('.thread-header').trigger('drop', { dataTransfer: { files: [file] } })
     expect(wrapper.get('.chosen-file').text()).toContain('edge.m4v')
     await wrapper.vm.selectConversation(2)

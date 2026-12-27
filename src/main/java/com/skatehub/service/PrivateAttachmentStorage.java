@@ -87,8 +87,8 @@ public class PrivateAttachmentStorage {
         boolean video = type.startsWith("video/");
         String declared = file.getContentType();
         if (video) {
-            if (file.isEmpty() || file.getSize() > 50L * 1024 * 1024) {
-                throw new BizException("视频不能为空且不能超过 50 MiB");
+            if (file.isEmpty() || file.getSize() > 2L * 1024 * 1024 * 1024) {
+                throw new BizException("视频不能为空且不能超过 2 GiB");
             }
             // MediaRecorder may append a codecs parameter. Store only the canonical media type.
             declared = declared == null ? "" : declared.split(";", 2)[0].trim();
