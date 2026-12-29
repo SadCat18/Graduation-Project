@@ -23,7 +23,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.mockito.Mockito.when;
 
 @WebMvcTest(controllers = SecurityBoundaryTest.TestBoundaryController.class)
-@Import({SecurityConfig.class, JwtAuthenticationFilter.class})
+@Import({SecurityConfig.class, JwtAuthenticationFilter.class, SecurityBoundaryTest.TestBoundaryController.class})
 class SecurityBoundaryTest {
 
     @Autowired
@@ -110,6 +110,14 @@ class SecurityBoundaryTest {
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value(403));
         mockMvc.perform(get("/api/ai/config"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(403));
+    }
+
+    @Test
+    @WithMockUser(roles = "USER")
+    void actuatorMetricsRejectNonAdminUsers() throws Exception {
+        mockMvc.perform(get("/actuator/prometheus"))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value(403));
     }

@@ -33,6 +33,9 @@ public class ArkAiProvider implements AiProvider {
     private static final String PROVIDER_NAME = AiProviders.ARK;
     private static final String DEFAULT_CHAT_BASE_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
     private static final String DEFAULT_RESPONSES_BASE_URL = "https://ark.cn-beijing.volces.com/api/v3/responses";
+    private static final HttpClient SHARED_HTTP_CLIENT = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(15))
+            .build();
 
     private final ObjectMapper objectMapper;
 
@@ -68,10 +71,7 @@ public class ArkAiProvider implements AiProvider {
     }
 
     private RestClient buildRestClient(String apiKey, String baseUrl) {
-        HttpClient httpClient = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(15))
-                .build();
-        JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(httpClient);
+        JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(SHARED_HTTP_CLIENT);
         factory.setReadTimeout(Duration.ofSeconds(120));
         return RestClient.builder()
                 .baseUrl(baseUrl)

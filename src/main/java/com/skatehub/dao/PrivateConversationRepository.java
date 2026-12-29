@@ -1,9 +1,11 @@
 package com.skatehub.dao;
 
 import com.skatehub.pojo.PrivateConversation;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -21,6 +23,10 @@ public interface PrivateConversationRepository extends JpaRepository<PrivateConv
     List<AdminAvatar> findAdminAvatars(@Param("ids") List<Long> ids);
 
     Optional<PrivateConversation> findByUserAIdAndUserBId(Long userAId, Long userBId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT c FROM PrivateConversation c WHERE c.conversationId = :id")
+    Optional<PrivateConversation> findByIdForUpdate(@Param("id") Long id);
 
     @Query("""
             SELECT c

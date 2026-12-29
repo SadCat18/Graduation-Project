@@ -2,7 +2,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { boardApi } from '../api/board'
-import { getToken } from '../utils/auth'
+import { api } from '../api'
+import { getRole, getToken } from '../utils/auth'
 import AppIcon from '../components/AppIcon.vue'
 import BoardDemandForm from '../components/board/BoardDemandForm.vue'
 import BoardSearchPending from '../components/board/BoardSearchPending.vue'
@@ -10,17 +11,63 @@ import BoardEvaluation from '../components/board/BoardEvaluation.vue'
 import { boardVariantTitle, replacementDifference, itemName, itemSpecs, planBudgetOutcome, planBudgetCounts, planSection } from '../board/presentation'
 import BoardChecks from '../components/board/BoardChecks.vue'
 import BoardPricing from '../components/board/BoardPricing.vue'
-import { categoryLabels, clearContinuation, clone, errorText, labelState, money, isReference, priceLabel, optionLabel, reasonLabel, planIdentity, readContinuation, requestGate, selectionDiff, storeContinuation } from '../board/state'
+import { categoryLabels, clearContinuation, clone, errorText, labelState, money, isReference, priceLabel, optionLabel, reasonLabel, ruleLabels, planIdentity, readContinuation, requestGate, selectionDiff, storeContinuation } from '../board/state'
+import { recipePath } from '../studio/studioRecipe'
 import '../board/board.css'
 import '../board/workspace.css'
 import { focusContent } from '../utils/pageFocus'
 const router = useRouter()
 const gate = requestGate()
 const compareGate = requestGate(), comparing = ref(false), saving = ref(false), saveUnknown = ref(sessionStorage.getItem('board-plan-save-unresolved-v1') === 'true')
-const demand = ref(null), results = ref(null), selected = ref(null), tab = ref('complete'), busy = ref(false), error = ref(''), notice = ref('')
+const demand = ref(null), results = ref(null), selected = ref(null), swapHistory = ref([]), tab = ref('complete'), busy = ref(false), error = ref(''), notice = ref('')
 const comparison = ref([]), compared = ref(null), replacements = ref(null), replacementCategory = ref(''), replacementPage = ref(1), pending = ref(null)
 const name = ref('我的选板方案'), note = ref(''), saveReady = ref(false), saved = ref(false)
 const resume = readContinuation()
+const sharedCardBanner = ref(null)
+const sendingBackToChat = ref(false)
+const isAdminMessagingActor = computed(() => getRole() === 'ADMIN')
+try {
+  const rawShared = sessionStorage.getItem('skatehub_pm_shared_board_plan')
+  if (rawShared && window.location.search.includes('fromCard=1')) {
+    sharedCardBanner.value = JSON.parse(rawShared)
+    if (sharedCardBanner.value?.name) name.value = `${sharedCardBanner.value.name}（调整版）`
+    sessionStorage.removeItem('skatehub_pm_shared_board_plan')
+  }
+} catch {}
+
+async function sendAdjustedCardBack() {
+  if (!sharedCardBanner.value?.conversationId || !selected.value || sendingBackToChat.value) return
+  if (!getToken()) { login(); return }
+  if (getRole() === 'ADMIN') {
+    error.value = '当前为管理员身份，管理员私信不支持回发选板配置单（已提前拦截，未保存孤立方案）；请切换普通会员账号调整并分享。'
+    return
+  }
+  sendingBackToChat.value = true
+  error.value = ''
+  try {
+    const savedResp = await boardApi.save({
+      name: name.value.trim() || `${sharedCardBanner.value.name}（调整版）`,
+      note: note.value.trim() || '来自选板助手的调整建议',
+      demand: demand.value,
+      selection: selected.value.selection,
+      expectedCalculationVersion: selected.value.calculationVersion
+    })
+    const planKey = savedResp?.key || savedResp?.planKey
+    if (!planKey) throw new Error('保存调整方案失败')
+    await api.sendPrivateMessage(sharedCardBanner.value.conversationId, {
+      messageType: 'card',
+      payload: { cardType: 'board_plan', refId: planKey }
+    })
+    notice.value = '已将调整版配置单发回原私信会话！'
+    const cid = sharedCardBanner.value.conversationId
+    sharedCardBanner.value = null
+    router.push(`/messages/${cid}`)
+  } catch (e) {
+    error.value = e?.message || '发回原会话失败，请先核对方案后重试'
+  } finally {
+    sendingBackToChat.value = false
+  }
+}
 const action = ref(resume ? 'restore' : '')
 const searching = computed(() => busy.value && !selected.value && !!demand.value)
 const checkingSave = computed(() => busy.value && action.value === 'check')
@@ -104,6 +151,31 @@ function cardTitle(plan, index) {
   // Seller copy and unspecific graphic lists aren't model identifiers. Keep them in the detail heading.
   return plan.kind === 'COMPLETE' ? title.replace(/（(?:京东自营|[^（）]+等多图案)）$/u, '') || title : title
 }
+function selectedPriceSummary(plan) {
+  const price = resultPrice(plan)
+  return price.amount ? `${price.label} ${price.amount}` : price.label
+}
+function blockingChecks(plan) {
+  return (plan?.checks || []).filter(check => ['INCOMPATIBLE', 'INSUFFICIENT_DATA', 'DATA_INSUFFICIENT'].includes(check.state))
+}
+function candidatePendingSummary(plan) {
+  const missingCount = plan?.missing?.length || 0
+  const blocked = blockingChecks(plan)
+  if (plan?.validationState === 'INCOMPATIBLE' || blocked.some(check => check.state === 'INCOMPATIBLE')) {
+    const types = [...new Set(blocked.filter(check => check.state === 'INCOMPATIBLE').map(check => ruleLabels[check.type] || reasonLabel(check.type)))]
+    return types.length ? `冲突项：${types.join('、')}` : '存在适配冲突'
+  }
+  const unknownTypes = [...new Set(blocked.map(check => ruleLabels[check.type] || reasonLabel(check.type)))]
+  if (missingCount && unknownTypes.length) return `${missingCount} 项资料待补 · 待核：${unknownTypes.join('、')}`
+  if (missingCount) return `${missingCount} 项资料待补`
+  if (unknownTypes.length) return `待核检查：${unknownTypes.join('、')}`
+  return '无待补项'
+}
+const studioDetailPath = computed(() => {
+  if (selected.value?.kind !== 'ASSEMBLY') return ''
+  const parts = Object.fromEntries((selected.value.selection?.items || []).map(item => [item.category, { key: item.variantKey }]))
+  return recipePath(parts, demand.value)
+})
 const within = computed(() => budgetCounts.value.exactWithin + budgetCounts.value.referenceWithin)
 const expiredSearch = ref(false)
 const drawer = ref(null), comparisonTable = ref(null)
@@ -113,6 +185,7 @@ function editDemand() {
   if (saving.value || !demand.value) return
   invalidate()
   selected.value = null
+  swapHistory.value = []
   results.value = null
   replacements.value = null
   comparison.value = []
@@ -220,13 +293,20 @@ async function recommend(nextDemand) {
   if (!saveUnknown.value) clearContinuation()
   clearComparison()
   const id = gate.next(); busy.value = true; error.value = ''; notice.value = ''; saved.value = false; demand.value = clone(nextDemand)
-  selected.value = null; pending.value = null; saveReady.value = false; replacements.value = null; comparison.value = []; compared.value = null; results.value = null
+  selected.value = null; swapHistory.value = []; pending.value = null; saveReady.value = false; replacements.value = null; comparison.value = []; compared.value = null; results.value = null
   try { const data = await boardApi.recommend(nextDemand); if (gate.current(id)) { results.value = data; tab.value = nextDemand.recommendationType === 'ASSEMBLY' ? 'assembly' : 'complete'; focusAfterRender(id, () => resultHeading.value) } }
   catch (e) { if (gate.current(id)) fail(e) }
   finally { if (gate.current(id)) busy.value = false }
 }
-function open(plan) { if (saving.value || !demand.value || expiredSearch.value) return; invalidate(); sourceIdentity = planIdentity(plan); error.value = ''; notice.value = ''; selected.value = clone(plan); replacements.value = null; replacementCategory.value = ''; const id=gate.next(); focusDetail(id) }
-function close() { if (saving.value) return; invalidate(); selected.value = null; replacements.value = null; error.value = ''; notice.value = ''; const id=gate.next(); focusAfterRender(id, () => [...document.querySelectorAll('[data-plan-id]')].find(el=>el.dataset.planId===sourceIdentity)?.querySelector('button') || resultHeading.value) }
+function open(plan) { if (saving.value || !demand.value || expiredSearch.value) return; invalidate(); sourceIdentity = planIdentity(plan); error.value = ''; notice.value = ''; selected.value = clone(plan); swapHistory.value = []; replacements.value = null; replacementCategory.value = ''; const id=gate.next(); focusDetail(id) }
+function close() { if (saving.value) return; invalidate(); selected.value = null; swapHistory.value = []; replacements.value = null; error.value = ''; notice.value = ''; const id=gate.next(); focusAfterRender(id, () => [...document.querySelectorAll('[data-plan-id]')].find(el=>el.dataset.planId===sourceIdentity)?.querySelector('button') || resultHeading.value) }
+function undoReplacement() {
+  if (busy.value || saving.value || !swapHistory.value.length) return
+  invalidate()
+  error.value = ''
+  selected.value = swapHistory.value.pop()
+  notice.value = '已撤回上次替换，恢复替换前方案。'
+}
 function toggleCompare(plan) {
   if (saving.value) return
   const key = planIdentity(plan), index = comparison.value.findIndex(p => planIdentity(p) === key)
@@ -268,6 +348,7 @@ async function apply(selection = pending.value?.selection, version = pending.val
     replacements.value = null; pending.value = null; comparison.value = []; clearComparison()
     if (data.requiresConfirmation) { pending.value = { plan: data, selection: clone(data.selection), version: data.calculationVersion, adjustments: data.proposedAdjustments || [], requiresConfirmation: true }; notice.value = '需要连带调整，请检查建议差异；未自动修改其他配件。'; focusDrawer() }
     else {
+      if (!forSave && selected.value) swapHistory.value.push(clone(selected.value))
       selected.value = data
       saveReady.value = forSave && data.validationState !== 'INCOMPATIBLE'
       notice.value = forSave
@@ -304,12 +385,25 @@ async function save() {
 }
 onMounted(async () => {
   window.addEventListener('beforeunload', warnBeforeUnload)
-  if (!resume) return
-  demand.value = resume.demand; name.value = resume.name || '我的选板方案'; note.value = resume.note || ''
+  const restoreSource = resume || (sharedCardBanner.value?.selection && sharedCardBanner.value?.demand
+    ? {
+        demand: sharedCardBanner.value.demand,
+        selection: sharedCardBanner.value.selection,
+        name: `${sharedCardBanner.value.name || '板友配置单'}（调整版）`,
+        note: ''
+      }
+    : null)
+  if (!restoreSource) return
+  demand.value = restoreSource.demand; name.value = restoreSource.name || '我的选板方案'; note.value = restoreSource.note || ''
   const id = gate.next(); busy.value = true
   try {
-    const data = await boardApi.evaluate({ demand: resume.demand, selection: resume.selection })
-    if (gate.current(id)) { selected.value = data; notice.value = '已恢复选择并按当前目录重算。请重新检查并确认，尚未保存。' }
+    const data = await boardApi.evaluate({ demand: restoreSource.demand, selection: restoreSource.selection })
+    if (gate.current(id)) {
+      selected.value = data
+      notice.value = resume
+        ? '已恢复选择并按当前目录重算。请重新检查并确认，尚未保存。'
+        : '已载入板友分享的配置单原件与需求，可调整后保存并发回原会话。'
+    }
   } catch (e) { if (gate.current(id)) fail(e) }
   finally { if (gate.current(id)) busy.value = false }
 })
@@ -349,10 +443,28 @@ onMounted(async () => {
     </dialog>
     <div class="gear-workbench">
     <section ref="demandPanel" class="card gear-demand" aria-labelledby="board-demand-title">
+      <div v-if="sharedCardBanner" class="board-notice" role="status" style="margin-bottom: 12px">
+        正在为板友调整配置单「{{ sharedCardBanner.name }}」
+        <button
+          v-if="selected && sharedCardBanner.conversationId"
+          type="button"
+          class="btn-primary"
+          style="margin-left: 8px"
+          :disabled="sendingBackToChat || isAdminMessagingActor"
+          :title="isAdminMessagingActor ? '管理员私信暂不支持回发选板配置单' : ''"
+          @click="sendAdjustedCardBack"
+        >
+          {{ isAdminMessagingActor ? '管理员私信不支持回发' : sendingBackToChat ? '发回中…' : '保存并发回原会话' }}
+        </button>
+        <p v-if="isAdminMessagingActor" class="muted" style="margin: 6px 0 0">
+          管理员私信身份与会员方案所有权严格隔离，无法以管理员私信回发选板卡片；请切换普通会员账号操作。
+        </p>
+        <button type="button" style="margin-left: 8px" @click="sharedCardBanner = null">知道了</button>
+      </div>
       <h2 id="board-demand-title">
         你的需求
       </h2>
-      <BoardDemandForm :initial="resume?.demand" :busy="busy" :searching="searching" :locked="saving" shortcuts @edit="editDemand" @submit="requestRecommendation" />
+      <BoardDemandForm :initial="sharedCardBanner?.demand || resume?.demand" :busy="busy" :searching="searching" :locked="saving" shortcuts @edit="editDemand" @submit="requestRecommendation" />
     </section>
     <div class="gear-content">
     <section v-if="!results && !selected && !busy && !saveUnknown && !error" class="card gear-start">
@@ -514,7 +626,7 @@ onMounted(async () => {
                 总价 / 状态
               </th>
               <td v-for="(p,i) in compared" :key="i">
-                <BoardPricing :evaluation="p" compact shared-notice />
+                <BoardPricing :evaluation="p" :budget-cents="p.demand?.budgetCents ?? demand?.budgetCents" compact shared-notice show-budget />
                 {{ labelState(p.validationState) }}
               </td>
             </tr>
@@ -560,6 +672,10 @@ onMounted(async () => {
         <button class="gear-back" :disabled="saving" @click="close">
           <AppIcon name="arrow-left" :size="18" />{{ results ? '返回推荐结果' : '重新选板' }}
         </button>
+        <button v-if="swapHistory.length" type="button" data-testid="undo-replacement" :disabled="busy || saving" @click="undoReplacement">
+          撤回上次替换
+        </button>
+        <RouterLink v-if="studioDetailPath" :to="studioDetailPath" data-testid="open-in-studio">在装板工作室查看</RouterLink>
         <span v-if="selected.kind">{{ selected.kind === 'COMPLETE' ? '成品整板' : '配件组装' }}</span>
       </div>
       <BoardEvaluation :evaluation="selected" :budget-cents="demand.budgetCents" :title="resultTitle(selected)" condensed shared-notice />
@@ -592,7 +708,7 @@ onMounted(async () => {
           <article v-for="(p,i) in replacements.list || []" :key="planIdentity(p)" class="gear-candidate">
             <strong>{{ replacementLabel(p) }}</strong>
             <p>{{ replacementDifference(selected, p) }}</p>
-            <p class="muted">{{ labelState(p.validationState) }} · {{ p.missing?.length || 0 }} 项资料待补</p>
+            <p class="muted">{{ labelState(p.validationState) }} · {{ candidatePendingSummary(p) }}</p>
             <button :disabled="busy" @click="propose(p)">检查替换 {{ i+1 }}</button>
           </article>
           <div v-if="replacements.total > 10" class="board-actions">
@@ -608,8 +724,8 @@ onMounted(async () => {
             <p>新 · {{ changePart(diff.category, pending.plan) ? changeLabel(changePart(diff.category, pending.plan)) : displayDifference(diff.after, diff.category) }}</p>
           </div>
           <strong>{{ replacementDifference(selected, pending.plan) }}</strong>
-          <p>{{ labelState(pending.plan.validationState) }}</p>
-          <BoardPricing :evaluation="pending.plan" :budget-cents="demand.budgetCents" compact shared-notice />
+          <p>{{ labelState(pending.plan.validationState) }}<template v-if="blockingChecks(pending.plan).length"> · {{ candidatePendingSummary(pending.plan) }}</template></p>
+          <BoardPricing :evaluation="pending.plan" :budget-cents="demand.budgetCents" compact shared-notice show-budget />
           <button v-if="!pending.requiresConfirmation" class="btn-primary" :disabled="busy || pending.plan.validationState === 'INCOMPATIBLE'" @click="apply()">确认单项替换并重算</button>
           <p v-else>需要连带调整，当前方案尚未修改；请选择有完整选择的建议，确认后才重算。</p>
           <article v-for="(a,i) in pending.adjustments" :key="i">
@@ -639,7 +755,7 @@ onMounted(async () => {
         <div class="gear-save-bar">
           <p v-if="saving" class="muted" role="status">保存中，请稍候再离开。</p>
           <p v-else-if="saveReady" class="gear-confirm" role="status">
-            {{ notice }}<strong>{{ priceLabel(selected) }} {{ money(selected.totalCents ?? selected.knownSubtotalCents) }}</strong>
+            {{ notice }}<strong>{{ selectedPriceSummary(selected) }}</strong>
           </p>
           <p v-else-if="!saveUnknown" id="board-save-help" class="muted">
             {{ selected.validationState === 'INCOMPATIBLE' ? '搭配不兼容，暂时无法保存。' : '先重新核算价格和搭配，确认后再保存。' }}

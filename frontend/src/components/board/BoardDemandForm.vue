@@ -4,7 +4,7 @@ import AppIcon from '../AppIcon.vue'
 import { parseBudget } from '../../board/state'
 const props = defineProps({ initial: Object, busy: Boolean, searching: Boolean, locked: Boolean, shortcuts: Boolean, action: { type: String, default: '查找方案' } })
 const emit = defineEmits(['submit', 'edit'])
-const form = reactive({ budget: props.initial ? (props.initial.budgetCents / 100).toFixed(2) : '', purpose: props.initial?.purpose || 'ACTION', preference: props.initial?.preference || 'UNSURE', recommendationType: props.initial?.recommendationType || 'BOTH', shoeValue: props.initial?.shoeSize?.value || '', shoeSystem: props.initial?.shoeSize?.system || 'CN' })
+const form = reactive({ budget: props.initial?.budgetCents != null ? (props.initial.budgetCents / 100).toFixed(2) : '', purpose: props.initial?.purpose || 'ACTION', preference: props.initial?.preference || 'UNSURE', recommendationType: props.initial?.recommendationType || 'BOTH', shoeValue: props.initial?.shoeSize?.value || '', shoeSystem: props.initial?.shoeSize?.system || 'CN' })
 const errors = reactive({ budget: '', shoe: '' })
 const optional = ref(null)
 watch(() => form.budget, () => { errors.budget = '' })

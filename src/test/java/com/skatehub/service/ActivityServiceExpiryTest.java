@@ -39,7 +39,7 @@ class ActivityServiceExpiryTest {
     @Test
     void signRejectsExpiredActivityEvenWhenStatusIsSignupOpen() {
         Activity activity = approvedActivity(10L, LocalDateTime.now(ZoneId.of("Asia/Shanghai")).minusHours(1));
-        when(activityRepository.findById(10L)).thenReturn(Optional.of(activity));
+        when(activityRepository.findLockedByActivityId(10L)).thenReturn(Optional.of(activity));
 
         assertThatThrownBy(() -> activityService.sign(currentUser(), 10L))
                 .isInstanceOf(BizException.class);
@@ -48,7 +48,7 @@ class ActivityServiceExpiryTest {
     @Test
     void cancelMySignRejectsExpiredActivityEvenWhenStatusIsSignupOpen() {
         Activity activity = approvedActivity(10L, LocalDateTime.now(ZoneId.of("Asia/Shanghai")).minusHours(1));
-        when(activityRepository.findById(10L)).thenReturn(Optional.of(activity));
+        when(activityRepository.findLockedByActivityId(10L)).thenReturn(Optional.of(activity));
 
         assertThatThrownBy(() -> activityService.cancelMySign(currentUser(), 10L))
                 .isInstanceOf(BizException.class);

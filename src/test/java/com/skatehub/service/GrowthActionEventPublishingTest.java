@@ -159,7 +159,7 @@ class GrowthActionEventPublishingTest {
         activity.setReviewStatus(com.skatehub.util.ActivityReviewStatus.APPROVED);
         activity.setActivityStatus(com.skatehub.util.ActivityStatus.SIGNUP_OPEN);
         activity.setStatus(com.skatehub.util.ActivityStatus.SIGNUP_OPEN);
-        when(activities.findById(13L)).thenReturn(Optional.of(activity));
+        when(activities.findLockedByActivityId(13L)).thenReturn(Optional.of(activity));
         when(signs.findByActivityIdAndUserId(13L, 7L)).thenReturn(Optional.empty());
         ActivityService service = new ActivityService(activities, signs, mock(UserRepository.class),
                 mock(MessageNotifyService.class), mock(UserGrowthService.class), publisher);
@@ -222,7 +222,9 @@ class GrowthActionEventPublishingTest {
 
     private ActivityService activityService(ActivitySignRepository signs, UserGrowthService growth,
                                             ApplicationEventPublisher publisher) {
-        return new ActivityService(mock(ActivityRepository.class), signs, mock(UserRepository.class),
+        ActivityRepository activities = mock(ActivityRepository.class);
+        when(activities.findLockedByActivityId(13L)).thenReturn(Optional.of(new Activity()));
+        return new ActivityService(activities, signs, mock(UserRepository.class),
                 mock(MessageNotifyService.class), growth, publisher);
     }
 

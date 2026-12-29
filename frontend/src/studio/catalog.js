@@ -36,7 +36,8 @@ export function studioQuoteAmount(quote) {
     return `${currencyCodes[currency] || currency+' '}${(quote.amountCents/100).toFixed(2)}`
   }
   const raw=clean(quote.displayPrice)
-  return raw && ['RANGE','FROM'].includes(quote.priceKind) ? `${raw}（${currency}）` : '暂无价格记录'
+  if (!raw || !['RANGE','FROM'].includes(quote.priceKind)) return '暂无价格记录'
+  return raw.toUpperCase().includes(currency) ? raw : `${raw}（${currency}）`
 }
 export function studioPackaging(quote) {
   return Number.isSafeInteger(quote?.packageQuantity) && quote.packageQuantity > 0

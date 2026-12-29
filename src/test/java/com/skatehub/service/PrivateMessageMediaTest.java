@@ -81,6 +81,10 @@ class PrivateMessageMediaTest {
         chat.setUserBId(222L);
         id = chats.findByUserAIdAndUserBId(111L, 222L).orElseGet(() -> chats.save(chat)).getConversationId();
         base = "/api/messages/conversations/" + id;
+        // Media tests exercise two-way attachments between existing friends (stranger default LIMITED is tested separately).
+        jdbc.update("merge into tb_private_user_setting (owner_key, allow_stranger_mode, nudge_suffix, desktop_notify, in_app_banner, sound_enabled, chat_theme) key(owner_key) values (111, 'ALL', '的滑板', 0, 1, 0, 'clean')");
+        jdbc.update("merge into tb_private_user_setting (owner_key, allow_stranger_mode, nudge_suffix, desktop_notify, in_app_banner, sound_enabled, chat_theme) key(owner_key) values (222, 'ALL', '的滑板', 0, 1, 0, 'clean')");
+        jdbc.update("merge into tb_private_user_setting (owner_key, allow_stranger_mode, nudge_suffix, desktop_notify, in_app_banner, sound_enabled, chat_theme) key(owner_key) values (333, 'ALL', '的滑板', 0, 1, 0, 'clean')");
     }
 
     private RequestPostProcessor actor(long user, String role) {
@@ -689,7 +693,7 @@ class PrivateMessageMediaTest {
         mvc.perform(post(source+"/sticker").with(actor(333,"USER"))).andExpect(jsonPath("$.code").value(500));
         var collected = data(mvc.perform(post(source+"/sticker").with(owner)));
         String item = root+"/"+collected.get("stickerId");
-        assertThat(collected.size()).isEqualTo(3);
+        assertThat(collected.size()).isEqualTo(5);
         assertThat(collected.path("contentType").asText()).isEqualTo("image/jpeg");
         assertThat(data(mvc.perform(get(root).with(owner))).at("/list/0")).isEqualTo(collected);
         assertThat(data(mvc.perform(get(root).with(admin))).get("list").size()).isZero();
@@ -726,21 +730,21 @@ class PrivateMessageMediaTest {
         String root = "/api/messages/stickers";
         var owner = actor(567,"USER");
         var image = new BufferedImage(2, 2, BufferedImage.TYPE_INT_RGB);
-        for (int i = 0; i <= 32; i++) {
+        for (int i = 0; i <= 100; i++) {
             image.setRGB(0, 0, i);
             var out = new ByteArrayOutputStream();
             ImageIO.write(image, "png", out);
             var png = new MockMultipartFile("file","face.png","image/png",out.toByteArray());
-            if (i == 32) {
+            if (i == 100) {
                 var list = data(mvc.perform(get(root).with(owner)));
-                assertThat(list.path("limit").asInt()).isEqualTo(32);
-                assertThat(list.path("list").size()).isEqualTo(32);
+                assertThat(list.path("limit").asInt()).isEqualTo(100);
+                assertThat(list.path("list").size()).isEqualTo(100);
                 mvc.perform(multipart(root).file(png).with(owner)).andExpect(jsonPath("$.message").value("常用表情已满"));
                 data(mvc.perform(delete(root+"/"+list.at("/list/8/stickerId")).with(owner)));
             }
             data(mvc.perform(multipart(root).file(png).with(owner)));
         }
-        assertThat(data(mvc.perform(get(root).with(owner))).path("list").size()).isEqualTo(32);
+        assertThat(data(mvc.perform(get(root).with(owner))).path("list").size()).isEqualTo(100);
     }
 
     @Test

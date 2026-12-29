@@ -7,6 +7,7 @@ import SiteNavigation from './components/SiteNavigation.vue'
 import AppToast from './components/AppToast.vue'
 import { api } from './api'
 import { clearAuth, getAuthChangedEventName, getName, getRole, getToken } from './utils/auth'
+import { createMessageSseClient } from './utils/messageSse'
 import AppSearch from './components/AppSearch.vue'
 import { COLOR_MODE_KEY, readColorMode, writeColorMode, SOLID_MODE_KEY, readSolidMode, writeSolidMode } from './utils/colorMode'
 import { focusContent } from './utils/pageFocus'
@@ -56,7 +57,101 @@ const authState = ref({
   name: ''
 })
 const privateUnreadCount = ref(0)
+const pmBanner = ref(null)
+const pmSettings = ref({ inAppBanner: true, desktopNotify: false, soundEnabled: false })
 let unreadTimer = null
+let bannerTimer = null
+let sseClient = null
+const baseTitle = document.title || 'SkateHub'
+
+function updateDocumentTitleBadge() {
+  const clean = baseTitle.replace(/^\(\d+\+?\)\s*/, '')
+  document.title = privateUnreadCount.value > 0
+    ? `(${privateUnreadCount.value > 99 ? '99+' : privateUnreadCount.value}) ${clean}`
+    : clean
+}
+
+function playMessageChime() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext
+    if (!AudioCtx) return
+    const ctx = new AudioCtx()
+    const osc = ctx.createOscillator()
+    const gain = ctx.createGain()
+    osc.type = 'sine'
+    osc.frequency.setValueAtTime(740, ctx.currentTime)
+    osc.frequency.exponentialRampToValueAtTime(988, ctx.currentTime + 0.1)
+    gain.gain.setValueAtTime(0.06, ctx.currentTime)
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.22)
+    osc.connect(gain)
+    gain.connect(ctx.destination)
+    osc.start()
+    osc.stop(ctx.currentTime + 0.24)
+  } catch { /* ignore autoplay restriction */ }
+}
+
+function showPmBanner(payload) {
+  if (!payload || payload.muted || pmSettings.value.inAppBanner === false) return
+  const currentConvId = route.path.startsWith('/messages/') ? Number(route.params.conversationId) : null
+  if (currentConvId && Number(payload.conversationId) === currentConvId && !document.hidden) return
+  pmBanner.value = {
+    conversationId: payload.conversationId,
+    senderName: payload.senderName || '新私信',
+    preview: payload.message?.content || '发来一条新消息'
+  }
+  clearTimeout(bannerTimer)
+  bannerTimer = window.setTimeout(() => { pmBanner.value = null }, 3500)
+  if (pmSettings.value.soundEnabled) playMessageChime()
+  if (pmSettings.value.desktopNotify && document.hidden && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+    try {
+      const n = new Notification(pmBanner.value.senderName, { body: pmBanner.value.preview })
+      n.onclick = () => { window.focus(); router.push(`/messages/${payload.conversationId}`) }
+    } catch { /* ignore */ }
+  }
+}
+
+function openPmBanner() {
+  const cid = pmBanner.value?.conversationId
+  pmBanner.value = null
+  if (cid) router.push(`/messages/${cid}`)
+}
+
+async function loadPmSettings() {
+  if (!getToken()) return
+  try {
+    const s = await api.privateSettings?.()
+    if (s) pmSettings.value = s
+  } catch { /* optional */ }
+}
+
+function handlePmSettingsUpdated(event) {
+  if (event?.detail) {
+    pmSettings.value = { ...pmSettings.value, ...event.detail }
+    if (pmSettings.value.inAppBanner === false) pmBanner.value = null
+  }
+}
+
+function startSse() {
+  sseClient?.stop()
+  if (!getToken()) return
+  sseClient = createMessageSseClient({
+    onEvent(name, payload) {
+      window.dispatchEvent(new CustomEvent('skatehub:pm-sse', { detail: { name, payload } }))
+      if (name === 'message.created') {
+        const activeId = route.path.startsWith('/messages/') ? Number(route.params.conversationId) : null
+        if (!activeId || Number(payload?.conversationId) !== activeId) {
+          privateUnreadCount.value += 1
+          updateDocumentTitleBadge()
+        }
+        showPmBanner(payload)
+      }
+    },
+    onStateChange(state) {
+      window.dispatchEvent(new CustomEvent('skatehub:pm-sse-state', { detail: { state } }))
+    }
+  })
+  sseClient.start()
+}
 
 function syncAuthState() {
   authState.value = {
@@ -83,20 +178,32 @@ async function goHome(event) {
 
 function logout() {
   closeAccount()
+  sseClient?.stop()
+  pmBanner.value = null
   clearAuth()
   syncAuthState()
   privateUnreadCount.value = 0
+  updateDocumentTitleBadge()
   router.replace('/login')
 }
 
 function handleAuthChange() {
   syncAuthState()
   loadPrivateUnreadCount()
+  if (getToken()) {
+    loadPmSettings()
+    startSse()
+  } else {
+    sseClient?.stop()
+    pmBanner.value = null
+    updateDocumentTitleBadge()
+  }
 }
 
 async function loadPrivateUnreadCount() {
   if (!getToken()) {
     privateUnreadCount.value = 0
+    updateDocumentTitleBadge()
     return
   }
   try {
@@ -105,6 +212,7 @@ async function loadPrivateUnreadCount() {
   } catch (_) {
     privateUnreadCount.value = 0
   }
+  updateDocumentTitleBadge()
 }
 
 function startUnreadPolling() {
@@ -128,14 +236,20 @@ onMounted(() => {
   window.addEventListener('storage', handleAuthChange)
   window.addEventListener('storage', syncColorMode)
   window.addEventListener(getAuthChangedEventName(), handleAuthChange)
+  window.addEventListener('skatehub:pm-settings-updated', handlePmSettingsUpdated)
   loadPrivateUnreadCount()
+  loadPmSettings()
+  startSse()
   startUnreadPolling()
 })
 
 onBeforeUnmount(() => {
+  sseClient?.stop()
+  clearTimeout(bannerTimer)
   window.removeEventListener('storage', handleAuthChange)
   window.removeEventListener('storage', syncColorMode)
   window.removeEventListener(getAuthChangedEventName(), handleAuthChange)
+  window.removeEventListener('skatehub:pm-settings-updated', handlePmSettingsUpdated)
   stopUnreadPolling()
   window.removeEventListener('scroll', updateHeader)
   document.removeEventListener('pointerdown', closeAccount)
@@ -246,11 +360,53 @@ watch(() => route.path, () => {
       </a>
     </footer>
 
+    <div v-if="pmBanner" class="pm-floating-banner" role="status" @click="openPmBanner">
+      <div class="pm-banner-copy">
+        <strong>{{ pmBanner.senderName }}</strong>
+        <p>{{ pmBanner.preview }}</p>
+      </div>
+      <button type="button" class="pm-banner-close" aria-label="关闭提醒" @click.stop="pmBanner = null">×</button>
+    </div>
     <AppToast />
   </div>
 </template>
 
 <style scoped>
+.pm-floating-banner {
+  position: fixed;
+  top: 76px;
+  right: 18px;
+  z-index: 120;
+  width: min(320px, calc(100vw - 32px));
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--night-surface, #ffffff);
+  color: var(--text, #18181b);
+  border: 1px solid var(--line, #e2e8f0);
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.22);
+  cursor: pointer;
+}
+.pm-banner-copy { flex: 1; min-width: 0; }
+.pm-banner-copy strong { display: block; font-size: 13px; margin-bottom: 2px; color: var(--accent, #0f766e); }
+.pm-banner-copy p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted, #475569);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pm-banner-close {
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
 .app-shell {
   min-height: 100vh;
   display: flex;

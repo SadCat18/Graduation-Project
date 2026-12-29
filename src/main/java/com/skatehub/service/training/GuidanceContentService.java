@@ -58,9 +58,14 @@ public class GuidanceContentService {
                 jdbc.update("insert into tb_guidance_template(template_id,version,status,document) values(?,?,'DRAFT',?)",id,next,doc.toString()); result=doc;
             } else {
                 String status=choice(body,"status","PUBLISHED","DISABLED"); String reason=text(body,"reason",1,1000);
-                if(status.equals("PUBLISHED")) { check(latest.path("status").asText().equals("DRAFT"),"仅草稿可以发布"); validate(latest); }
                 boolean safety=body.path("safetyCorrection").asBoolean(false);
                 if(body.has("safetyCorrection")) check(body.get("safetyCorrection").isBoolean(),"safetyCorrection 类型无效");
+                if(status.equals("PUBLISHED")) {
+                    check(!safety,"发布操作不可同时标记安全纠正");
+                    check(latest.path("status").asText().equals("DRAFT"),"仅草稿可以发布");
+                    validate(latest);
+                    jdbc.update("update tb_guidance_template set status='DISABLED' where template_id=? and status='PUBLISHED' and version<>?",id,v);
+                }
                 if(safety) jdbc.update("update tb_guidance_template set safety_corrected=true,status='DISABLED',publication_reason=? where template_id=?",reason,id);
                 else if(status.equals("DISABLED")) jdbc.update("update tb_guidance_template set status='DISABLED' where template_id=? and status='PUBLISHED'",id);
                 jdbc.update("update tb_guidance_template set status=?,safety_corrected=?,publication_reason=? where template_id=? and version=?",safety?"DISABLED":status,safety,reason,id,v);

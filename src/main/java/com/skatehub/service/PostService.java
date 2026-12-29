@@ -100,15 +100,21 @@ public class PostService {
                 equipmentId,
                 pageRequest
         );
-        Map<Long, String> equipmentNames = publishedEquipmentNames(postPage.getContent());
-        List<Map<String, Object>> list = postPage.getContent().stream().map(post -> toPostVO(post, equipmentNames)).toList();
+        List<Post> posts = postPage.getContent();
+        Map<Long, String> equipmentNames = publishedEquipmentNames(posts);
+        Map<Long, Long> commentCounts = commentCountsByPostIds(posts);
+        Map<Long, User> authors = authorsByUserIds(posts);
+        List<Map<String, Object>> list = posts.stream()
+                .map(post -> toPostVO(post, equipmentNames, commentCounts, authors))
+                .toList();
         return new PageResult<>(postPage.getTotalElements(), list);
     }
 
     public Map<String, Object> detail(Long postId) {
         InputValidator.positiveId(postId, "帖子ID");
         Post post = getPost(postId);
-        return toPostVO(post, publishedEquipmentNames(List.of(post)));
+        List<Post> single = List.of(post);
+        return toPostVO(post, publishedEquipmentNames(single), commentCountsByPostIds(single), authorsByUserIds(single));
     }
 
     @Transactional
@@ -303,6 +309,40 @@ public class PostService {
         return toggleInteraction(currentUser, postId, "WATCH_LATER");
     }
 
+    public Map<String, Object> likeComment(CurrentUser currentUser, Long commentId) {
+        return setCommentLike(currentUser, commentId, true);
+    }
+
+    public Map<String, Object> unlikeComment(CurrentUser currentUser, Long commentId) {
+        return setCommentLike(currentUser, commentId, false);
+    }
+
+    private Map<String, Object> setCommentLike(CurrentUser currentUser, Long commentId, boolean desiredActive) {
+        Long currentUserId = requireCurrentUserId(currentUser);
+        InputValidator.positiveId(commentId, "评论ID");
+        Comment comment = commentRepository.findById(commentId).orElseThrow(() -> new BizException("评论不存在"));
+        Interaction exists = interactionRepository
+                .findByUserIdAndTargetTypeAndTargetIdAndType(currentUserId, "COMMENT", commentId, "LIKE")
+                .orElse(null);
+        if (desiredActive && exists == null) {
+            Interaction interaction = new Interaction();
+            interaction.setUserId(currentUserId);
+            interaction.setTargetType("COMMENT");
+            interaction.setTargetId(commentId);
+            interaction.setType("LIKE");
+            interactionRepository.save(interaction);
+        } else if (!desiredActive && exists != null) {
+            interactionRepository.delete(exists);
+        }
+        long likeCount = interactionRepository.countByTargetTypeAndTargetIdAndType("COMMENT", commentId, "LIKE");
+        comment.setLikeCount((int) likeCount);
+        commentRepository.save(comment);
+        Map<String, Object> result = new HashMap<>();
+        result.put("active", desiredActive);
+        result.put("likeCount", likeCount);
+        return result;
+    }
+
     public Map<String, Object> toggleCommentLike(CurrentUser currentUser, Long commentId) {
         Long currentUserId = requireCurrentUserId(currentUser);
         InputValidator.positiveId(commentId, "评论ID");
@@ -398,7 +438,42 @@ public class PostService {
         return adminMode;
     }
 
-    private Map<String, Object> toPostVO(Post post, Map<Long, String> equipmentNames) {
+    private Map<Long, Long> commentCountsByPostIds(List<Post> posts) {
+        List<Long> postIds = posts.stream().map(Post::getPostId).filter(Objects::nonNull).distinct().toList();
+        Map<Long, Long> counts = new HashMap<>();
+        if (postIds.isEmpty()) {
+            return counts;
+        }
+        List<Object[]> rows = commentRepository.countByPostIds(postIds);
+        if (rows != null) {
+            for (Object[] row : rows) {
+                if (row != null && row.length >= 2 && row[0] instanceof Number pid && row[1] instanceof Number cnt) {
+                    counts.put(pid.longValue(), cnt.longValue());
+                }
+            }
+        }
+        return counts;
+    }
+
+    private Map<Long, User> authorsByUserIds(List<Post> posts) {
+        List<Long> userIds = posts.stream().map(Post::getUserId).filter(Objects::nonNull).distinct().toList();
+        Map<Long, User> authors = new HashMap<>();
+        if (userIds.isEmpty()) {
+            return authors;
+        }
+        for (User user : userRepository.findAllById(userIds)) {
+            if (user != null && user.getUserId() != null) {
+                userGrowthService.fillGrowthInfo(user);
+                authors.put(user.getUserId(), user);
+            }
+        }
+        return authors;
+    }
+
+    private Map<String, Object> toPostVO(Post post,
+                                         Map<Long, String> equipmentNames,
+                                         Map<Long, Long> commentCounts,
+                                         Map<Long, User> authors) {
         Map<String, Object> map = new HashMap<>();
         map.put("postId", post.getPostId());
         map.put("userId", post.getUserId());
@@ -413,16 +488,11 @@ public class PostService {
         map.put("collectCount", post.getCollectCount());
         map.put("isTop", post.getIsTop());
         map.put("createTime", post.getCreateTime());
-        map.put("commentCount", commentRepository.countByPostId(post.getPostId()));
-        User user = userRepository.findById(post.getUserId()).orElse(null);
+        map.put("commentCount", commentCounts.getOrDefault(post.getPostId(), 0L));
+        User user = post.getUserId() == null ? null : authors.get(post.getUserId());
         map.put("authorName", user == null ? "已注销用户" : user.getUsername());
         map.put("authorAvatar", user == null ? null : user.getAvatar());
-        if (user != null) {
-            userGrowthService.fillGrowthInfo(user);
-            map.put("authorLevel", user.getLevel());
-        } else {
-            map.put("authorLevel", 1);
-        }
+        map.put("authorLevel", user == null || user.getLevel() == null ? 1 : user.getLevel());
         return map;
     }
 

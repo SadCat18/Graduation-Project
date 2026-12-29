@@ -27,4 +27,8 @@ public class PrivateSticker {
     private long byteSize;
     @Column(name = "content_hash", nullable = false, length = 64)
     private String contentHash;
+    @Column(name = "sort_order", nullable = false)
+    private long sortOrder;
+    @Column(length = 32)
+    private String label;
 }

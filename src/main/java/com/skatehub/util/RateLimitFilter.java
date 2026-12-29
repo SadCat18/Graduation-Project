@@ -43,6 +43,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
 
     private final RateLimitService rateLimitService;
     private final RateLimitProperties properties;
+    private static final int MAX_LOGIN_BODY_BYTES = 8192;
     private final ObjectMapper objectMapper;
     private static final Set<String> BOARD_COMPUTATION_PATHS=Set.of(
             "/api/skate/board-assistant/recommend", "/api/skate/board-assistant/evaluate",
@@ -64,16 +65,24 @@ public class RateLimitFilter extends OncePerRequestFilter {
         }
 
         HttpServletRequest requestToUse = request;
-        RateLimitDecision decision = RateLimitDecision.accepted();
-        if (requestLimit.readBodyAccount()) {
-            CachedBodyRequest cachedRequest = new CachedBodyRequest(request);
+        // Enforce IP rate limit before reading any request body to prevent unauthenticated heap OOM.
+        RateLimitDecision decision = check(requestLimit.key(), requestLimit.limit(), requestLimit.window());
+        if (decision.allowed() && requestLimit.readBodyAccount()) {
+            if (request.getContentLengthLong() > MAX_LOGIN_BODY_BYTES) {
+                writeError(response, 413, "请求体过大");
+                return;
+            }
+            CachedBodyRequest cachedRequest = CachedBodyRequest.readBounded(request, MAX_LOGIN_BODY_BYTES);
+            if (cachedRequest == null) {
+                writeError(response, 413, "请求体过大");
+                return;
+            }
             requestToUse = cachedRequest;
             String account = readAccount(cachedRequest.body());
             decision = combine(decision, check(requestLimit.accountKey(account),
                     requestLimit.accountLimit(),
                     requestLimit.accountWindow()));
         }
-        decision = combine(decision, check(requestLimit.key(), requestLimit.limit(), requestLimit.window()));
         if (!decision.allowed()) {
             String message = decision.message();
             if (decision.status() == 429 && requestLimit.key().startsWith("messages:")) {
@@ -123,7 +132,16 @@ public class RateLimitFilter extends OncePerRequestFilter {
             if (HttpMethod.POST.matches(method) && MESSAGE_RECEIPT.matcher(path).matches()) {
                 return RequestLimit.simple("messages:receipt:" + account, 120, Duration.ofMinutes(1));
             }
+            if (path.endsWith("/typing")) {
+                return RequestLimit.simple("messages:typing:" + account, 60, Duration.ofMinutes(1));
+            }
+            if (path.endsWith("/nudge") || path.endsWith("/reaction") || path.endsWith("/card-action") || path.endsWith("/report")) {
+                return RequestLimit.simple("messages:interact:" + account, 30, Duration.ofMinutes(1));
+            }
             return RequestLimit.simple("messages:other:" + account, properties.getWriteUserPerMinute(), Duration.ofMinutes(1));
+        }
+        if (HttpMethod.GET.matches(method) && (path.equals("/api/messages/contacts") || path.matches("^/api/messages/conversations/\\d+/search$"))) {
+            return RequestLimit.simple("messages:search:" + userKey(), 60, Duration.ofMinutes(1));
         }
         if (isWriteEndpoint(method, path)) {
             return RequestLimit.simple("write:user:" + userKey(), properties.getWriteUserPerMinute(), Duration.ofMinutes(1));
@@ -178,7 +196,20 @@ public class RateLimitFilter extends OncePerRequestFilter {
     }
 
     private String clientIp(HttpServletRequest request) {
-        return ClientIpResolver.resolve(request.getRemoteAddr(), request.getHeader("X-Forwarded-For"), properties.getTrustedProxies());
+        var headers = request.getHeaders("X-Forwarded-For");
+        String forwarded = null;
+        if (headers != null && headers.hasMoreElements()) {
+            StringBuilder joined = new StringBuilder();
+            while (headers.hasMoreElements()) {
+                String h = headers.nextElement();
+                if (h != null) {
+                    if (joined.length() > 0) joined.append(',');
+                    joined.append(h);
+                }
+            }
+            forwarded = joined.toString();
+        }
+        return ClientIpResolver.resolve(request.getRemoteAddr(), forwarded, properties.getTrustedProxies());
     }
 
     private void writeError(HttpServletResponse response, int status, String message) throws IOException {
@@ -210,9 +241,17 @@ public class RateLimitFilter extends OncePerRequestFilter {
     private static final class CachedBodyRequest extends HttpServletRequestWrapper {
         private final byte[] body;
 
-        private CachedBodyRequest(HttpServletRequest request) throws IOException {
+        private CachedBodyRequest(HttpServletRequest request, byte[] body) {
             super(request);
-            this.body = request.getInputStream().readAllBytes();
+            this.body = body;
+        }
+
+        private static CachedBodyRequest readBounded(HttpServletRequest request, int maxBytes) throws IOException {
+            byte[] raw = request.getInputStream().readNBytes(maxBytes + 1);
+            if (raw.length > maxBytes) {
+                return null;
+            }
+            return new CachedBodyRequest(request, raw);
         }
 
         private byte[] body() {

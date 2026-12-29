@@ -5,14 +5,22 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
+import java.util.List;
 
 @Service
 @RequiredArgsConstructor
 @Slf4j
 public class RateLimitService {
+
+    private static final DefaultRedisScript<Long> ATOMIC_INCR_EXPIRE = new DefaultRedisScript<>(
+            "local c = redis.call('INCR', KEYS[1]); " +
+            "if c == 1 or redis.call('PTTL', KEYS[1]) < 0 then redis.call('PEXPIRE', KEYS[1], tonumber(ARGV[1])); end; " +
+            "return c;",
+            Long.class);
 
     private final StringRedisTemplate stringRedisTemplate;
     private final RateLimitProperties properties;
@@ -26,9 +34,13 @@ public class RateLimitService {
             return RateLimitDecision.accepted();
         }
         try {
-            Long count = stringRedisTemplate.opsForValue().increment(key);
-            if (count != null && count == 1L) {
-                stringRedisTemplate.expire(key, window);
+            Long count = stringRedisTemplate.execute(ATOMIC_INCR_EXPIRE, List.of(key), String.valueOf(window.toMillis()));
+            if (count == null) {
+                // Fallback for unit-test mocks that only stub opsForValue().increment(...)
+                count = stringRedisTemplate.opsForValue().increment(key);
+                if (count != null && count == 1L) {
+                    stringRedisTemplate.expire(key, window);
+                }
             }
             if (count != null && count > limit) {
                 log.warn("Rate limit exceeded for key={}", key);

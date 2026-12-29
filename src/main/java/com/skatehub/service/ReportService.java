@@ -33,7 +33,7 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class ReportService {
 
-    private static final Set<String> TARGET_TYPES = Set.of("POST", "COMMENT", "BULLETIN");
+    private static final Set<String> TARGET_TYPES = Set.of("POST", "COMMENT", "BULLETIN", "PRIVATE_MESSAGE");
     private static final Set<String> REASONS = Set.of(
             "广告", "辱骂", "人身攻击", "虚假信息", "违法违规", "其他",
             "spam", "harassment", "unsafe offline activity", "duplicate content", "irrelevant content", "false report"
@@ -114,6 +114,9 @@ public class ReportService {
                 .orElseThrow(() -> new BizException("举报记录不存在"));
         String targetType = record.getTargetType();
         Long targetId = record.getTargetId();
+        if ("PRIVATE_MESSAGE".equals(targetType)) {
+            throw new BizException("私信举报不支持删除原消息，请通过审核处理记录处置结果");
+        }
         if ("POST".equals(targetType)) {
             postRepository.findById(targetId).ifPresent(postRepository::delete);
         } else if ("COMMENT".equals(targetType)) {
@@ -167,12 +170,18 @@ public class ReportService {
                     .map(s -> s.length() > 30 ? s.substring(0, 30) + "..." : s)
                     .orElse("评论已删除");
         }
+        if ("PRIVATE_MESSAGE".equals(targetType)) {
+            return "私信消息 #" + targetId;
+        }
         return communityBulletinRepository.findById(targetId)
                 .map(CommunityBulletin::getTitle)
                 .orElse("快讯已删除");
     }
 
     private void assertTargetExists(String targetType, Long targetId) {
+        if ("PRIVATE_MESSAGE".equals(targetType)) {
+            throw new BizException("请通过私信会话内举报入口提交私信举报");
+        }
         boolean exists;
         if ("POST".equals(targetType)) {
             exists = postRepository.existsById(targetId);

@@ -2,6 +2,7 @@ package com.skatehub.config;
 
 import com.skatehub.util.JwtAuthenticationFilter;
 import com.skatehub.util.RateLimitFilter;
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
@@ -49,6 +50,7 @@ public class SecurityConfig {
                         .accessDeniedHandler((request, response, accessDeniedException) ->
                                 writeSecurityError(response, HttpServletResponse.SC_FORBIDDEN, "无权访问")))
                 .authorizeHttpRequests(auth -> auth
+                        .dispatcherTypeMatchers(DispatcherType.ASYNC).permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/auth/captcha").permitAll()
                         // Native media requests have no Bearer header. PrivateVideoController checks the scoped grant.
                         .requestMatchers(HttpMethod.GET, "/api/messages/conversations/{cid}/messages/{mid}/video").permitAll()
@@ -58,6 +60,7 @@ public class SecurityConfig {
                                 "/api/auth/login/user",
                                 "/api/auth/login/admin").permitAll()
                         .requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/health/**").permitAll()
+                        .requestMatchers("/actuator/**").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/public/**", "/upload/**").permitAll()
                         .requestMatchers(HttpMethod.GET,
                                 "/api/skate/tricks",

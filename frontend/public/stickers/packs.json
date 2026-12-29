@@ -1,0 +1,966 @@
+{
+  "version": 1,
+  "inline": [
+    {
+      "key": "skate",
+      "code": "[滑板]",
+      "label": "滑板",
+      "url": "/stickers/inline/skate.png",
+      "keywords": [
+        "滑板",
+        "刷街"
+      ]
+    },
+    {
+      "key": "thumbs",
+      "code": "[赞]",
+      "label": "赞",
+      "url": "/stickers/inline/thumbs.png",
+      "keywords": [
+        "赞",
+        "好"
+      ]
+    },
+    {
+      "key": "fire",
+      "code": "[火]",
+      "label": "火",
+      "url": "/stickers/inline/fire.png",
+      "keywords": [
+        "火",
+        "炸"
+      ]
+    },
+    {
+      "key": "hundred",
+      "code": "[满分]",
+      "label": "满分",
+      "url": "/stickers/inline/hundred.png",
+      "keywords": [
+        "满分",
+        "稳"
+      ]
+    },
+    {
+      "key": "joy",
+      "code": "[笑哭]",
+      "label": "笑哭",
+      "url": "/stickers/inline/joy.png",
+      "keywords": [
+        "哈哈",
+        "笑哭"
+      ]
+    },
+    {
+      "key": "salute",
+      "code": "[收到]",
+      "label": "收到",
+      "url": "/stickers/inline/salute.png",
+      "keywords": [
+        "收到",
+        "好的"
+      ]
+    },
+    {
+      "key": "flex",
+      "code": "[加油]",
+      "label": "加油",
+      "url": "/stickers/inline/flex.png",
+      "keywords": [
+        "加油",
+        "冲"
+      ]
+    },
+    {
+      "key": "heart_hands",
+      "code": "[比心]",
+      "label": "比心",
+      "url": "/stickers/inline/heart_hands.png",
+      "keywords": [
+        "比心",
+        "爱你"
+      ]
+    },
+    {
+      "key": "clap",
+      "code": "[鼓掌]",
+      "label": "鼓掌",
+      "url": "/stickers/inline/clap.png",
+      "keywords": [
+        "鼓掌",
+        "厉害"
+      ]
+    },
+    {
+      "key": "cool",
+      "code": "[酷]",
+      "label": "酷",
+      "url": "/stickers/inline/cool.png",
+      "keywords": [
+        "酷",
+        "帅"
+      ]
+    },
+    {
+      "key": "peek",
+      "code": "[偷看]",
+      "label": "偷看",
+      "url": "/stickers/inline/peek.png",
+      "keywords": [
+        "偷看",
+        "看看"
+      ]
+    },
+    {
+      "key": "think",
+      "code": "[思考]",
+      "label": "思考",
+      "url": "/stickers/inline/think.png",
+      "keywords": [
+        "思考",
+        "想想"
+      ]
+    },
+    {
+      "key": "shock",
+      "code": "[震惊]",
+      "label": "震惊",
+      "url": "/stickers/inline/shock.png",
+      "keywords": [
+        "震惊",
+        "离谱"
+      ]
+    },
+    {
+      "key": "sleep",
+      "code": "[晚安]",
+      "label": "晚安",
+      "url": "/stickers/inline/sleep.png",
+      "keywords": [
+        "晚安",
+        "睡"
+      ]
+    },
+    {
+      "key": "thanks",
+      "code": "[感谢]",
+      "label": "感谢",
+      "url": "/stickers/inline/thanks.png",
+      "keywords": [
+        "谢谢",
+        "感谢"
+      ]
+    },
+    {
+      "key": "love",
+      "code": "[爱心]",
+      "label": "爱心",
+      "url": "/stickers/inline/love.png",
+      "keywords": [
+        "爱心",
+        "喜欢"
+      ]
+    }
+  ],
+  "packs": [
+    {
+      "id": "skate-life",
+      "name": "滑板日常",
+      "icon": "/stickers/skate-life/ollie_clean.png",
+      "items": [
+        {
+          "key": "ollie_clean",
+          "label": "稳起跳",
+          "url": "/stickers/skate-life/ollie_clean.png",
+          "keywords": [
+            "ollie",
+            "起跳",
+            "稳"
+          ]
+        },
+        {
+          "key": "kickflip",
+          "label": "尖翻成了",
+          "url": "/stickers/skate-life/kickflip.png",
+          "keywords": [
+            "flip",
+            "尖翻",
+            "成了"
+          ]
+        },
+        {
+          "key": "foot_brake",
+          "label": "稳稳刹停",
+          "url": "/stickers/skate-life/foot_brake.png",
+          "keywords": [
+            "刹车",
+            "稳"
+          ]
+        },
+        {
+          "key": "cruiser",
+          "label": "走刷街去",
+          "url": "/stickers/skate-life/cruiser.png",
+          "keywords": [
+            "刷街",
+            "巡航"
+          ]
+        },
+        {
+          "key": "deck_check",
+          "label": "看我新板",
+          "url": "/stickers/skate-life/deck_check.png",
+          "keywords": [
+            "新板",
+            "板面",
+            "选板"
+          ]
+        },
+        {
+          "key": "grip_fresh",
+          "label": "刚贴砂纸",
+          "url": "/stickers/skate-life/grip_fresh.png",
+          "keywords": [
+            "砂纸",
+            "装板"
+          ]
+        },
+        {
+          "key": "bail_safe",
+          "label": "护具拉满",
+          "url": "/stickers/skate-life/bail_safe.png",
+          "keywords": [
+            "安全",
+            "护具",
+            "摔"
+          ]
+        },
+        {
+          "key": "skate_park",
+          "label": "板场集合",
+          "url": "/stickers/skate-life/skate_park.png",
+          "keywords": [
+            "板场",
+            "场地",
+            "集合"
+          ]
+        },
+        {
+          "key": "night_sesh",
+          "label": "今晚夜滑",
+          "url": "/stickers/skate-life/night_sesh.png",
+          "keywords": [
+            "夜滑",
+            "今晚"
+          ]
+        },
+        {
+          "key": "flatground",
+          "label": "平地练招",
+          "url": "/stickers/skate-life/flatground.png",
+          "keywords": [
+            "平地",
+            "练招",
+            "训练"
+          ]
+        },
+        {
+          "key": "bowl_ride",
+          "label": "碗池起飞",
+          "url": "/stickers/skate-life/bowl_ride.png",
+          "keywords": [
+            "碗池",
+            "起飞"
+          ]
+        },
+        {
+          "key": "bearings_spin",
+          "label": "轴承丝滑",
+          "url": "/stickers/skate-life/bearings_spin.png",
+          "keywords": [
+            "轴承",
+            "丝滑"
+          ]
+        },
+        {
+          "key": "trucks_tight",
+          "label": "调下桥钉",
+          "url": "/stickers/skate-life/trucks_tight.png",
+          "keywords": [
+            "桥",
+            "调桥"
+          ]
+        },
+        {
+          "key": "helmet_on",
+          "label": "戴好头盔",
+          "url": "/stickers/skate-life/helmet_on.png",
+          "keywords": [
+            "头盔",
+            "护具"
+          ]
+        },
+        {
+          "key": "meetup_go",
+          "label": "约滑走起",
+          "url": "/stickers/skate-life/meetup_go.png",
+          "keywords": [
+            "约滑",
+            "走起",
+            "出发"
+          ]
+        },
+        {
+          "key": "hype_crew",
+          "label": "板友牛哇",
+          "url": "/stickers/skate-life/hype_crew.png",
+          "keywords": [
+            "牛",
+            "厉害",
+            "板友"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "fluent-3d",
+      "name": "经典立体",
+      "icon": "/stickers/skateboard.png",
+      "items": [
+        {
+          "key": "skateboard",
+          "label": "去滑板",
+          "url": "/stickers/skateboard.png",
+          "keywords": [
+            "滑板",
+            "刷街"
+          ]
+        },
+        {
+          "key": "thumbs_up",
+          "label": "赞",
+          "url": "/stickers/thumbs_up.png",
+          "keywords": [
+            "赞",
+            "好的"
+          ]
+        },
+        {
+          "key": "face_with_tears_of_joy",
+          "label": "笑哭",
+          "url": "/stickers/face_with_tears_of_joy.png",
+          "keywords": [
+            "哈哈",
+            "笑哭"
+          ]
+        },
+        {
+          "key": "saluting_face",
+          "label": "收到",
+          "url": "/stickers/saluting_face.png",
+          "keywords": [
+            "收到",
+            "ok"
+          ]
+        },
+        {
+          "key": "clapping_hands",
+          "label": "鼓掌",
+          "url": "/stickers/clapping_hands.png",
+          "keywords": [
+            "鼓掌",
+            "厉害"
+          ]
+        },
+        {
+          "key": "fire",
+          "label": "火热",
+          "url": "/stickers/fire.png",
+          "keywords": [
+            "火",
+            "炸"
+          ]
+        },
+        {
+          "key": "smiling_face_with_sunglasses",
+          "label": "酷",
+          "url": "/stickers/smiling_face_with_sunglasses.png",
+          "keywords": [
+            "酷",
+            "帅"
+          ]
+        },
+        {
+          "key": "heart_hands",
+          "label": "比心",
+          "url": "/stickers/heart_hands.png",
+          "keywords": [
+            "比心",
+            "感谢"
+          ]
+        },
+        {
+          "key": "pleading_face",
+          "label": "拜托",
+          "url": "/stickers/pleading_face.png",
+          "keywords": [
+            "拜托",
+            "求"
+          ]
+        },
+        {
+          "key": "melting_face",
+          "label": "融化",
+          "url": "/stickers/melting_face.png",
+          "keywords": [
+            "累",
+            "融化"
+          ]
+        },
+        {
+          "key": "thinking_face",
+          "label": "思考",
+          "url": "/stickers/thinking_face.png",
+          "keywords": [
+            "思考",
+            "想想"
+          ]
+        },
+        {
+          "key": "loudly_crying_face",
+          "label": "大哭",
+          "url": "/stickers/loudly_crying_face.png",
+          "keywords": [
+            "哭",
+            "难过"
+          ]
+        },
+        {
+          "key": "face_screaming_in_fear",
+          "label": "震惊",
+          "url": "/stickers/face_screaming_in_fear.png",
+          "keywords": [
+            "震惊",
+            "离谱"
+          ]
+        },
+        {
+          "key": "face_with_peeking_eye",
+          "label": "偷看",
+          "url": "/stickers/face_with_peeking_eye.png",
+          "keywords": [
+            "偷看",
+            "围观"
+          ]
+        },
+        {
+          "key": "flexed_biceps",
+          "label": "加油",
+          "url": "/stickers/flexed_biceps.png",
+          "keywords": [
+            "加油",
+            "冲"
+          ]
+        },
+        {
+          "key": "hundred_points",
+          "label": "满分",
+          "url": "/stickers/hundred_points.png",
+          "keywords": [
+            "满分",
+            "稳"
+          ]
+        },
+        {
+          "key": "party_popper",
+          "label": "庆祝",
+          "url": "/stickers/party_popper.png",
+          "keywords": [
+            "庆祝",
+            "成了"
+          ]
+        },
+        {
+          "key": "sleeping_face",
+          "label": "晚安",
+          "url": "/stickers/sleeping_face.png",
+          "keywords": [
+            "晚安",
+            "困"
+          ]
+        },
+        {
+          "key": "folded_hands",
+          "label": "感谢",
+          "url": "/stickers/folded_hands.png",
+          "keywords": [
+            "谢谢",
+            "感谢"
+          ]
+        },
+        {
+          "key": "red_heart",
+          "label": "爱心",
+          "url": "/stickers/red_heart.png",
+          "keywords": [
+            "爱心",
+            "喜欢"
+          ]
+        },
+        {
+          "key": "sparkle_win",
+          "label": "稳赢",
+          "url": "/stickers/fluent-3d/sparkle_win.png",
+          "keywords": [
+            "稳",
+            "赢"
+          ]
+        },
+        {
+          "key": "chill_vibe",
+          "label": "松弛感",
+          "url": "/stickers/fluent-3d/chill_vibe.png",
+          "keywords": [
+            "松弛",
+            "舒服"
+          ]
+        },
+        {
+          "key": "cheer_up",
+          "label": "冲鸭",
+          "url": "/stickers/fluent-3d/cheer_up.png",
+          "keywords": [
+            "冲",
+            "加油"
+          ]
+        },
+        {
+          "key": "love_it",
+          "label": "超爱",
+          "url": "/stickers/fluent-3d/love_it.png",
+          "keywords": [
+            "爱",
+            "喜欢"
+          ]
+        },
+        {
+          "key": "oops_sweat",
+          "label": "汗颜",
+          "url": "/stickers/fluent-3d/oops_sweat.png",
+          "keywords": [
+            "汗",
+            "尴尬"
+          ]
+        },
+        {
+          "key": "wink_ok",
+          "label": "没问题",
+          "url": "/stickers/fluent-3d/wink_ok.png",
+          "keywords": [
+            "没问题",
+            "ok"
+          ]
+        },
+        {
+          "key": "mind_blown",
+          "label": "炸裂",
+          "url": "/stickers/fluent-3d/mind_blown.png",
+          "keywords": [
+            "炸裂",
+            "牛"
+          ]
+        },
+        {
+          "key": "zen_rest",
+          "label": "摸鱼中",
+          "url": "/stickers/fluent-3d/zen_rest.png",
+          "keywords": [
+            "摸鱼",
+            "休息"
+          ]
+        },
+        {
+          "key": "fire_focus",
+          "label": "认真脸",
+          "url": "/stickers/fluent-3d/fire_focus.png",
+          "keywords": [
+            "认真",
+            "专注"
+          ]
+        },
+        {
+          "key": "high_five",
+          "label": "击掌",
+          "url": "/stickers/fluent-3d/high_five.png",
+          "keywords": [
+            "击掌",
+            "棒"
+          ]
+        },
+        {
+          "key": "big_smile",
+          "label": "开心",
+          "url": "/stickers/fluent-3d/big_smile.png",
+          "keywords": [
+            "开心",
+            "哈哈"
+          ]
+        },
+        {
+          "key": "star_eyes",
+          "label": "太强了",
+          "url": "/stickers/fluent-3d/star_eyes.png",
+          "keywords": [
+            "强",
+            "大神"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "skate-pets",
+      "name": "萌宠滑手",
+      "icon": "/stickers/skate-pets/shiba_go.png",
+      "items": [
+        {
+          "key": "shiba_go",
+          "label": "柴犬出发",
+          "url": "/stickers/skate-pets/shiba_go.png",
+          "keywords": [
+            "出发",
+            "约滑"
+          ]
+        },
+        {
+          "key": "cat_cool",
+          "label": "酷猫滑手",
+          "url": "/stickers/skate-pets/cat_cool.png",
+          "keywords": [
+            "酷",
+            "猫"
+          ]
+        },
+        {
+          "key": "bear_ok",
+          "label": "小熊收到",
+          "url": "/stickers/skate-pets/bear_ok.png",
+          "keywords": [
+            "收到",
+            "ok"
+          ]
+        },
+        {
+          "key": "bunny_jump",
+          "label": "兔兔起跳",
+          "url": "/stickers/skate-pets/bunny_jump.png",
+          "keywords": [
+            "起跳",
+            "ollie"
+          ]
+        },
+        {
+          "key": "shiba_clap",
+          "label": "柴柴鼓掌",
+          "url": "/stickers/skate-pets/shiba_clap.png",
+          "keywords": [
+            "鼓掌",
+            "棒"
+          ]
+        },
+        {
+          "key": "cat_sleep",
+          "label": "猫猫晚安",
+          "url": "/stickers/skate-pets/cat_sleep.png",
+          "keywords": [
+            "晚安",
+            "困"
+          ]
+        },
+        {
+          "key": "bear_hype",
+          "label": "熊熊加油",
+          "url": "/stickers/skate-pets/bear_hype.png",
+          "keywords": [
+            "加油",
+            "冲"
+          ]
+        },
+        {
+          "key": "bunny_thanks",
+          "label": "兔兔谢谢",
+          "url": "/stickers/skate-pets/bunny_thanks.png",
+          "keywords": [
+            "谢谢",
+            "感谢"
+          ]
+        },
+        {
+          "key": "shiba_wait",
+          "label": "等你刷街",
+          "url": "/stickers/skate-pets/shiba_wait.png",
+          "keywords": [
+            "等你",
+            "刷街"
+          ]
+        },
+        {
+          "key": "cat_peek",
+          "label": "暗中观察",
+          "url": "/stickers/skate-pets/cat_peek.png",
+          "keywords": [
+            "围观",
+            "看看"
+          ]
+        },
+        {
+          "key": "bear_safe",
+          "label": "注意安全",
+          "url": "/stickers/skate-pets/bear_safe.png",
+          "keywords": [
+            "安全",
+            "护具"
+          ]
+        },
+        {
+          "key": "bunny_win",
+          "label": "稳得一批",
+          "url": "/stickers/skate-pets/bunny_win.png",
+          "keywords": [
+            "稳",
+            "成了"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "social-hype",
+      "name": "约滑互动",
+      "icon": "/stickers/social-hype/lets_cruise.png",
+      "items": [
+        {
+          "key": "lets_cruise",
+          "label": "来刷街",
+          "url": "/stickers/social-hype/lets_cruise.png",
+          "keywords": [
+            "刷街",
+            "走起"
+          ]
+        },
+        {
+          "key": "swap_board",
+          "label": "等我换板",
+          "url": "/stickers/social-hype/swap_board.png",
+          "keywords": [
+            "换板",
+            "等我"
+          ]
+        },
+        {
+          "key": "so_clean",
+          "label": "稳得一批",
+          "url": "/stickers/social-hype/so_clean.png",
+          "keywords": [
+            "稳",
+            "牛"
+          ]
+        },
+        {
+          "key": "carry_me",
+          "label": "求带飞",
+          "url": "/stickers/social-hype/carry_me.png",
+          "keywords": [
+            "带飞",
+            "大佬"
+          ]
+        },
+        {
+          "key": "see_tonight",
+          "label": "今晚见",
+          "url": "/stickers/social-hype/see_tonight.png",
+          "keywords": [
+            "今晚",
+            "见"
+          ]
+        },
+        {
+          "key": "stay_safe",
+          "label": "安全第一",
+          "url": "/stickers/social-hype/stay_safe.png",
+          "keywords": [
+            "安全",
+            "护具"
+          ]
+        },
+        {
+          "key": "so_sick",
+          "label": "太炸了",
+          "url": "/stickers/social-hype/so_sick.png",
+          "keywords": [
+            "炸",
+            "太强"
+          ]
+        },
+        {
+          "key": "one_more",
+          "label": "再来一把",
+          "url": "/stickers/social-hype/one_more.png",
+          "keywords": [
+            "再来",
+            "练"
+          ]
+        },
+        {
+          "key": "cheers_bro",
+          "label": "干杯板友",
+          "url": "/stickers/social-hype/cheers_bro.png",
+          "keywords": [
+            "干杯",
+            "庆祝"
+          ]
+        },
+        {
+          "key": "on_my_way",
+          "label": "已在路上",
+          "url": "/stickers/social-hype/on_my_way.png",
+          "keywords": [
+            "路上",
+            "马上"
+          ]
+        },
+        {
+          "key": "got_it",
+          "label": "安排上了",
+          "url": "/stickers/social-hype/got_it.png",
+          "keywords": [
+            "安排",
+            "收到"
+          ]
+        },
+        {
+          "key": "awesome",
+          "label": "牛哇牛哇",
+          "url": "/stickers/social-hype/awesome.png",
+          "keywords": [
+            "牛",
+            "厉害"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "daily-mood",
+      "name": "日常情绪",
+      "icon": "/stickers/daily-mood/good_morning.png",
+      "items": [
+        {
+          "key": "good_morning",
+          "label": "早安",
+          "url": "/stickers/daily-mood/good_morning.png",
+          "keywords": [
+            "早安",
+            "早上好"
+          ]
+        },
+        {
+          "key": "good_night",
+          "label": "晚安",
+          "url": "/stickers/daily-mood/good_night.png",
+          "keywords": [
+            "晚安",
+            "睡了"
+          ]
+        },
+        {
+          "key": "thank_you",
+          "label": "谢谢啦",
+          "url": "/stickers/daily-mood/thank_you.png",
+          "keywords": [
+            "谢谢",
+            "感谢"
+          ]
+        },
+        {
+          "key": "no_problem",
+          "label": "包在我身上",
+          "url": "/stickers/daily-mood/no_problem.png",
+          "keywords": [
+            "包在我身上",
+            "没问题"
+          ]
+        },
+        {
+          "key": "hahaha",
+          "label": "哈哈哈哈",
+          "url": "/stickers/daily-mood/hahaha.png",
+          "keywords": [
+            "哈哈",
+            "笑死"
+          ]
+        },
+        {
+          "key": "speechless",
+          "label": "无语子",
+          "url": "/stickers/daily-mood/speechless.png",
+          "keywords": [
+            "无语",
+            "汗"
+          ]
+        },
+        {
+          "key": "shocked",
+          "label": "真的假的",
+          "url": "/stickers/daily-mood/shocked.png",
+          "keywords": [
+            "真的假的",
+            "震惊"
+          ]
+        },
+        {
+          "key": "touched",
+          "label": "感动住了",
+          "url": "/stickers/daily-mood/touched.png",
+          "keywords": [
+            "感动",
+            "暖"
+          ]
+        },
+        {
+          "key": "fired_up",
+          "label": "斗志满满",
+          "url": "/stickers/daily-mood/fired_up.png",
+          "keywords": [
+            "加油",
+            "斗志"
+          ]
+        },
+        {
+          "key": "need_break",
+          "label": "歇会儿",
+          "url": "/stickers/daily-mood/need_break.png",
+          "keywords": [
+            "歇",
+            "累"
+          ]
+        },
+        {
+          "key": "wait_me",
+          "label": "等我一下",
+          "url": "/stickers/daily-mood/wait_me.png",
+          "keywords": [
+            "等我",
+            "马上"
+          ]
+        },
+        {
+          "key": "lets_go",
+          "label": "冲就完事",
+          "url": "/stickers/daily-mood/lets_go.png",
+          "keywords": [
+            "冲",
+            "出发"
+          ]
+        }
+      ]
+    }
+  ]
+}

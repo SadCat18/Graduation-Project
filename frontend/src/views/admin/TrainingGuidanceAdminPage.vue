@@ -10,7 +10,8 @@ import '../../training/training.css'
 const work = useTrainingWork(root)
 const list = ref(null), selected = ref(null), editor = ref(''), parsed = ref(null), syntaxError = ref(''), reason = ref(''), targetStatus = ref('PUBLISHED'), safetyCorrection = ref(false), confirmed = ref(false), editing = ref(false)
 const dirty = computed(() => selected.value && editor.value.trim() !== JSON.stringify(selected.value,null,2).trim())
-const locked = computed(() => !work.ready.value || work.writing.value || !!work.pending.value)
+const readLocked = computed(() => !work.ready.value || work.writing.value)
+const locked = computed(() => readLocked.value || !!work.pending.value)
 watch(editor, () => { parsed.value = null; syntaxError.value = ''; confirmed.value = false })
 watch([targetStatus,reason,safetyCorrection], () => { confirmed.value = false })
 watch(work.ready, ready => { if (!ready) { list.value = null; selected.value = null; editor.value = ''; parsed.value = null; editing.value = false } })
@@ -22,7 +23,7 @@ async function load(page = 1) {
   work.read('list', () => trainingApi.get(`${root}/templates`, { page, size:10 }), data => { list.value = data })
 }
 async function open(item, latest = false) {
-  if (locked.value) return
+  if (readLocked.value) return
   work.invalidate(); selected.value = null; parsed.value = null; editing.value = false
   await work.read('document', () => trainingApi.get(`${root}/templates/${pathKey(item.id)}`, latest ? undefined : { version:item.version }), setDocument)
 }

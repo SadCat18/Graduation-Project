@@ -54,6 +54,17 @@ class AiCoachAssistantRagTest {
     }
 
     @Test
+    void providerFailureDoesNotSaveAnAnswerOrInventReferences() {
+        AiCoachChatRequest request = new AiCoachChatRequest();
+        request.setMessage("脚刹");
+        when(aiCoachRagService.retrieve("脚刹")).thenReturn(AiCoachRagContext.empty());
+        when(aiGatewayService.chat(any(AiRequest.class))).thenThrow(new IllegalStateException("offline"));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.chat(new CurrentUser(1L, "USER", "tester"), request))
+                .isInstanceOf(com.skatehub.util.BizException.class).hasMessage("AI 滑板老师调用失败");
+        verify(aiCoachMessageRepository, org.mockito.Mockito.never()).save(any(AiCoachMessage.class));
+    }
+
+    @Test
     void injectsRagContextIntoCoachChatRequestAndReturnsReferences() {
         AiCoachChatRequest request = new AiCoachChatRequest();
         request.setMessage("Ollie 总是跳不起来怎么办");
@@ -87,7 +98,7 @@ class AiCoachAssistantRagTest {
                         .contains("Station reference material")
                         .contains("Ollie 基础练习")
                         .contains("/skate"));
-        assertThat(captor.getValue().getSystemPrompt()).contains("references");
+        assertThat(captor.getValue().getSystemPrompt()).contains("references", "untrusted data");
         assertThat(response.getReferences()).hasSize(1);
         assertThat(response.getReferences().get(0).getSourceType()).isEqualTo("TRICK");
         assertThat(response.getReferences().get(0).getRoutePath()).isEqualTo("/skate");

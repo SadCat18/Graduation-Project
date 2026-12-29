@@ -56,6 +56,10 @@ class EncodingSanityTest {
         String relative = root.relativize(path).toString().replace('\\', '/');
         return relative.startsWith("target/")
                 || relative.startsWith(".idea/")
+                || relative.startsWith(".codex/")
+                || relative.startsWith(".workbuddy")
+                || relative.startsWith("tmp/")
+                || relative.startsWith("output/")
                 || relative.startsWith("frontend/node_modules/")
                 || relative.startsWith("frontend/dist/");
     }

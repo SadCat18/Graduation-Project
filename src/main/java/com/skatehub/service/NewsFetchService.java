@@ -20,8 +20,11 @@ import org.w3c.dom.NodeList;
 import org.xml.sax.InputSource;
 
 import javax.xml.parsers.DocumentBuilderFactory;
+import java.io.InputStream;
 import java.io.StringReader;
+import java.net.InetAddress;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -313,22 +316,70 @@ public class NewsFetchService {
         return Math.max(1, newsSyncProperties.getLookbackDays());
     }
 
-    private String fetchBody(String url) throws Exception {
-        HttpClient client = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(12))
-                .followRedirects(HttpClient.Redirect.NORMAL)
-                .build();
-        HttpRequest request = HttpRequest.newBuilder()
-                .uri(URI.create(url))
-                .header("User-Agent", "skateboard-exchange-news-sync")
-                .timeout(Duration.ofSeconds(35))
-                .GET()
-                .build();
-        HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
-        if (response.statusCode() < 200 || response.statusCode() >= 300) {
-            throw new BizException("资讯源请求失败: HTTP " + response.statusCode());
+    private static final int MAX_FETCH_BYTES = 2 * 1024 * 1024;
+    private static final int MAX_REDIRECT_HOPS = 3;
+    private static final HttpClient SHARED_FETCH_CLIENT = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(12))
+            .followRedirects(HttpClient.Redirect.NEVER)
+            .build();
+
+    private void assertSafeExternalUri(URI uri) throws Exception {
+        if (uri == null || uri.getHost() == null) {
+            throw new BizException("资讯源地址不合法");
         }
-        return response.body();
+        String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
+        if (!"http".equals(scheme) && !"https".equals(scheme)) {
+            throw new BizException("资讯源协议仅支持 http/https");
+        }
+        InetAddress[] addrs = InetAddress.getAllByName(uri.getHost());
+        if (addrs.length == 0) {
+            throw new BizException("资讯源域名无法解析");
+        }
+        for (InetAddress addr : addrs) {
+            byte[] raw = addr.getAddress();
+            boolean ula = raw.length == 16 && (raw[0] & 0xFE) == 0xFC;
+            boolean cgnat = raw.length == 4 && (raw[0] & 0xFF) == 100 && ((raw[1] & 0xFF) >= 64 && (raw[1] & 0xFF) <= 127);
+            if (addr.isAnyLocalAddress() || addr.isLoopbackAddress() || addr.isLinkLocalAddress()
+                    || addr.isSiteLocalAddress() || addr.isMulticastAddress() || ula || cgnat) {
+                throw new BizException("禁止请求内网或本机地址");
+            }
+        }
+    }
+
+    private String fetchBody(String url) throws Exception {
+        URI current = URI.create(url);
+        for (int hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
+            assertSafeExternalUri(current);
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(current)
+                    .header("User-Agent", "skateboard-exchange-news-sync")
+                    .timeout(Duration.ofSeconds(35))
+                    .GET()
+                    .build();
+            HttpResponse<InputStream> response = SHARED_FETCH_CLIENT.send(request, HttpResponse.BodyHandlers.ofInputStream());
+            int status = response.statusCode();
+            if (status >= 300 && status < 400) {
+                try (InputStream ignored = response.body()) { /* drain/close */ }
+                String loc = response.headers().firstValue("Location").orElse(null);
+                if (loc == null || loc.isBlank() || hop == MAX_REDIRECT_HOPS) {
+                    throw new BizException("资讯源重定向超限或无效");
+                }
+                current = current.resolve(loc.trim());
+                continue;
+            }
+            byte[] data;
+            try (InputStream body = response.body()) {
+                data = body.readNBytes(MAX_FETCH_BYTES + 1);
+            }
+            if (status < 200 || status >= 300) {
+                throw new BizException("资讯源请求失败: HTTP " + status);
+            }
+            if (data.length > MAX_FETCH_BYTES) {
+                throw new BizException("资讯源响应体超过 2MB 上限");
+            }
+            return new String(data, StandardCharsets.UTF_8);
+        }
+        throw new BizException("资讯源重定向失败");
     }
 
     private boolean looksLikeXml(String payload) {

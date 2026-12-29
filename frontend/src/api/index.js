@@ -5,12 +5,12 @@ const AI_REQUEST_TIMEOUT = 60000
 
 async function privateBlob(path, { contentType, size }, kind, signal) {
   const type = kind === 'voice' ? 'audio/wav'
-    : kind === 'image' || kind === 'video' || kind === 'thumbnail' ? contentType : 'application/octet-stream'
+    : kind === 'image' || kind === 'sticker' || kind === 'video' || kind === 'thumbnail' ? contentType : 'application/octet-stream'
   if (kind === 'video' && !['video/mp4', 'video/quicktime', 'video/webm'].includes(type)) {
     throw new Error('视频格式不支持')
   }
   const token = getToken()
-  if (!token || (kind === 'image' && !['image/jpeg', 'image/png'].includes(type))) {
+  if (!token || ((kind === 'image' || kind === 'sticker') && !['image/jpeg', 'image/png', 'image/gif', 'image/webp'].includes(type))) {
     throw new Error('无法获取附件')
   }
   const response = await fetch(path, {
@@ -150,6 +150,7 @@ export const api = {
   searchPrivateHistory: (conversationId, data) => http.post(`/api/messages/conversations/${conversationId}/history/search`, data),
   privateHistoryContext: (conversationId, messageId) => http.get(`/api/messages/conversations/${conversationId}/history/${messageId}`),
   privateConversationSpark: (conversationId) => http.get(`/api/messages/conversations/${conversationId}/spark`),
+  privateConversationSparkDetail: (conversationId) => http.get(`/api/messages/conversations/${conversationId}/spark/detail`),
   sendPrivateMessage: (conversationId, data) => http.post(`/api/messages/conversations/${conversationId}/send`, data),
   sendPrivateAttachment(conversationId, file, replyToMessageId, thumbnail, upload) {
     const body = new FormData()
@@ -166,6 +167,17 @@ export const api = {
     return privateBlob(`/api/messages/conversations/${conversationId}/messages/${messageId}/attachment`,
       attachment, messageType, signal)
   },
+  forwardItemAttachment(conversationId, messageId, itemIndex, item, signal) {
+    const kind = item?.type === 'image' || item?.type === 'sticker' ? 'image'
+      : item?.type === 'video' ? 'video'
+        : item?.type === 'voice' ? 'voice' : 'file'
+    return privateBlob(
+      `/api/messages/conversations/${conversationId}/messages/${messageId}/forward-items/${itemIndex}/attachment`,
+      { contentType: item?.attachmentType, size: item?.attachmentSize },
+      kind,
+      signal
+    )
+  },
   privateStickers: () => http.get('/api/messages/stickers'),
   stickerImage: (item, signal) => privateBlob(`/api/messages/stickers/${item.stickerId}/image`, item, 'image', signal),
   addSticker(file) {
@@ -173,10 +185,41 @@ export const api = {
     body.append('file', file)
     return http.post('/api/messages/stickers', body, { timeout: 120000 })
   },
+  updateSticker: (id, data) => http.patch(`/api/messages/stickers/${id}`, data),
   saveMessageSticker: (id, messageId) => http.post(`/api/messages/conversations/${id}/messages/${messageId}/sticker`),
   removeSticker: id => http.delete(`/api/messages/stickers/${id}`),
   readPrivateConversation: (conversationId, data) => http.post(`/api/messages/conversations/${conversationId}/read`, data),
+  readAllPrivateConversations: () => http.post('/api/messages/conversations/read-all'),
   privateUnreadCount: () => http.get('/api/messages/unread-count'),
+  privateTyping: (conversationId) => http.post(`/api/messages/conversations/${conversationId}/typing`),
+  privateContacts: (keyword = '') => http.get('/api/messages/contacts', { params: { keyword } }),
+  updateConversationPref: (conversationId, data) => http.patch(`/api/messages/conversations/${conversationId}/pref`, data),
+  privateProfileCard: (conversationId) => http.get(`/api/messages/conversations/${conversationId}/profile-card`),
+  privateNudge: (conversationId) => http.post(`/api/messages/conversations/${conversationId}/nudge`),
+  toggleMessageReaction: (conversationId, messageId, emoji) =>
+    http.put(`/api/messages/conversations/${conversationId}/messages/${messageId}/reaction`, { emoji }),
+  privateCardAction: (conversationId, messageId, action) =>
+    http.post(`/api/messages/conversations/${conversationId}/messages/${messageId}/card-action`, { action }),
+  searchPrivateMessages: (conversationId, params) =>
+    http.get(`/api/messages/conversations/${conversationId}/search`, { params }),
+  privateMessageContext: (conversationId, messageId) =>
+    http.get(`/api/messages/conversations/${conversationId}/messages/${messageId}/context`),
+  starPrivateMessage: (conversationId, messageId) =>
+    http.post(`/api/messages/conversations/${conversationId}/messages/${messageId}/star`),
+  unstarPrivateMessage: (conversationId, messageId) =>
+    http.delete(`/api/messages/conversations/${conversationId}/messages/${messageId}/star`),
+  privateStars: () => http.get('/api/messages/stars'),
+  privateQuickReplies: () => http.get('/api/messages/quick-replies'),
+  addQuickReply: (data) => http.post('/api/messages/quick-replies', data),
+  removeQuickReply: (id) => http.delete(`/api/messages/quick-replies/${id}`),
+  privateSettings: () => http.get('/api/messages/settings'),
+  updatePrivateSettings: (data) => http.put('/api/messages/settings', data),
+  blockPrivateUser: (userId) => http.post(`/api/messages/blocks/${userId}`),
+  unblockPrivateUser: (userId) => http.delete(`/api/messages/blocks/${userId}`),
+  privateBlocks: () => http.get('/api/messages/blocks'),
+  reportPrivateMessage: (conversationId, messageId, data) =>
+    http.post(`/api/messages/conversations/${conversationId}/messages/${messageId}/report`, data),
+  boardPlans: () => http.get('/api/skate/board-assistant/plans'),
   followUser: (userId) => http.post(`/api/users/${userId}/follow`),
   unfollowUser: (userId) => http.delete(`/api/users/${userId}/follow`),
   followers: (userId) => http.get(`/api/users/${userId}/followers`),

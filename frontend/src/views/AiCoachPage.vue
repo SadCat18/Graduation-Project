@@ -342,11 +342,15 @@ async function deleteSession(sessionId) {
   }
 }
 
-async function scrollToAnswer() {
+async function scrollToAnswer(restoreFocus = false) {
   await nextTick()
   if (!chatBodyRef.value || !latestAnswer.value) return
   const node = chatBodyRef.value.querySelector('[data-latest-answer="true"]')
-  if (node) chatBodyRef.value.scrollTop += node.getBoundingClientRect().top - chatBodyRef.value.getBoundingClientRect().top - 12
+  if (!node) return
+  if (restoreFocus && (document.activeElement === document.body || document.activeElement === node.closest('.coach-studio')?.querySelector('h1'))) {
+    node.focus({ preventScroll:true })
+  }
+  chatBodyRef.value.scrollTop += node.getBoundingClientRect().top - chatBodyRef.value.getBoundingClientRect().top - 12
 }
 async function scrollToBottom() {
   await nextTick()
@@ -366,10 +370,13 @@ async function loadSessions(keepCurrent = true, background = false) {
 
     if (activeSession.value) currentTitle.value = activeSession.value.title || currentTitle.value
     if (!keepCurrent) return
-    if (!activeSessionId.value && sessions.value.length) {
+    if (!activeSessionId.value) {
       const preferred = sessions.value.find(item => String(item.sessionId) === route.query.session)
-      if (preferred) await openSession(preferred.sessionId)
-      else if (!inputValue.value.trim() && !lessonId.value && !incomingQuestion()) await openSession(sessions.value[0].sessionId)
+      if (preferred) await openSession(preferred.sessionId, true)
+      else if (route.query.session) {
+        historyMessageError.value = true
+        messagesError.value = '这段历史会话已不可用。'
+      } else if (sessions.value.length && !inputValue.value.trim() && !lessonId.value && !incomingQuestion()) await openSession(sessions.value[0].sessionId)
     }
   } catch (error) {
     if (disposed || request !== sessionRequest) return
@@ -390,7 +397,7 @@ async function checkHistory() {
   await loadSessions(false)
 }
 
-async function openSession(sessionId) {
+async function openSession(sessionId, restoreFocus = false) {
   if (sending.value || !sessionId || (sessionId === activeSessionId.value && !messagesError.value)) return
   const request = ++messageRequest
   relatedRequest++; latestAnswer.value = null
@@ -434,7 +441,7 @@ async function openSession(sessionId) {
   } finally {
     if (request === messageRequest) {
       messagesLoading.value = false
-      if (latestAnswer.value) await scrollToAnswer()
+      if (latestAnswer.value) await scrollToAnswer(restoreFocus)
     }
   }
 }
@@ -444,8 +451,6 @@ async function sendMessage(text = inputValue.value) {
   if (!canSendText(content)) return
 
   const before = activeSessionId.value, request = ++messageRequest
-  const previousRelated = relatedContent.value
-  const previousAnswer = latestAnswer.value
   relatedRequest++; latestAnswer.value = null
   const userMessage = createMessage('user',content)
   messages.value.push(userMessage)
@@ -486,8 +491,6 @@ async function sendMessage(text = inputValue.value) {
   } catch {
     if (disposed || request !== messageRequest) return
     messages.value = messages.value.filter(item => item.id !== userMessage.id)
-    relatedContent.value = previousRelated
-    latestAnswer.value = previousAnswer
     messagesError.value = '暂时没收到回复，问题已保留。先看看历史会话，避免重复发送。'
   } finally {
     if (!disposed && request === messageRequest) {
@@ -520,7 +523,7 @@ function chooseQuestion(question) {
 
 function startNewConversation() {
   if (sending.value || messagesLoading.value) return
-  if (activeSessionId.value) resetConversation()
+  if (activeSessionId.value || historyMessageError.value) resetConversation()
   mobilePanel.value = 'chat'
   focusComposer()
 }
@@ -548,7 +551,15 @@ function openVideo(video) {
   })
 }
 function resourceLabel(reference) { return referenceLabels[reference.sourceType] || '站内资料' }
-function validReference(reference) { return typeof reference.routePath === 'string' && /^\/(?:skate(?:\?|$)|videos\/\d+(?:\?|$)|community\/post\/\d+(?:\?|$)|activities\/\d+(?:\?|$))/.test(reference.routePath) }
+function validReference(reference) {
+  if (reference.sourceType === 'FAQ') return false
+  if (reference.sourceType === 'VIDEO') return reference.routePath === '/videos/' + reference.sourceId && /^[1-9]\d*$/.test(reference.sourceId)
+  return typeof reference.routePath === 'string' && /^\/(?:skate(?:\?|$)|videos\/\d+(?:\?|$)|community\/post\/\d+(?:\?|$)|activities\/\d+(?:\?|$))/.test(reference.routePath)
+}
+
+function showSources(item) {
+  return item.role === 'assistant' && !(messagesError.value && item === messages.value.at(-1))
+}
 
 function primaryPractice(references = []) {
   const available = references.filter(validReference)
@@ -560,8 +571,14 @@ function extraReferences(references = []) {
   return references.filter(reference => reference !== main)
 }
 
-function openReference(reference) {
+async function openReference(reference) {
   if (!validReference(reference)) return
+  // Keep the originating conversation on the Back entry, even if the list reorders.
+  const session = activeSessionId.value
+  if (session && session !== route.query.session) {
+    await router.replace({ query: { session, ...(lessonId.value ? { lesson: lessonId.value } : {}) } })
+    if (disposed || session !== activeSessionId.value) return
+  }
   if (reference.sourceType === 'VIDEO' && reference.sourceId) return openVideo({videoId:reference.sourceId})
   router.push(reference.routePath)
 }
@@ -702,6 +719,7 @@ onBeforeUnmount(() => {
                 v-for="item in visibleMessages"
                 :key="item.id"
                 :data-latest-answer="item.id === latestAnswer"
+                :tabindex="item.id === latestAnswer ? -1 : undefined"
                 :class="['message-row', `message-${item.role}`]"
               >
                 <div class="avatar-chip" aria-hidden="true">
@@ -723,11 +741,11 @@ onBeforeUnmount(() => {
                       <span>{{ block.text }}</span>
                     </p>
                   </div>
-                  <button v-if="item.role === 'assistant' && primaryPractice(item.references)" type="button"
+                  <button v-if="showSources(item) && primaryPractice(item.references)" type="button"
                     class="coach-practice" @click="openReference(primaryPractice(item.references))">
                     去练习：{{ primaryPractice(item.references).title }}
                   </button>
-                  <details v-if="item.role === 'assistant' && extraReferences(item.references).length" class="coach-references">
+                  <details v-if="showSources(item) && extraReferences(item.references).length" class="coach-references">
                     <summary class="coach-references-title">查看参考资料（{{ extraReferences(item.references).length }}）</summary>
                     <div class="coach-reference-list">
                       <component

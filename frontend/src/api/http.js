@@ -49,7 +49,9 @@ http.interceptors.response.use(
     const responseBody = error?.response?.data
     const message = getResponseMessage(responseBody) || error?.message || '请求失败'
     if (status === 401) expireRequestSession(error.config || error.response?.config)
-    return Promise.reject(new Error(message))
+    const err = new Error(message)
+    if (status != null) err.status = status
+    return Promise.reject(err)
   }
 )
 

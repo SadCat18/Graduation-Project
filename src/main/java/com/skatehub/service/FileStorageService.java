@@ -149,7 +149,9 @@ public class FileStorageService {
     }
 
     private byte[] readHeader(MultipartFile file, int maxLength) throws IOException {
-        return file.getInputStream().readNBytes(maxLength);
+        try (java.io.InputStream in = file.getInputStream()) {
+            return in.readNBytes(maxLength);
+        }
     }
 
     private boolean startsWith(byte[] bytes, int... expected) {

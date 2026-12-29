@@ -140,7 +140,7 @@ it('prioritizes one precise training task and folds supporting references and pr
     references:[
       {sourceType:'VIDEO', sourceId:4, title:'脚刹文字课', routePath:'/videos/4'},
       {sourceType:'TRICK', sourceId:21, title:'Foot Brake', routePath:'/skate?tab=tricks&trickId=21'},
-      {sourceType:'TASK', sourceId:22, title:'低速脚刹', routePath:'/skate?tab=training&planId=7&taskId=22'}
+      {sourceType:'TRAINING_TASK', sourceId:22, title:'低速脚刹', routePath:'/skate?tab=training&planId=7&taskId=22'}
     ],
     suggestions:['如何检查站姿？']
   })
@@ -151,4 +151,51 @@ it('prioritizes one precise training task and folds supporting references and pr
   expect(view.get('details.coach-references').element.open).toBe(false)
   expect(view.get('details.suggestion-wrap').element.open).toBe(false)
   expect(view.findAll('.coach-reference-card')).toHaveLength(2)
+})
+
+it('does not reuse the previous references or related links when a follow-up fails', async () => {
+  const references = [
+    { sourceType:'TRICK', sourceId:1, title:'旧动作', routePath:'/skate?tab=tricks&trickId=1' },
+    { sourceType:'VIDEO', sourceId:2, title:'旧课程', routePath:'/videos/2' }
+  ]
+  api.aiCoachChat.mockResolvedValueOnce({sessionId:'A', reply:'第一次回答', references})
+    .mockRejectedValueOnce(new Error('unavailable'))
+  const input = await start()
+  await send(question)
+  expect(view.find('.coach-practice').exists()).toBe(true)
+  await send('这次没有回复')
+  expect(input.element.value).toBe('这次没有回复')
+  expect(view.text()).toContain('第一次回答')
+  expect(view.find('[data-latest-answer="true"],.coach-practice,.coach-references,.related-card').exists()).toBe(false)
+})
+
+it('ignores late session messages and clears failed history before retry', async () => {
+  const late = deferred()
+  api.aiCoachSessions.mockResolvedValueOnce([{sessionId:'A'},{sessionId:'B'}])
+  api.aiCoachSessionMessages.mockReturnValueOnce(late.promise)
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce({messages:[{role:'USER',content:'当前问题'},{role:'ASSISTANT',content:'当前回答'}]})
+  sessionStorage.setItem(newDraft, '保留草稿，先打开会话列表')
+  await start()
+  await view.findAll('.session-item-main')[0].trigger('click')
+  await view.findAll('.session-item-main')[1].trigger('click')
+  await flushPromises()
+  expect(view.get('[role="alert"]').text()).toContain('历史消息加载失败')
+  await view.get('.chat-body button').trigger('click')
+  await flushPromises()
+  late.resolve({messages:[{role:'ASSISTANT',content:'旧回答',references:[{sourceType:'VIDEO',sourceId:2,title:'旧课程',routePath:'/videos/2'}]}]})
+  await flushPromises()
+  expect(view.text()).toContain('当前回答')
+  expect(view.text()).not.toContain('旧回答')
+  expect(view.find('.coach-references').exists()).toBe(false)
+})
+
+it('keeps a stale video reference inert when its saved path disagrees with the source', async () => {
+  api.aiCoachChat.mockResolvedValueOnce({ sessionId:'A', reply:'查看资料。', references:[
+    { sourceType:'VIDEO', sourceId:2, title:'已失效课程', routePath:'/videos/3' }
+  ] })
+  await start()
+  await send(question)
+  expect(view.get('span.coach-reference-card').text()).toContain('已失效课程')
+  expect(view.find('button.coach-reference-card').exists()).toBe(false)
 })

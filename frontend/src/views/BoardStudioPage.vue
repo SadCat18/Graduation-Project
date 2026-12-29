@@ -13,10 +13,10 @@ import { useBoardStudio } from '../studio/useBoardStudio'
 
 const {
   selection, view, activeCategory, lockedCategories, canUndo, buildName, status,
-  message, actionError, evaluation, evaluationLoading, guidedState, guidedResults, guidedLoading,
+  message, actionError, evaluation, evaluationLoading, guidedState, guidedResults, guidedMeta, guidedLoading,
   guidedError, opening, saving, savedPlan, demand, demoCandidates,
   setPart, removePart, setView, setActiveCategory, toggleLock, undo, reset,
-  startDemo, startBlank, save, share, retryEvaluation, requestGuide, applyGuide, beginBrowse
+  startDemo, startBlank, save, share, openInAssistant, retryEvaluation, requestGuide, applyGuide, beginBrowse
 } = useBoardStudio()
 
 const viewOptions = [
@@ -200,9 +200,10 @@ async function tryGuide(result) {
     <StudioDialog :open="Boolean(dialog)" :title="dialogTitles[dialog] || '装板工作室'" heading-id="studio-dialog-title" :data-testid="dialog ? 'studio-' + dialog + '-dialog' : undefined"
       @close="dialog = ''">
       <StudioGuideForm v-if="dialog === 'guide'" :demand="demand" :locked-names="lockedNames" :results="guidedResults"
-        :state="guidedState" :error="guidedError" :loading="guidedLoading" :applying="opening"
+        :meta="guidedMeta" :state="guidedState" :error="guidedError" :loading="guidedLoading" :applying="opening"
         @recommend="requestGuide" @apply="tryGuide" />
       <div v-else-if="dialog === 'options'" class="studio-option-list">
+        <button type="button" class="studio-text-button" data-testid="studio-to-assistant" :disabled="busy || !catalogSize" @click="dialog = ''; openInAssistant()"><AppIcon name="search" />在选板助手核价与保存</button>
         <button type="button" class="studio-text-button" :disabled="busy || !catalogSize" @click="openShare"><AppIcon name="share" />分享搭配</button>
         <button v-if="evaluation" type="button" class="studio-text-button" :disabled="busy" @click="dialog = 'checks'">
           <AppIcon name="check" />{{ validationStates[evaluation.validationState] || '查看适配' }}

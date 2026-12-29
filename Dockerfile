@@ -13,7 +13,10 @@ WORKDIR /app
 ARG VCS_REF=unknown
 LABEL org.opencontainers.image.revision=$VCS_REF
 
+RUN groupadd --system skatehub && useradd --system --gid skatehub --home-dir /app skatehub
 COPY --from=builder /workspace/target/*.jar /app/app.jar
+RUN chown -R skatehub:skatehub /app
+USER skatehub
 
 EXPOSE 8080
 

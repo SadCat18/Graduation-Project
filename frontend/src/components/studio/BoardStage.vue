@@ -247,6 +247,7 @@ function keyboard(event) {
     </div>
     <figcaption :id="descriptor" class="board-stage-caption">
       <span v-if="renderState === 'loading'" role="status">载入 3D…</span>
+      <span v-else-if="renderState === 'fallback'" role="status">当前环境不支持实时 3D，已切换为二维示意预览，原选配件已保留。</span>
       <span v-else class="board-stage-help">{{ renderState === 'live' ? '拖动或使用方向键旋转，点按选择配件。' : '滑板预览图，点按选择配件。' }}</span>
     </figcaption>
   </figure>

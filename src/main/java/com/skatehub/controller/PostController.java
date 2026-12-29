@@ -72,13 +72,13 @@ public class PostController {
     @PostMapping("/comments/{id}/like")
     public ApiResponse<Map<String, Object>> likeComment(@PathVariable("id") @Positive(message = "id必须为正数") Long commentId) {
         CurrentUser currentUser = identity.current();
-        return ApiResponse.success(postService.toggleCommentLike(currentUser, commentId));
+        return ApiResponse.success(postService.likeComment(currentUser, commentId));
     }
 
     @DeleteMapping("/comments/{id}/like")
     public ApiResponse<Map<String, Object>> unlikeComment(@PathVariable("id") @Positive(message = "id必须为正数") Long commentId) {
         CurrentUser currentUser = identity.current();
-        return ApiResponse.success(postService.toggleCommentLike(currentUser, commentId));
+        return ApiResponse.success(postService.unlikeComment(currentUser, commentId));
     }
 
     @PostMapping("/posts/{id}/like")

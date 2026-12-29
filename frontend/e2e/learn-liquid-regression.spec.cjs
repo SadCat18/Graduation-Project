@@ -327,3 +327,94 @@ test('first mobile event action stays above the navigation even with a poster',a
   expect(actionBox.y+actionBox.height).toBeLessThan(dockBox.y)
   await action.click({trial:true})
 })
+
+const coachRefs = [
+  {sourceType:'TRICK',sourceId:1,title:'Foot Brake 脚刹',routePath:'/skate?tab=tricks&trickId=1'},
+  {sourceType:'VIDEO',sourceId:2,title:video.title,routePath:'/videos/2'},
+  {sourceType:'FAQ',sourceId:0,title:'安全提醒',routePath:''}
+]
+for (const width of [390,1366]) test('coach sources return to the same conversation at '+width, async ({page},info)=>{
+  await page.setViewportSize({width,height:width===390?844:768})
+  await page.emulateMedia({reducedMotion:'reduce'})
+  const question='如何在平地低速减速？', reply='先练重心稳定，再让后脚轻触地面。'
+  let sent=0, removed=false
+  await setup(page,{
+    '/api/ai/coach/sessions':()=>sent ? [{sessionId:'A',title:'另一段对话'},{sessionId:'B',title:'平地减速'}] : [],
+    '/api/ai/coach/chat':()=>{ sent++; return {sessionId:'B',reply,references:coachRefs} },
+    '/api/ai/coach/sessions/A/messages':{title:'另一段对话',messages:[]},
+    '/api/ai/coach/sessions/B/messages':()=>({title:'平地减速',messages:[
+      {role:'USER',content:question},{role:'ASSISTANT',content:reply,references:removed?[]:coachRefs}
+    ]}),
+    '/api/public/videos/2':()=>removed?null:video
+  })
+  const noOverflow=async()=>expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth &&
+    [...document.querySelectorAll('.chat-body,.coach-reference-list')].every(el=>el.scrollWidth<=el.clientWidth))).toBe(true)
+  const input=page.getByLabel('向 AI 滑板老师提问')
+  const answer=page.locator('[data-latest-answer="true"]')
+  const practice=answer.locator('.coach-practice')
+  const source=answer.getByRole('button',{name:/脚刹和低速控板/})
+  const restored=async()=>{
+    await expect(page.getByRole('heading',{name:'平地减速'})).toBeVisible()
+    await expect(answer).toContainText(reply)
+    await expect(input).toHaveValue('还没发的追问')
+    await expect.poll(()=>answer.evaluate(el=>el.contains(document.activeElement))).toBe(true)
+    await expect(answer).toBeInViewport()
+    await noOverflow()
+  }
+  await page.goto('/ai-coach')
+  await input.fill(question)
+  await page.getByRole('button',{name:'发送问题'}).click()
+  await expect(practice).toHaveCount(1)
+  await input.fill('还没发的追问')
+  await practice.click()
+  await expect(page.getByRole('heading',{name:'Foot Brake 脚刹',exact:true})).toBeFocused()
+  await page.goBack()
+  await restored()
+  await answer.locator('.coach-references-title').click()
+  await expect(source).toContainText('教学资料')
+  await expect(answer.locator('span.coach-reference-card')).toContainText('安全提醒')
+  await expect(answer.locator('button.coach-reference-card')).toHaveCount(1)
+  await noOverflow()
+  await page.screenshot({path:info.outputPath('sources.png')})
+  await source.press('Enter')
+  await expect(page).toHaveURL(/\/videos\/2\?from=ai-coach&session=B$/)
+  await expect(page.getByText('文字课',{exact:true})).toBeVisible()
+  await expect(page.locator('video,iframe')).toHaveCount(0)
+  await expect(page.getByRole('heading',{name:video.title})).toBeFocused()
+  await noOverflow()
+  await page.screenshot({path:info.outputPath('lesson.png')})
+  await page.getByRole('link',{name:'去学习路径练习'}).click()
+  await expect(page).toHaveURL(/\/skate\?tab=tricks&stage=braking$/)
+  await expect(page.getByRole('heading',{name:'Foot Brake 脚刹',exact:true})).toBeVisible()
+  await noOverflow()
+  await page.goBack()
+  await expect(page.getByText('文字课',{exact:true})).toBeVisible()
+  await page.getByRole('link',{name:'AI 滑板老师',exact:true}).click()
+  await restored()
+  await practice.press('Enter')
+  await expect(page).toHaveURL(/\/skate\?tab=tricks&trickId=1$/)
+  await expect(page.getByRole('heading',{name:'Foot Brake 脚刹',exact:true})).toBeFocused()
+  await noOverflow()
+  await page.screenshot({path:info.outputPath('practice.png')})
+  await page.goBack()
+  await restored()
+  await page.screenshot({path:info.outputPath('return.png')})
+  await page.route('**/api/ai/coach/chat', route => route.fulfill({json:{code:500,message:'模拟模型服务不可用'}}))
+  await page.getByRole('button',{name:'发送问题'}).click()
+  await expect(page.getByRole('alert')).toContainText('问题已保留')
+  await expect(input).toHaveValue('还没发的追问')
+  await expect(page.locator('.coach-practice,.coach-references,.related-card')).toHaveCount(0)
+  await noOverflow()
+  await page.screenshot({path:info.outputPath('failure.png')})
+  await page.reload()
+  await restored()
+  removed=true
+  await answer.locator('.coach-references-title').click()
+  await source.click()
+  await expect(page.getByRole('heading',{name:'暂时找不到这节课'})).toBeVisible()
+  await expect(page.locator('video,iframe')).toHaveCount(0)
+  await page.getByRole('link',{name:'AI 滑板老师',exact:true}).click()
+  await restored()
+  await expect(answer.locator('.coach-practice,.coach-references')).toHaveCount(0)
+  expect(sent).toBe(1)
+})

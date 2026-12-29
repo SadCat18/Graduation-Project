@@ -106,7 +106,8 @@ public class AuthService {
     }
 
     public LoginResponse adminLogin(LoginRequest request) {
-        Admin admin = adminRepository.findByAccount(request.getAccount())
+        String account = request.getAccount() == null ? "" : request.getAccount().trim();
+        Admin admin = adminRepository.findByAccount(account)
                 .orElseThrow(() -> new BizException("账号或密码错误"));
         if (!passwordEncoder.matches(request.getPassword(), admin.getPassword())) {
             throw new BizException("账号或密码错误");

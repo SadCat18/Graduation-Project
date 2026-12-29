@@ -9,6 +9,7 @@ const props = defineProps({
   demand: { type: Object, required: true },
   lockedNames: { type: Array, required: true },
   results: { type: Array, required: true },
+  meta: Object,
   state: String,
   error: String,
   loading: Boolean,
@@ -43,12 +44,29 @@ function selectionLabel(result, index) {
 }
 function costLabel(result) {
   const value = result.evaluation
-  if (value?.priceComplete === true && Number.isSafeInteger(value.totalCents)) return priceLabel(value) + ' ' + money(value.totalCents)
-  if (value?.items?.some(item => Number.isSafeInteger(item.lineTotalCents)) && Number.isSafeInteger(value?.knownSubtotalCents)) {
-    return priceLabel(value) + ' ' + money(value.knownSubtotalCents) + '（另有未计价件）'
+  const unconfirmed = result.tentative || result.budgetStatus === 'UNCONFIRMED'
+  if (value?.priceComplete === true && Number.isSafeInteger(value.totalCents)) {
+    const base = priceLabel(value) + ' ' + money(value.totalCents)
+    if (Number.isSafeInteger(value.budgetDeltaCents)) {
+      return base + ' · ' + (value.budgetDeltaCents >= 0 ? '预算剩余 ' : '超出预算 ') + money(Math.abs(value.budgetDeltaCents))
+    }
+    return base
   }
-  return '暂无总价'
+  if (value?.items?.some(item => Number.isSafeInteger(item.lineTotalCents)) && Number.isSafeInteger(value?.knownSubtotalCents)) {
+    return priceLabel(value) + ' ' + money(value.knownSubtotalCents) + (unconfirmed ? '（完整总价与预算待确认）' : '（另有未计价件）')
+  }
+  return unconfirmed ? '暂无总价 · 预算待确认' : '暂无总价'
 }
+const minimumEval = computed(() => {
+  const plan = props.meta?.minimumFeasiblePlan
+  if (!plan) return null
+  return plan.evaluation || plan
+})
+const minimumPriceText = computed(() => {
+  const ev = minimumEval.value
+  if (!ev || ev.priceComplete !== true || !Number.isSafeInteger(ev.totalCents)) return ''
+  return `${priceLabel(ev)} ${money(ev.totalCents)}`
+})
 </script>
 
 <template>
@@ -84,6 +102,12 @@ function costLabel(result) {
     <template v-else-if="!justChanged">
       <p v-if="error" class="studio-guide-error" role="alert">{{ error }}</p>
       <p v-else-if="labels[state]" class="studio-guide-state" role="status">{{ labels[state] }}</p>
+      <p v-if="minimumPriceText" class="studio-guide-state" data-testid="studio-guide-minimum" role="status">
+        本次搜索内最低可行方案：{{ minimumPriceText }}<template v-if="meta?.shortfallCents > 0">（超出预算 {{ money(meta.shortfallCents) }}）</template>
+      </p>
+      <p v-if="meta?.searchTruncated" class="studio-guide-state" data-testid="studio-guide-truncated" role="status">
+        仅展示本次搜索范围内的结果，未遍历全目录，不代表全市场最低价或无货。
+      </p>
       <ul v-if="results.length" class="studio-guide-results" aria-label="推荐搭配">
         <li v-for="(result, i) in results" :key="JSON.stringify(result.selection)">
           <div><strong>{{ selectionLabel(result, i) }}</strong><span>{{ costLabel(result) }}</span></div>

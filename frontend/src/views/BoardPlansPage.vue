@@ -70,7 +70,7 @@ onBeforeUnmount(() => gate.invalidate())
           <p v-if="plan.historicalCopy">历史价格副本</p>
           <p v-if="plan.note">{{ plan.note }}</p>
         </div>
-        <BoardPricing :evaluation="plan" :sources="false" />
+        <BoardPricing :evaluation="plan" :sources="false" show-budget />
         <button :disabled="busy" @click="open(plan.key)">查看{{ plan.name }}</button>
       </article>
       <div v-if="total > 10" class="board-actions">

@@ -2,10 +2,13 @@ package com.skatehub.pojo.message;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
+import com.skatehub.pojo.message.PrivateMessageUpgradeDtos.ReactionSummary;
 import lombok.Builder;
 import lombok.Data;
 
 import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
 
 @Data
 @Builder
@@ -30,6 +33,13 @@ public class PrivateMessageView {
     private Boolean voiceListened;
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private Boolean hasThumbnail;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Map<String, Object> payload;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private List<ReactionSummary> reactions;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Boolean starred;
 
     private String readStatus;
     private String status;

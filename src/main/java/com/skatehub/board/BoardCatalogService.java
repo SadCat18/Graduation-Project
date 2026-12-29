@@ -131,8 +131,8 @@ public class BoardCatalogService {
             return new ImportResult(0,0,0,count,report.errors(),report.gaps(),errorCode,meta.getCatalogVersion());
         }
         long created=0,updated=0,unchanged=0;
-        Map<String,BoardProduct> productMap=products.findAll().stream().collect(Collectors.toMap(BoardProduct::getKey,Function.identity()));
-        Map<String,BoardVariant> variantMap=variants.findAll().stream().collect(Collectors.toMap(BoardVariant::getKey,Function.identity()));
+        Map<String,BoardProduct> productMap=products.findAll().stream().collect(Collectors.toMap(BoardProduct::getKey,Function.identity(),(a,b)->a));
+        Map<String,BoardVariant> variantMap=variants.findAll().stream().collect(Collectors.toMap(BoardVariant::getKey,Function.identity(),(a,b)->a));
         for(String group:GROUPS) {
             Map<String,BoardRecord> oldRows=current(group);
             for(JsonNode item:dataset.path(group)) {

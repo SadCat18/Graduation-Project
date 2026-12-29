@@ -2,20 +2,23 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { boardApi } from '../api/board'
 import { studioApi } from '../api/studio'
+import { itemName } from '../board/presentation'
+import { storeContinuation } from '../board/state'
 import { getAuthChangedEventName, getToken } from '../utils/auth'
 import { categories, demoSelection, studyParts, studioLabels, variantKeyValid } from './studioDemo'
 import { beginBrowseDraft, takeBrowseDraft } from './studioBrowseSession'
-import { packageSelection, readBuild, recipePath, studioPath, variantItem } from './studioRecipe'
+import { packageSelection, readBuild, readDemandQuery, recipePath, studioPath, variantItem } from './studioRecipe'
 
-const defaultDemand = () => ({budgetCents:null,purpose:'BALANCED',surface:'MIXED'})
+const defaultDemand = () => ({budgetCents:null,purpose:'BALANCED',surface:'MIXED',preference:null})
 const sessionKey='skate_board_studio_login_draft_v1'
 const maximumAge=15*60*1000
 const viewList=['assembled','top','exploded','side']
 const purposes=['BALANCED','ACTION','CRUISE']
 const surfaces=['SMOOTH','ROUGH','MIXED']
+const preferences=['EASY_START','COMFORT','VALUE','UNSURE']
 const checkedBudget = value => Number.isSafeInteger(value) && value > 0 && value <= 1_000_000_000_000 ? value : null
 const demandBody = input => ({budgetCents:checkedBudget(input.budgetCents),purpose:input.purpose,
-  preference:input.surface==='ROUGH' ? 'COMFORT' : 'UNSURE', recommendationType:'ASSEMBLY',pricingPolicy:'KNOWN_PACKAGES',studioSurface:input.surface})
+  preference:input.preference || (input.surface==='ROUGH' ? 'COMFORT' : 'UNSURE'), recommendationType:'ASSEMBLY',pricingPolicy:'KNOWN_PACKAGES',studioSurface:input.surface})
 const fallback = (kind, key) => studyParts[kind].find(row => row.key === key)
 const isOfficialReference = item => item?.referenceOnly === true
 const validBuild = value => value && typeof value==='object' && !Array.isArray(value)
@@ -27,7 +30,7 @@ export function useBoardStudio() {
   const selection=ref(demoSelection()), view=ref('assembled'), activeCategory=ref('TRUCK')
   const lockedCategories=ref(new Set()), buildName=ref('我的街式搭配'),status=ref('demo')
   const message=ref(''),actionError=ref(''),evaluation=ref(null),evaluationLoading=ref(false)
-  const guidedState=ref(''),guidedResults=ref([]),guidedLoading=ref(false), guidedError=ref('')
+  const guidedState=ref(''),guidedResults=ref([]),guidedMeta=ref(null),guidedLoading=ref(false), guidedError=ref('')
   const opening=ref(false), saving=ref(false),savedPlan=ref(null),demand=ref(defaultDemand())
   const demoCandidates=ref(studyParts)
   const history=ref([]),canUndo=computed(()=>history.value.length>0)
@@ -40,7 +43,7 @@ export function useBoardStudio() {
   }
   function invalidateEditing({clearGuide=true}={}) {
     ++guideEpoch
-    if (clearGuide) { guidedResults.value=[]; guidedState.value=''; guidedError.value='' }
+    if (clearGuide) { guidedResults.value=[]; guidedState.value=''; guidedMeta.value=null; guidedError.value='' }
     guidedLoading.value=false; savedPlan.value=null; actionError.value=''; confirmSaveVersion=''
   }
   function setView(next) { if (viewList.includes(next)) view.value=next }
@@ -120,7 +123,7 @@ export function useBoardStudio() {
       return null
     } finally { if (id===calcEpoch) evaluationLoading.value=false }
   }
-  watch([selection,status,()=>demand.value.purpose,()=>demand.value.surface,()=>demand.value.budgetCents],()=>{
+  watch([selection,status,()=>demand.value.purpose,()=>demand.value.surface,()=>demand.value.budgetCents,()=>demand.value.preference],()=>{
     clearCalc()
     if (status.value==='editing'&&Object.keys(selection.value).length) task=setTimeout(()=>retryEvaluation(),240)
   },{flush:'sync'})
@@ -131,7 +134,7 @@ export function useBoardStudio() {
       return [boardApi.variant(key).then(data=> variantItem(data,category)).catch(()=>null)
         .then(found=>[category,found?.key===key ? found : allowExamples ? fallback(category,key) : null])]
     }))
-    return {parts:Object.fromEntries(pairs.filter(([,p])=>p)),missing:pairs.filter(([,p])=>!p).map(([c])=>studioLabels[c])}
+    return {parts:Object.fromEntries(pairs.filter(([,p])=>p)),missing:pairs.filter(([,p])=>!p).map(([c])=>({category:c,label:studioLabels[c]}))}
   }
   async function populateExampleData() {
     const starting=selection.value, owner=getToken()
@@ -150,8 +153,13 @@ export function useBoardStudio() {
       demand:{...demand.value},view:view.value,active:activeCategory.value })
   }
   function normalizeDemand(input) {
-    const p=input?.purpose, s=input?.surface ?? input?.studioSurface
-    return {purpose:purposes.includes(p)?p:'BALANCED',surface:surfaces.includes(s)?s:'MIXED',budgetCents:checkedBudget(input?.budgetCents)}
+    const p=input?.purpose, s=input?.surface ?? input?.studioSurface, pref=input?.preference
+    return {
+      purpose:purposes.includes(p)?p:'BALANCED',
+      surface:surfaces.includes(s)?s:'MIXED',
+      budgetCents:checkedBudget(input?.budgetCents),
+      preference:preferences.includes(pref)?pref:null
+    }
   }
   function recipeKeys(parts=selection.value) {
     return Object.fromEntries(packageSelection(parts).items.map(x=>[x.category,x.variantKey]))
@@ -161,14 +169,21 @@ export function useBoardStudio() {
     const candidate=normalizeDemand(input)
     if(input?.budgetCents!=null && candidate.budgetCents===null){guidedError.value='预算必须是正数。';return null}
     demand.value=candidate; actionError.value=''; message.value=''
-    const current=++guideEpoch;guidedLoading.value=true;guidedState.value='';guidedResults.value=[];guidedError.value=''
+    const current=++guideEpoch;guidedLoading.value=true;guidedState.value='';guidedResults.value=[];guidedMeta.value=null;guidedError.value=''
     const lockedSelection=Object.fromEntries([...lockedCategories.value].flatMap(c=>
       variantKeyValid(selection.value[c]?.key) ? [[c,selection.value[c].key]] : []))
     try {
-      const result=await studioApi.recommend({...candidate,lockedSelection})
+      const result=await studioApi.recommend({purpose:candidate.purpose,surface:candidate.surface,budgetCents:candidate.budgetCents,lockedSelection})
       if (!alive||current!==guideEpoch)return null
       if (!Array.isArray(result?.alternatives)) throw new Error()
       guidedState.value=result.state;guidedResults.value=result.alternatives.filter(a=>validBuild(a.selection))
+      guidedMeta.value={
+        searchTruncated:Boolean(result.searchTruncated),
+        evaluatedCount:Number.isSafeInteger(result.evaluatedCount)?result.evaluatedCount:null,
+        evaluationLimit:Number.isSafeInteger(result.evaluationLimit)?result.evaluationLimit:null,
+        minimumFeasiblePlan:result.minimumFeasiblePlan || null,
+        shortfallCents:Number.isSafeInteger(result.shortfallCents)?result.shortfallCents:null
+      }
       if(!guidedResults.value.length) guidedError.value = result.state==='BUDGET_INSUFFICIENT' ? '当前可核价格的方案超出预算。'
         : result.state==='NO_MATCH' ? '没有找到符合条件的搭配。试试调整用途或预算。' : '资料不足，暂时不能给出可靠套装。'
       return result
@@ -238,6 +253,23 @@ export function useBoardStudio() {
     if(typeof window==='undefined') return recipePath(selection.value)
     return new URL(recipePath(selection.value), window.location.origin).href
   }
+  async function openInAssistant() {
+    if(saving.value || !Object.keys(selection.value).length) {
+      actionError.value='先添加配件再前往选板助手。'; return false
+    }
+    try {
+      storeContinuation({
+        demand: demandBody(demand.value),
+        selection: packageSelection(selection.value),
+        name: buildName.value.trim() || '我的街式搭配',
+        note: ''
+      })
+    } catch {
+      actionError.value='无法暂存当前搭配，请允许浏览器会话存储后重试。'; return false
+    }
+    await router.push('/board-assistant')
+    return true
+  }
   function authChanged(){
     const current=getToken()
     if(lastIdentity && lastIdentity!==current){
@@ -250,6 +282,8 @@ export function useBoardStudio() {
   async function loadRoute(){
     const id=++loadEpoch
     let keys=readBuild(route.query), title='', restored=null, locks=[]
+    const queryDemand = readDemandQuery(route.query)
+    if (queryDemand) restored = { ...defaultDemand(), ...queryDemand }
     const plan=variantKeyValid(route.query.plan)?route.query.plan:null
     if(!plan&&!Object.keys(keys).length){
       const restoredBrowse=takeBrowseDraft()
@@ -276,11 +310,13 @@ export function useBoardStudio() {
     if(!plan&&!Object.keys(keys).length) return
     opening.value=true
     try{
+      let snapshotItems=new Map()
       if (plan) {
         if(!getToken()){actionError.value='这是个人方案，请在自己的账号登录后从「我的方案」打开。';return}
         const {snapshot}=await boardApi.plan(plan)
         if(snapshot?.selection?.kind!=='ASSEMBLY')throw new Error('只有组装方案可以在装板工作室编辑。')
         keys=Object.fromEntries(snapshot.selection.items.map(x=>[x.category,x.variantKey]))
+        snapshotItems=new Map((snapshot.items || []).map(item=>[item.category,item]))
         title=snapshot.name;restored=normalizeDemand(snapshot.demand)
       }
       const resolved=await resolveParts(keys,{allowExamples:!plan})
@@ -290,7 +326,13 @@ export function useBoardStudio() {
       if(title) buildName.value=title
       if(restored) demand.value=restored
       message.value=plan?'方案已载入。':'搭配已载入。'
-      if(resolved.missing.length)message.value=`未载入：${resolved.missing.join('、')}。`
+      if(resolved.missing.length){
+        const details=resolved.missing.map(({category,label})=>{
+          const old=snapshotItems.get(category)
+          return old ? `${label}（原选：${itemName(old)}，已下架或不可用）` : label
+        })
+        message.value=`未载入：${details.join('、')}，其余原选配件已保留且未自动替换。`
+      }
     }catch(e){if(alive&&id===loadEpoch)actionError.value=safeText(e?.message,'无法载入该搭配。')}
     finally{if(id===loadEpoch)opening.value=false}
   }
@@ -298,7 +340,7 @@ export function useBoardStudio() {
   watch(()=>route.fullPath,()=>void loadRoute())
   onBeforeUnmount(()=>{alive=false;clearCalc();++guideEpoch;++loadEpoch;window.removeEventListener(getAuthChangedEventName(),authChanged);window.removeEventListener('storage',authChanged)})
   return {selection,view,activeCategory,lockedCategories,canUndo,buildName,status,message,actionError,evaluation,evaluationLoading,
-    guidedState,guidedResults,guidedLoading,guidedError,opening,saving,savedPlan,demand,demoCandidates,
-    setPart,removePart,setView,setActiveCategory,toggleLock,undo,reset,startDemo,startBlank,beginBrowse,save,share,retryEvaluation,
+    guidedState,guidedResults,guidedMeta,guidedLoading,guidedError,opening,saving,savedPlan,demand,demoCandidates,
+    setPart,removePart,setView,setActiveCategory,toggleLock,undo,reset,startDemo,startBlank,beginBrowse,save,share,openInAssistant,retryEvaluation,
     requestGuide,recommend:requestGuide,applyGuide,applyRecommendation:applyGuide}
 }

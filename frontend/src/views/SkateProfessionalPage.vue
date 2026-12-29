@@ -120,6 +120,7 @@ const selectedTrickId = ref(null)
 const plans = ref([])
 const selectedPlanDetail = ref(null)
 const currentTraining = ref(null)
+const completedCourseName = ref('')
 const events = ref([])
 const equipments = ref([])
 const equipmentLoading = ref(false), equipmentError = ref('')
@@ -551,9 +552,11 @@ async function completeTodayTask() {
     }
     const result = await api.completeTrainingTask(taskId, { ...trainingForm })
     trackProductEvent('COMPLETE_TRAINING_TASK', 'TRAINING_TASK', taskId)
+    const finishedName = result?.completedPlan ? (currentTraining.value?.plan?.planName || '该训练计划') : ''
     Object.assign(trainingForm, { practiceMinutes: '', content: '', mediaUrls: '' })
     trainingFile.value = null; trainingFileError.value = ''
     await loadCurrentTraining()
+    if (finishedName) completedCourseName.value = finishedName
     const planText = result?.completedPlan ? `，完整计划经验 +${result?.planExpAwarded || 0}` : ''
     showSuccess(`训练完成，任务经验 +${result?.taskExpAwarded || 0}${planText}`)
   } catch (e) {
@@ -916,8 +919,9 @@ onMounted(() => {
       </article>
     </section>
 
-    <section v-if="activeTab === 'training' && (visibleTraining || !plans.length)" id="today-training" class="module-panel training-overview">
-      <div class="record-head"><h3>继续训练</h3><RouterLink v-if="visibleTraining" to="/training-guidance">我的训练</RouterLink></div>
+    <section v-if="activeTab === 'training' && (visibleTraining || !plans.length || completedCourseName)" id="today-training" class="module-panel training-overview">
+      <div class="record-head"><h3>继续训练</h3><RouterLink v-if="visibleTraining || isLoggedIn" :to="completedCourseName && !visibleTraining ? '/training-guidance?tab=records' : '/training-guidance'">{{ completedCourseName && !visibleTraining ? '查看已完成课程记录' : '我的训练' }}</RouterLink></div>
+      <p v-if="completedCourseName && !visibleTraining" class="muted" data-testid="legacy-completed-notice">已完成《{{ completedCourseName }}》，练习记录已保留在「我的训练 · 我的记录」，可随时回看或继续选择新计划。</p>
       <template v-if="visibleTraining">
         <p class="muted">{{ currentTraining.plan?.planName || '当前训练计划' }} · 已完成 {{ currentTraining.userPlan.completedDays }} 天</p>
         <div v-if="todayTask" class="today-card">

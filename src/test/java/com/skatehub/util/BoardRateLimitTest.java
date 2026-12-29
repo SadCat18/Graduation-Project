@@ -103,7 +103,12 @@ class BoardRateLimitTest {
     }
     @Test void malformedTrustConfigurationIsRejectedAndNginxDropsClientPrefix()throws Exception{
         for(String bad:List.of("private.example","1.2.3.4/33","2001:db8::/129","1.2.3.4/24/1"))assertThatThrownBy(()->properties.setTrustedProxies(List.of(bad))).isInstanceOf(IllegalArgumentException.class);
-        String nginx=java.nio.file.Files.readString(java.nio.file.Path.of("deploy/docker/nginx/default.conf.template"));assertThat(nginx).doesNotContain("$proxy_add_x_forwarded_for");assertThat(nginx.split("proxy_set_header X-Forwarded-For \\$remote_addr;",-1).length-1).isEqualTo(3);
+        String nginx = java.nio.file.Files.readString(java.nio.file.Path.of("deploy/docker/nginx/default.conf.template"));
+        assertThat(nginx).doesNotContain("$proxy_add_x_forwarded_for");
+        var routes = java.util.Arrays.stream(nginx.split("(?m)^\\s*location "))
+                .filter(block -> block.contains("proxy_pass http://backend:8080;")).toList();
+        assertThat(routes).hasSize(5).allSatisfy(block ->
+                assertThat(block).containsOnlyOnce("proxy_set_header X-Forwarded-For $remote_addr;"));
         String compose=java.nio.file.Files.readString(java.nio.file.Path.of("deploy/docker/docker-compose.yml"));assertThat(compose).doesNotContain("8080:8080");
     }
 }

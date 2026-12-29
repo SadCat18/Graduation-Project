@@ -39,6 +39,8 @@ public class PrivateAttachmentStorage {
             Map.entry("jpg", "image/jpeg"),
             Map.entry("jpeg", "image/jpeg"),
             Map.entry("png", "image/png"),
+            Map.entry("gif", "image/gif"),
+            Map.entry("webp", "image/webp"),
             Map.entry("txt", "text/plain"),
             Map.entry("md", "text/plain"),
             Map.entry("pdf", "application/pdf"),
@@ -75,7 +77,7 @@ public class PrivateAttachmentStorage {
             throw new BizException("不支持此文件格式");
         }
         boolean image = type.startsWith("image/");
-        if (imagesOnly && !image) throw new BizException("仅支持 PNG 或 JPEG 图片");
+        if (imagesOnly && !image) throw new BizException("仅支持 PNG、JPEG、GIF 或 WebP 图片");
         boolean voice = "wav".equals(ext);
         if (voice) {
             long bytes = file.getSize() - 44;
@@ -255,23 +257,32 @@ public class PrivateAttachmentStorage {
             if ("audio/wav".equals(type)) {
                 if (validVoice(path)) return;
                 throw new BizException("语音格式不正确，请重新录制");
+            } else if ("image/gif".equals(type)) {
+                if (validGif(path)) return;
+            } else if ("image/webp".equals(type)) {
+                if (validWebp(path)) return;
             } else if (type.startsWith("image/")) {
-                try (var raw = Files.newInputStream(path); var in = new MemoryCacheImageInputStream(raw)) {
-                    var readers = ImageIO.getImageReaders(in);
-                    if (readers.hasNext()) {
-                        var reader = readers.next();
-                        try {
-                            reader.setInput(in);
-                            if (type.equalsIgnoreCase("image/" + reader.getFormatName())
-                                    && (long) reader.getWidth(0) * reader.getHeight(0) <= 25_000_000) {
-                                var params = reader.getDefaultReadParam();
-                                params.setSourceSubsampling(8, 8, 0, 0);
-                                if (reader.read(0, params) != null) {
-                                    return;
+                try (var in = ImageIO.createImageInputStream(path.toFile())) {
+                    if (in != null) {
+                        var readers = ImageIO.getImageReaders(in);
+                        if (readers.hasNext()) {
+                            var reader = readers.next();
+                            try {
+                                reader.setInput(in);
+                                int w = reader.getWidth(0);
+                                int h = reader.getHeight(0);
+                                if (type.equalsIgnoreCase("image/" + reader.getFormatName())
+                                        && w >= 1 && w <= 8192 && h >= 1 && h <= 8192
+                                        && (long) w * h <= 25_000_000) {
+                                    var params = reader.getDefaultReadParam();
+                                    params.setSourceSubsampling(8, 8, 0, 0);
+                                    if (reader.read(0, params) != null) {
+                                        return;
+                                    }
                                 }
+                            } finally {
+                                reader.dispose();
                             }
-                        } finally {
-                            reader.dispose();
                         }
                     }
                 }
@@ -297,5 +308,148 @@ public class PrivateAttachmentStorage {
             // Invalid content is a client error. Never return filesystem paths.
         }
         throw new BizException("文件内容不符合格式或包含不支持的活动内容");
+    }
+
+    // MSG-204 red-lines: GIF <= 10 MiB, width/height <= 2048px, single-frame <= 4M px, max 120 frames.
+    private static boolean validGif(Path path) throws IOException {
+        byte[] head;
+        try (var in = Files.newInputStream(path)) {
+            head = in.readNBytes(10);
+        }
+        if (head.length < 10) return false;
+        String sig = new String(head, 0, 6, StandardCharsets.US_ASCII);
+        if (!"GIF87a".equals(sig) && !"GIF89a".equals(sig)) return false;
+        int w = (head[6] & 0xFF) | ((head[7] & 0xFF) << 8);
+        int h = (head[8] & 0xFF) | ((head[9] & 0xFF) << 8);
+        if (w < 1 || h < 1 || w > 2048 || h > 2048 || (long) w * h > 4_000_000L) return false;
+        try (var in = ImageIO.createImageInputStream(path.toFile())) {
+            if (in == null) return false;
+            var readers = ImageIO.getImageReadersByFormatName("gif");
+            if (!readers.hasNext()) return false;
+            var reader = readers.next();
+            try {
+                reader.setInput(in);
+                int frames = 0;
+                while (frames <= 120) {
+                    try {
+                        int fw = reader.getWidth(frames);
+                        int fh = reader.getHeight(frames);
+                        if (fw < 1 || fh < 1 || fw > 2048 || fh > 2048 || (long) fw * fh > 4_000_000L) return false;
+                        frames++;
+                    } catch (IndexOutOfBoundsException end) {
+                        break;
+                    }
+                }
+                if (frames < 1 || frames > 120) return false;
+                var params = reader.getDefaultReadParam();
+                params.setSourceSubsampling(4, 4, 0, 0);
+                if (reader.read(0, params) == null) return false;
+                if (frames > 1 && reader.read(frames - 1, params) == null) return false;
+                return true;
+            } finally {
+                reader.dispose();
+            }
+        }
+    }
+
+    // MSG-204 red-lines: WebP magic RIFF....WEBP, valid bitstream payload, width/height <= 2048px, pixels <= 4M, max 120 frames.
+    private static boolean validWebp(Path path) throws IOException {
+        byte[] data = Files.readAllBytes(path);
+        if (data.length < 30) return false;
+        if (!"RIFF".equals(new String(data, 0, 4, StandardCharsets.US_ASCII))
+                || !"WEBP".equals(new String(data, 8, 4, StandardCharsets.US_ASCII))) {
+            return false;
+        }
+        int riffSize = ByteBuffer.wrap(data, 4, 4).order(ByteOrder.LITTLE_ENDIAN).getInt();
+        if (riffSize < 12 || 8L + riffSize > data.length) return false;
+        String chunk = new String(data, 12, 4, StandardCharsets.US_ASCII);
+        int w = 0, h = 0;
+        int animFrames = 0;
+        if ("VP8 ".equals(chunk)) {
+            int sz = ByteBuffer.wrap(data, 16, 4).order(ByteOrder.LITTLE_ENDIAN).getInt();
+            if (sz < 10 || 20L + sz > data.length) return false;
+            if ((data[20] & 0x01) != 0) return false; // Must be keyframe
+            if ((data[23] & 0xFF) != 0x9D || (data[24] & 0xFF) != 0x01 || (data[25] & 0xFF) != 0x2A) return false;
+            w = ((data[26] & 0xFF) | ((data[27] & 0xFF) << 8)) & 0x3FFF;
+            h = ((data[28] & 0xFF) | ((data[29] & 0xFF) << 8)) & 0x3FFF;
+        } else if ("VP8L".equals(chunk)) {
+            int sz = ByteBuffer.wrap(data, 16, 4).order(ByteOrder.LITTLE_ENDIAN).getInt();
+            if (sz < 5 || 20L + sz > data.length) return false;
+            if ((data[20] & 0xFF) != 0x2F) return false;
+            int bits = (data[21] & 0xFF) | ((data[22] & 0xFF) << 8) | ((data[23] & 0xFF) << 16) | ((data[24] & 0xFF) << 24);
+            w = (bits & 0x3FFF) + 1;
+            h = ((bits >>> 14) & 0x3FFF) + 1;
+        } else if ("VP8X".equals(chunk)) {
+            int vp8xSz = ByteBuffer.wrap(data, 16, 4).order(ByteOrder.LITTLE_ENDIAN).getInt();
+            if (vp8xSz != 10 || data.length < 30) return false;
+            w = 1 + ((data[24] & 0xFF) | ((data[25] & 0xFF) << 8) | ((data[26] & 0xFF) << 16));
+            h = 1 + ((data[27] & 0xFF) | ((data[28] & 0xFF) << 8) | ((data[29] & 0xFF) << 16));
+            boolean hasImagePayload = false;
+            int pos = 12;
+            while (pos + 8 <= data.length) {
+                String tag = new String(data, pos, 4, StandardCharsets.US_ASCII);
+                int sz = ByteBuffer.wrap(data, pos + 4, 4).order(ByteOrder.LITTLE_ENDIAN).getInt();
+                if (sz < 0 || pos + 8L + sz > data.length) return false;
+                if ("VP8 ".equals(tag)) {
+                    if (!validVp8Payload(data, pos + 8, sz)) return false;
+                    hasImagePayload = true;
+                } else if ("VP8L".equals(tag)) {
+                    if (!validVp8lPayload(data, pos + 8, sz)) return false;
+                    hasImagePayload = true;
+                } else if ("ANMF".equals(tag)) {
+                    animFrames++;
+                    if (animFrames > 120 || sz < 24) return false;
+                    int base = pos + 8;
+                    int fw = 1 + ((data[base + 6] & 0xFF) | ((data[base + 7] & 0xFF) << 8) | ((data[base + 8] & 0xFF) << 16));
+                    int fh = 1 + ((data[base + 9] & 0xFF) | ((data[base + 10] & 0xFF) << 8) | ((data[base + 11] & 0xFF) << 16));
+                    if (fw < 1 || fh < 1 || fw > 2048 || fh > 2048 || (long) fw * fh > 4_000_000L) return false;
+                    if (!validAnmfSubChunks(data, base + 16, base + sz)) return false;
+                    hasImagePayload = true;
+                }
+                pos += 8 + sz + (sz & 1);
+            }
+            if (!hasImagePayload) return false;
+        } else {
+            return false;
+        }
+        return w >= 1 && h >= 1 && w <= 2048 && h <= 2048 && (long) w * h <= 4_000_000L;
+    }
+
+    private static boolean validVp8Payload(byte[] data, int off, int sz) {
+        if (sz < 10 || off + sz > data.length) return false;
+        if ((data[off] & 0x01) != 0) return false;
+        if ((data[off + 3] & 0xFF) != 0x9D || (data[off + 4] & 0xFF) != 0x01 || (data[off + 5] & 0xFF) != 0x2A) return false;
+        int w = ((data[off + 6] & 0xFF) | ((data[off + 7] & 0xFF) << 8)) & 0x3FFF;
+        int h = ((data[off + 8] & 0xFF) | ((data[off + 9] & 0xFF) << 8)) & 0x3FFF;
+        return w >= 1 && h >= 1 && w <= 2048 && h <= 2048 && (long) w * h <= 4_000_000L;
+    }
+
+    private static boolean validVp8lPayload(byte[] data, int off, int sz) {
+        if (sz < 5 || off + sz > data.length) return false;
+        if ((data[off] & 0xFF) != 0x2F) return false;
+        int bits = (data[off + 1] & 0xFF) | ((data[off + 2] & 0xFF) << 8)
+                | ((data[off + 3] & 0xFF) << 16) | ((data[off + 4] & 0xFF) << 24);
+        int w = (bits & 0x3FFF) + 1;
+        int h = ((bits >>> 14) & 0x3FFF) + 1;
+        return w >= 1 && h >= 1 && w <= 2048 && h <= 2048 && (long) w * h <= 4_000_000L;
+    }
+
+    private static boolean validAnmfSubChunks(byte[] data, int start, int end) {
+        int pos = start;
+        boolean hasFrameBitstream = false;
+        while (pos + 8 <= end) {
+            String tag = new String(data, pos, 4, StandardCharsets.US_ASCII);
+            int sz = ByteBuffer.wrap(data, pos + 4, 4).order(ByteOrder.LITTLE_ENDIAN).getInt();
+            if (sz < 0 || pos + 8 + sz > end) return false;
+            if ("VP8 ".equals(tag)) {
+                if (!validVp8Payload(data, pos + 8, sz)) return false;
+                hasFrameBitstream = true;
+            } else if ("VP8L".equals(tag)) {
+                if (!validVp8lPayload(data, pos + 8, sz)) return false;
+                hasFrameBitstream = true;
+            }
+            pos += 8 + sz + (sz & 1);
+        }
+        return hasFrameBitstream;
     }
 }

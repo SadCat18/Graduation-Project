@@ -241,7 +241,7 @@ public class TrainingGuidanceService {
             if(segment!=null) { segment.put("status","COMPLETED"); for(JsonNode s:t.path("segments")) if(!Set.of("COMPLETED","RETIRED").contains(s.path("status").asText())) rootComplete=false; }
             else for(JsonNode s:t.path("segments")) if(!s.path("status").asText().equals("RETIRED")) check(!date.isBefore(LocalDate.parse(s.path("date").asText())),"完整完成根任务不可早于所有分段安排；可单独记录已到期分段");
             if(rootComplete) {
-                t.put("status","COMPLETED"); for(JsonNode s:t.path("segments")) ((ObjectNode)s).put("status","COMPLETED");
+                t.put("status","COMPLETED"); for(JsonNode s:t.path("segments")) if(!s.path("status").asText().equals("RETIRED")) ((ObjectNode)s).put("status","COMPLETED");
                 long fact=insertId("insert into tb_guidance_completion(user_plan_id,instance_id,record_id) values(?,?,?)",id,t.path("id").asText(),recordId);
                 exp=growth.grantExpResult(owner(u),"TRAINING_TASK_COMPLETE","GUIDANCE_COMPLETION",fact,8).delta();
             } else t.put("status","PARTIAL");

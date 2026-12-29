@@ -38,6 +38,9 @@ public class PrivateMessage {
     @Column(nullable = false, length = 1000)
     private String content;
 
+    @Column(name = "payload_json", columnDefinition = "TEXT")
+    private String payloadJson;
+
     @Column(length = 1)
     private String readStatus = "0";
 

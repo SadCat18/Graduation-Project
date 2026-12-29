@@ -1,5 +1,6 @@
 package com.skatehub.service;
 
+import com.skatehub.dao.PrivateMessageRepository;
 import com.skatehub.dao.PrivateStickerRepository;
 import com.skatehub.pojo.PrivateMessage;
 import com.skatehub.pojo.PrivateSticker;
@@ -26,22 +27,54 @@ import static com.skatehub.service.PrivateMessageService.participantKey;
 @Service
 @RequiredArgsConstructor
 public class PrivateStickerService {
-    private static final int LIMIT = 32;
+    private static final int LIMIT = 100;
     private final PrivateStickerRepository stickers;
+    private final PrivateMessageRepository messageRepository;
     private final PrivateMessageService messages;
     private final PrivateAttachmentStorage storage;
 
-    public record Item(long stickerId, String contentType, long size) {
+    public record Item(long stickerId, String contentType, long size, long sortOrder, String label) {
         static Item of(PrivateSticker s) {
-            return new Item(s.getStickerId(), s.getContentType(), s.getByteSize());
+            return new Item(s.getStickerId(), s.getContentType(), s.getByteSize(), s.getSortOrder(), s.getLabel());
         }
     }
     public record CollectionView(int limit, List<Item> list) {}
     public record Image(FileSystemResource resource, String type) {}
+    public record CopiedSticker(long stickerId, String storageKey, String contentType, long byteSize, String label) {}
+
+    public CopiedSticker copyForMessage(CurrentUser user, long stickerId) {
+        PrivateSticker owned = requireOwned(user, stickerId);
+        var resource = storage.open(owned.getStorageKey(), owned.getContentType(), owned.getByteSize());
+        if (resource == null) throw new BizException("表情文件不可用");
+        // Reuse the existing immutable storage key without duplicating bytes on disk;
+        // remove() checks active message/sticker references before deleting the physical file.
+        return new CopiedSticker(owned.getStickerId(), owned.getStorageKey(), owned.getContentType(), owned.getByteSize(), owned.getLabel());
+    }
 
     public CollectionView list(CurrentUser user) {
-        return new CollectionView(LIMIT, stickers.findByOwnerKeyOrderByStickerIdDesc(participantKey(user))
+        return new CollectionView(LIMIT, stickers.findByOwnerKeyOrderBySortOrderDescStickerIdDesc(participantKey(user))
                 .stream().map(Item::of).toList());
+    }
+
+    public PrivateSticker requireOwned(CurrentUser user, long stickerId) {
+        return stickers.findByOwnerKeyAndStickerId(participantKey(user), stickerId)
+                .orElseThrow(() -> new BizException("表情不存在"));
+    }
+
+    @Transactional
+    public Item update(CurrentUser user, long stickerId, Boolean pinToTop, String label) {
+        PrivateSticker s = requireOwned(user, stickerId);
+        if (Boolean.TRUE.equals(pinToTop)) {
+            long maxOrder = stickers.findByOwnerKeyOrderBySortOrderDescStickerIdDesc(participantKey(user))
+                    .stream().mapToLong(PrivateSticker::getSortOrder).max().orElse(0L);
+            s.setSortOrder(Math.max(System.currentTimeMillis(), maxOrder + 1));
+        }
+        if (label != null) {
+            String trimmed = label.trim();
+            if (trimmed.length() > 32) throw new BizException("表情标签最多 32 个字符");
+            s.setLabel(trimmed.isEmpty() ? null : trimmed);
+        }
+        return Item.of(stickers.save(s));
     }
 
     public Image image(CurrentUser user, long id) {
@@ -65,17 +98,24 @@ public class PrivateStickerService {
         var current = available(user);
         var resource = storage.open(original);
         String type = original.getAttachmentType();
-        if (resource == null || !("image/png".equals(type) || "image/jpeg".equals(type))
+        if (resource == null || !("image/png".equals(type) || "image/jpeg".equals(type)
+                || "image/gif".equals(type) || "image/webp".equals(type))
                 || original.getAttachmentSize() > FileStorageService.MAX_IMAGE_SIZE) {
             throw new BizException("图片不可用");
         }
         long size = original.getAttachmentSize();
-        String key = storage.save(resource, size, type, "image/png".equals(type) ? "png" : "jpg");
+        String ext = switch (type) {
+            case "image/png" -> "png";
+            case "image/gif" -> "gif";
+            case "image/webp" -> "webp";
+            default -> "jpg";
+        };
+        String key = storage.save(resource, size, type, ext);
         return add(user, current, key, type, size);
     }
 
     private List<PrivateSticker> available(CurrentUser user) {
-        var current = stickers.findByOwnerKeyOrderByStickerIdDesc(participantKey(user));
+        var current = stickers.findByOwnerKeyOrderBySortOrderDescStickerIdDesc(participantKey(user));
         if (current.size() >= LIMIT) throw new BizException("常用表情已满");
         return current;
     }
@@ -121,7 +161,11 @@ public class PrivateStickerService {
     public void remove(CurrentUser user, long id) {
         var sticker = stickers.findByOwnerKeyAndStickerId(participantKey(user), id)
                 .orElseThrow(() -> new BizException("表情不存在"));
+        String key = sticker.getStorageKey();
         stickers.delete(sticker);
-        storage.removeAfterCommit(sticker.getStorageKey());
+        stickers.flush();
+        if (!messageRepository.existsByAttachmentKey(key) && !stickers.existsByStorageKeyAndStickerIdNot(key, id)) {
+            storage.removeAfterCommit(key);
+        }
     }
 }

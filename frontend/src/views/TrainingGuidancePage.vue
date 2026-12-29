@@ -1,5 +1,6 @@
 <script setup>
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { api } from '../api'
 import { trainingApi, USER_TRAINING as root, pathKey } from '../api/training'
 import { useTrainingWork, clone } from '../training/work'
@@ -52,7 +53,10 @@ const setupDraft = ref(newTrainingDraft()), previewHeading = ref(null)
 const livePayload = computed(() => draftPayload(setupDraft.value, templates.value))
 const sameSetup = (a,b) => !!a && !!b && JSON.stringify(a) === JSON.stringify(b)
 const validPreview = computed(() => preview.value && sameSetup(livePayload.value, previewPayload.value) ? preview.value : null)
-const tab = ref('today'), today = ref(null), viewDate = ref(''), stats = ref(null), review = ref(null), selectedSuggestion = ref(null)
+const route = useRoute()
+const validTabs = ['today', 'records', 'suggestions', 'adjustments', 'plans', 'setup']
+const initialTab = validTabs.includes(String(route.query?.tab || '')) ? String(route.query.tab) : 'today'
+const tab = ref(initialTab), today = ref(null), viewDate = ref(''), stats = ref(null), review = ref(null), selectedSuggestion = ref(null)
 const pages = reactive({ plans: null, records: null, suggestions: null, adjustments: null })
 const question = ref(''), aiContext = ref(null), aiReply = ref(null), stateAction = ref(''), resumeLevel = ref(''), safetyAcknowledged = ref(false)
 const tabs = { today: '今天练什么', records: '我的记录', suggestions: '计划建议', adjustments: '调整历史', plans: '计划历史', setup: '按我的时间排练习' }
@@ -62,6 +66,16 @@ const hasOperationStatus = computed(() => !!(work.notice.value || work.writing.v
 const planPath = () => `${root}/plans/${pathKey(plan.value.id)}`
 const currentDate = computed(() => plan.value?.today?.date || chinaDate())
 const allowedFeedback = computed(() => can(plan.value, 'FEEDBACK') && can(task.value, 'FEEDBACK'))
+const reviewTask = computed(() => {
+  const instanceId = review.value?.record?.instanceId
+  return instanceId ? (plan.value?.tasks || []).find(item => item.id === instanceId) || null : null
+})
+function returnToReviewTask() {
+  const target = reviewTask.value
+  if (!target || locked.value) return
+  tab.value = 'today'
+  void selectTask(target)
+}
 function clearAi() { work.cancel('aiContext'); work.cancel('aiExplain'); aiContext.value = null; aiReply.value = null }
 watch(question, clearAi)
 watch(work.ready, ready => { if (!ready) { libraryTraining.value = null; libraryUnavailable.value = false; libraryRecords.value = null; libraryRecordsUnavailable.value = false; libraryRecordsLimit.value = 10; desiredPlanId.value = null; plan.value = null; task.value = null; review.value = null; stats.value = null; today.value = null; templateDetail.value = null; templates.value = []; changeSetup(); setupDraft.value = newTrainingDraft(); chosenTemplate.value = null; for (const key in pages) pages[key] = null; aiContext.value = null; aiReply.value = null } })
@@ -250,6 +264,7 @@ onMounted(async () => { await work.init(); await refresh() })
           <p><strong>{{ record.practiceMinutes }} 分钟</strong><span v-if="record.createTime"> · {{ String(record.createTime).slice(0, 10) }}</span></p>
           <p v-if="record.content">{{ record.content }}</p>
         </article>
+        <p v-if="libraryRecords?.length"><RouterLink to="/skate?tab=training">返回课程计划库</RouterLink></p>
         <button v-if="(libraryRecords?.length || 0) > libraryRecordsLimit" type="button" @click="libraryRecordsLimit += 10">查看更多课程记录</button>
         <h3 v-if="plan">个人排期记录</h3>
       </section>
@@ -265,7 +280,7 @@ onMounted(async () => { await work.init(); await refresh() })
     </section>
     <section v-if="selectedSuggestion" class="card"><h2>确认建议：{{ label(selectedSuggestion.type) }}</h2><TrainingChanges :value="selectedSuggestion" :tasks="plan?.tasks || []" /><p v-for="reason in selectedSuggestion.blockedReasons || []" :key="reason">{{ label(reason) }}</p><button :disabled="writeLocked || !can(selectedSuggestion,'ACCEPT')" @click="decision('ACCEPT')">接受此建议</button><button :disabled="writeLocked || !can(selectedSuggestion,'REJECT')" @click="decision('REJECT')">拒绝此建议</button><button :disabled="locked" @click="selectedSuggestion = null">关闭建议预览</button></section>
     <section v-if="review" class="card"><TrainingReview :value="review" /><p>固定回顾已经可用。AI解释是独立操作，失败不影响已保存反馈。</p><label>这个动作遇到困难：想问的问题<textarea v-model="question" maxlength="1000" :disabled="locked" /></label><button :disabled="locked || !question.trim()" @click="previewAi">预览带入的问题与资料</button>
-      <section v-if="aiContext" aria-label="AI上下文预览"><h3>请确认后再请求AI解释</h3><p>问题：{{ aiContext.question }}</p><p>上下文：{{ displayText(aiContext.contextSummary) }}</p><p>计划版本 {{ aiContext.planVersion }}</p><p v-for="(alert,index) in aiContext.safetyAlerts || []" :key="index" class="training-warning">{{ displayText(alert) }}</p><TrainingSources :sources="aiContext.references || []" /><p v-if="aiContext.contentAvailable === false || !aiContext.references?.length">缺少当前可用依据，不能伪造引用。</p><button :disabled="locked || !aiContext.contextHash || aiContext.contentAvailable === false || !aiContext.references?.length" @click="explainAi">确认请求AI解释</button></section>
+      <section v-if="aiContext" aria-label="AI上下文预览"><h3>请确认后再请求AI解释</h3><p>问题：{{ aiContext.question }}</p><p>上下文：{{ displayText(aiContext.contextSummary) }}</p><p>计划版本 {{ aiContext.planVersion }}</p><p v-for="(alert,index) in aiContext.safetyAlerts || []" :key="index" class="training-warning">{{ displayText(alert) }}</p><TrainingSources :sources="aiContext.references || []" /><p v-if="aiContext.contentAvailable === false || !aiContext.references?.length">缺少当前可用依据，不能伪造引用。</p><div class="training-actions"><button :disabled="locked || !aiContext.contextHash || aiContext.contentAvailable === false || !aiContext.references?.length" @click="explainAi">确认请求AI解释</button><button v-if="reviewTask && (aiContext.contentAvailable === false || !aiContext.references?.length)" type="button" data-testid="ai-return-task" :disabled="locked" @click="returnToReviewTask">返回原任务</button></div></section>
       <section v-if="aiReply" aria-label="AI解释"><p>{{ aiReply.reply }}</p><p>{{ displayText(aiReply.limitations) }}</p><TrainingSources :sources="aiReply.references || []" /></section>
     </section>
     <details v-if="plan && tab !== 'setup' && tab !== 'plans'" class="card training-admin">

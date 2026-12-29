@@ -169,7 +169,7 @@ class DataOwnershipServiceTest {
         Activity activity = new Activity();
         activity.setActivityId(7L);
         activity.setUserId(2L);
-        when(activityRepository.findById(7L)).thenReturn(Optional.of(activity));
+        when(activityRepository.findLockedByActivityId(7L)).thenReturn(Optional.of(activity));
 
         assertThatThrownBy(() -> activityService.delete(admin(1L), 7L, false))
                 .isInstanceOf(BizException.class);
@@ -184,7 +184,7 @@ class DataOwnershipServiceTest {
         activity.setActivityId(7L);
         activity.setUserId(2L);
         activity.setReviewStatus(ActivityReviewStatus.APPROVED);
-        when(activityRepository.findById(7L)).thenReturn(Optional.of(activity));
+        when(activityRepository.findLockedByActivityId(7L)).thenReturn(Optional.of(activity));
 
         assertThatThrownBy(() -> activityService.closeSignup(admin(1L), 7L))
                 .isInstanceOf(BizException.class);

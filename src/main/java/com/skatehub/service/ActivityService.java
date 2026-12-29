@@ -22,6 +22,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
@@ -141,17 +142,18 @@ public class ActivityService {
         return activityRepository.save(activity);
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Map<String, Object> sign(CurrentUser currentUser, Long activityId) {
         Long currentUserId = requireCurrentUserId(currentUser);
-        InputValidator.positiveId(activityId, "活动ID");
-        Activity activity = getActivity(activityId);
+        Activity activity = lockActivity(activityId);
         if (isExpired(activity)) {
             throw new BizException("活动已过期，无法报名");
         }
-        if (!ActivityStatus.SIGNUP_OPEN.equals(resolveActivityStatus(activity))) {
+        if (!acceptsChanges(activity)) {
             throw new BizException("该活动当前不可报名");
         }
-        if (activity.getMaxNum() != null && activity.getSignNum() >= activity.getMaxNum()) {
+        refreshActivityCapacityAndStatus(activity);
+        if (ActivityStatus.FULL.equals(activity.getActivityStatus())) {
             throw new BizException("活动名额已满");
         }
 
@@ -165,11 +167,7 @@ public class ActivityService {
             throw new BizException("已提交报名，请勿重复操作");
         }
         sign.setSignStatus(ActivitySignStatus.PENDING_CONFIRM);
-        sign.setIsCheckin("0");
-        sign.setArrivalConfirmed("0");
-        sign.setReturnConfirmed("0");
-        sign.setArrivalConfirmTime(null);
-        sign.setReturnConfirmTime(null);
+        resetAttendance(sign);
         activitySignRepository.save(sign);
         userGrowthService.grantExp(currentUserId, "ACTIVITY_SIGN", "ACTIVITY", activityId, 10);
 
@@ -186,7 +184,7 @@ public class ActivityService {
     @Transactional
     public void checkin(CurrentUser currentUser, Long activityId) {
         Long currentUserId = requireCurrentUserId(currentUser);
-        InputValidator.positiveId(activityId, "活动ID");
+        lockActivity(activityId);
         ActivitySign sign = activitySignRepository.findByActivityIdAndUserId(activityId, currentUserId)
                 .orElseThrow(() -> new BizException("请先报名该活动后再签到"));
         if (!ActivitySignStatus.APPROVED.equals(sign.getSignStatus())) {
@@ -204,7 +202,7 @@ public class ActivityService {
     @Transactional
     public ActivitySign confirmArrival(CurrentUser currentUser, Long activityId) {
         Long currentUserId = requireCurrentUserId(currentUser);
-        InputValidator.positiveId(activityId, "活动ID");
+        lockActivity(activityId);
         ActivitySign sign = activitySignRepository.findByActivityIdAndUserId(activityId, currentUserId)
                 .orElseThrow(() -> new BizException("请先报名该活动"));
         if (!ActivitySignStatus.APPROVED.equals(sign.getSignStatus())) {
@@ -218,7 +216,7 @@ public class ActivityService {
     @Transactional
     public ActivitySign confirmReturn(CurrentUser currentUser, Long activityId) {
         Long currentUserId = requireCurrentUserId(currentUser);
-        InputValidator.positiveId(activityId, "活动ID");
+        lockActivity(activityId);
         ActivitySign sign = activitySignRepository.findByActivityIdAndUserId(activityId, currentUserId)
                 .orElseThrow(() -> new BizException("请先报名该活动"));
         if (!ActivitySignStatus.APPROVED.equals(sign.getSignStatus())) {
@@ -239,71 +237,71 @@ public class ActivityService {
         return activitySignRepository.findByActivityId(activityId);
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public ActivitySign updateSignStatus(CurrentUser currentUser, Long activityId, Long signId, String signStatus) {
         Long currentUserId = requireCurrentUserId(currentUser);
-        InputValidator.positiveId(activityId, "活动ID");
         InputValidator.positiveId(signId, "报名ID");
-        Activity activity = getActivity(activityId);
+        Activity activity = lockActivity(activityId);
         if (!activity.getUserId().equals(currentUserId)) {
             throw new BizException("无权处理报名");
         }
         ActivitySign sign = activitySignRepository.findBySignIdAndActivityId(signId, activityId)
                 .orElseThrow(() -> new BizException("报名记录不存在"));
 
-        String beforeStatus = sign.getSignStatus();
-        if (ActivitySignStatus.APPROVED.equals(signStatus)) {
-            if (activity.getMaxNum() != null && activity.getSignNum() >= activity.getMaxNum()) {
-                throw new BizException("活动名额已满，无法继续通过");
-            }
-            sign.setSignStatus(ActivitySignStatus.APPROVED);
-        } else if (ActivitySignStatus.REJECTED.equals(signStatus)) {
-            sign.setSignStatus(ActivitySignStatus.REJECTED);
-            sign.setIsCheckin("0");
-            sign.setArrivalConfirmed("0");
-            sign.setReturnConfirmed("0");
-        } else if (ActivitySignStatus.CANCELED.equals(signStatus)) {
-            sign.setSignStatus(ActivitySignStatus.CANCELED);
-            sign.setIsCheckin("0");
-            sign.setArrivalConfirmed("0");
-            sign.setReturnConfirmed("0");
-        } else {
+        if (!acceptsChanges(activity) || isExpired(activity)) {
+            throw new BizException("活动已关闭或已过期，无法处理报名");
+        }
+        boolean approving = ActivitySignStatus.APPROVED.equals(signStatus);
+        if (!approving && !ActivitySignStatus.REJECTED.equals(signStatus) && !ActivitySignStatus.CANCELED.equals(signStatus)) {
             throw new BizException("报名状态不合法");
         }
-        if (ActivitySignStatus.APPROVED.equals(beforeStatus)
-                && (ActivitySignStatus.REJECTED.equals(signStatus) || ActivitySignStatus.CANCELED.equals(signStatus))) {
-            sign.setIsCheckin("0");
+        if (signStatus.equals(sign.getSignStatus())) {
+            refreshActivityCapacityAndStatus(activity);
+            return sign;
+        }
+        if (!ActivitySignStatus.PENDING_CONFIRM.equals(sign.getSignStatus())
+                && !ActivitySignStatus.APPROVED.equals(sign.getSignStatus())) {
+            throw new BizException("当前报名已失效，请重新报名");
+        }
+        if (approving && activity.getMaxNum() != null && approvedCount(activity) >= activity.getMaxNum()) {
+            throw new BizException("活动名额已满，无法继续通过");
         }
 
+        sign.setSignStatus(signStatus);
+        if (!approving) resetAttendance(sign);
         ActivitySign saved = activitySignRepository.save(sign);
+        refreshActivityCapacityAndStatus(activity);
         if (!sign.getUserId().equals(currentUserId)) {
-            String actionText = ActivitySignStatus.APPROVED.equals(signStatus) ? "已通过" : "未通过";
+            String actionText = approving ? "已通过" : "未通过";
             messageNotifyService.send(sign.getUserId(), "ACTIVITY", "你报名的活动" + actionText + "：" + activity.getTitle(), "ACTIVITY", activity.getActivityId());
         }
-        refreshActivityCapacityAndStatus(activity);
         return saved;
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Activity closeSignup(CurrentUser currentUser, Long activityId) {
         Long currentUserId = requireCurrentUserId(currentUser);
-        InputValidator.positiveId(activityId, "活动ID");
-        Activity activity = getActivity(activityId);
+        Activity activity = lockActivity(activityId);
         if (!activity.getUserId().equals(currentUserId)) {
             throw new BizException("无权关闭报名");
         }
         if (!ActivityReviewStatus.APPROVED.equals(activity.getReviewStatus())) {
             throw new BizException("仅审核通过活动可关闭报名");
         }
+        if (ActivityStatus.CANCELED.equals(resolveActivityStatus(activity))) {
+            throw new BizException("活动已取消");
+        }
+        activity.setSignNum(approvedCount(activity));
         activity.setActivityStatus(ActivityStatus.ENDED);
         activity.setStatus(ActivityStatus.ENDED);
         return activityRepository.save(activity);
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void cancelMySign(CurrentUser currentUser, Long activityId) {
         Long currentUserId = requireCurrentUserId(currentUser);
-        InputValidator.positiveId(activityId, "活动ID");
-        Activity activity = getActivity(activityId);
-        String activityStatus = resolveActivityStatus(activity);
-        if (ActivityStatus.CANCELED.equals(activityStatus) || ActivityStatus.ENDED.equals(activityStatus) || isExpired(activity)) {
+        Activity activity = lockActivity(activityId);
+        if (!acceptsChanges(activity) || isExpired(activity)) {
             throw new BizException("活动已取消或已结束，无法退出报名");
         }
         ActivitySign sign = activitySignRepository.findByActivityIdAndUserId(activityId, currentUserId)
@@ -312,9 +310,7 @@ public class ActivityService {
             throw new BizException("当前报名状态不可取消");
         }
         sign.setSignStatus(ActivitySignStatus.CANCELED);
-        sign.setIsCheckin("0");
-        sign.setArrivalConfirmed("0");
-        sign.setReturnConfirmed("0");
+        resetAttendance(sign);
         activitySignRepository.save(sign);
         refreshActivityCapacityAndStatus(activity);
     }
@@ -348,10 +344,15 @@ public class ActivityService {
                 .collect(Collectors.toList());
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Activity updateStatus(Long activityId, String status) {
-        InputValidator.positiveId(activityId, "活动ID");
-        Activity activity = getActivity(activityId);
+        Activity activity = lockActivity(activityId);
         String normalizedStatus = normalizeActivityStatus(status);
+        String current = resolveActivityStatus(activity);
+        boolean closing = ActivityStatus.CANCELED.equals(normalizedStatus) || ActivityStatus.ENDED.equals(normalizedStatus);
+        if (!closing && (ActivityStatus.CANCELED.equals(current) || ActivityStatus.ENDED.equals(current) || isExpired(activity))) {
+            throw new BizException("活动已取消或已结束，无法重新开放");
+        }
         activity.setActivityStatus(normalizedStatus);
         activity.setStatus(normalizedStatus);
         if (ActivityStatus.PENDING_REVIEW.equals(normalizedStatus)) {
@@ -361,31 +362,26 @@ public class ActivityService {
         } else {
             activity.setReviewStatus(ActivityReviewStatus.APPROVED);
         }
+        refreshActivityCapacityAndStatus(activity);
         return activityRepository.save(activity);
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Activity review(Long activityId, String reviewStatus) {
-        InputValidator.positiveId(activityId, "活动ID");
-        Activity activity = getActivity(activityId);
         if (ActivityReviewStatus.APPROVED.equals(reviewStatus)) {
-            activity.setReviewStatus(ActivityReviewStatus.APPROVED);
-            activity.setActivityStatus(ActivityStatus.SIGNUP_OPEN);
-            activity.setStatus(ActivityStatus.SIGNUP_OPEN);
-        } else if (ActivityReviewStatus.REJECTED.equals(reviewStatus)) {
-            activity.setReviewStatus(ActivityReviewStatus.REJECTED);
-            activity.setActivityStatus(ActivityStatus.REVIEW_REJECTED);
-            activity.setStatus(ActivityStatus.REVIEW_REJECTED);
-        } else {
-            throw new BizException("审核状态不合法");
+            return updateStatus(activityId, ActivityStatus.SIGNUP_OPEN);
         }
-        return activityRepository.save(activity);
+        if (ActivityReviewStatus.REJECTED.equals(reviewStatus)) {
+            return updateStatus(activityId, ActivityStatus.REVIEW_REJECTED);
+        }
+        throw new BizException("审核状态不合法");
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void delete(CurrentUser currentUser, Long activityId, boolean isAdmin) {
         Long currentUserId = requireCurrentUserId(currentUser);
         boolean adminMode = requireAdminModeIfRequested(currentUser, isAdmin);
-        InputValidator.positiveId(activityId, "活动ID");
-        Activity activity = getActivity(activityId);
+        Activity activity = lockActivity(activityId);
         boolean isOwner = activity.getUserId().equals(currentUserId);
         if (!isOwner && !adminMode) {
             throw new BizException("无权删除活动");
@@ -394,6 +390,7 @@ public class ActivityService {
             activityRepository.delete(activity);
             return;
         }
+        activity.setSignNum(approvedCount(activity));
         activity.setActivityStatus(ActivityStatus.CANCELED);
         activity.setStatus(ActivityStatus.CANCELED);
         activityRepository.save(activity);
@@ -543,17 +540,40 @@ public class ActivityService {
         return map;
     }
 
+    // All writers take the parent lock before reading any sign, including attendance
+    // updates that Hibernate writes back as a whole row.
+    private Activity lockActivity(Long activityId) {
+        InputValidator.positiveId(activityId, "活动ID");
+        return activityRepository.findLockedByActivityId(activityId).orElseThrow(() -> new BizException("活动不存在"));
+    }
+
+    private void resetAttendance(ActivitySign sign) {
+        sign.setIsCheckin("0");
+        sign.setArrivalConfirmed("0");
+        sign.setReturnConfirmed("0");
+        sign.setArrivalConfirmTime(null);
+        sign.setReturnConfirmTime(null);
+    }
+
+    private boolean acceptsChanges(Activity activity) {
+        String status = resolveActivityStatus(activity);
+        return ActivityReviewStatus.APPROVED.equals(activity.getReviewStatus())
+                && (ActivityStatus.SIGNUP_OPEN.equals(status) || ActivityStatus.FULL.equals(status));
+    }
+
+    private int approvedCount(Activity activity) {
+        return Math.toIntExact(activitySignRepository.countByActivityIdAndSignStatus(
+                activity.getActivityId(), ActivitySignStatus.APPROVED));
+    }
+
     private void refreshActivityCapacityAndStatus(Activity activity) {
-        int approvedCount = (int) activitySignRepository.countByActivityIdAndSignStatus(activity.getActivityId(), ActivitySignStatus.APPROVED);
-        activity.setSignNum(approvedCount);
-        if (activity.getMaxNum() != null && approvedCount >= activity.getMaxNum()) {
-            activity.setActivityStatus(ActivityStatus.FULL);
-            activity.setStatus(ActivityStatus.FULL);
-        } else if (ActivityReviewStatus.APPROVED.equals(activity.getReviewStatus())) {
-            activity.setActivityStatus(ActivityStatus.SIGNUP_OPEN);
-            activity.setStatus(ActivityStatus.SIGNUP_OPEN);
-        }
-        activityRepository.save(activity);
+        int count = approvedCount(activity);
+        activity.setSignNum(count);
+        if (!acceptsChanges(activity) || isExpired(activity)) return;
+        String status = activity.getMaxNum() != null && count >= activity.getMaxNum()
+                ? ActivityStatus.FULL : ActivityStatus.SIGNUP_OPEN;
+        activity.setActivityStatus(status);
+        activity.setStatus(status);
     }
 
     private String resolveActivityStatus(Activity activity) {

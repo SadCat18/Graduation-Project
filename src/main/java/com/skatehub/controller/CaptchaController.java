@@ -17,7 +17,7 @@ import javax.imageio.ImageIO;
 import java.awt.*;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
-import java.util.Random;
+import java.security.SecureRandom;
 import java.util.concurrent.TimeUnit;
 
 @RestController
@@ -27,7 +27,7 @@ import java.util.concurrent.TimeUnit;
 public class CaptchaController {
 
     private static final String CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-    private static final Random RANDOM = new Random();
+    private static final SecureRandom RANDOM = new SecureRandom();
     private final StringRedisTemplate stringRedisTemplate;
 
     @GetMapping(value = "/captcha", produces = MediaType.IMAGE_PNG_VALUE)
