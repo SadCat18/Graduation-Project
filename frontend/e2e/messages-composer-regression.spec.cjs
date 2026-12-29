@@ -1,5 +1,14 @@
 const { test, expect } = require('@playwright/test')
 
+async function chooseMessageAction(page, row, name) {
+  const bubble = row.locator('.message-bubble')
+  await bubble.scrollIntoViewIfNeeded()
+  await bubble.click({ button: 'right' })
+  const menu = page.locator('.bubble-context-menu')
+  await menu.getByRole('menuitem', { name, exact: true }).click()
+  await expect(menu).toHaveCount(0)
+}
+
 // Synthetic sender only. The intercepted server changes readStatus independently of /read.
 async function mockThread(page, viewport) {
   await page.setViewportSize(viewport)
@@ -60,6 +69,19 @@ async function mockThread(page, viewport) {
   })
 
   return { history, thread, reads, unexpected }
+}
+
+async function mockMediaThread(page, viewport) {
+  const thread = await mockThread(page, viewport)
+  const ok = data => route => route.fulfill({ json: { code: 200, data } })
+  await page.route('**/api/messages/settings', ok({}))
+  await page.route('**/api/messages/quick-replies', ok([]))
+  await page.route('**/api/messages/stream', route => route.abort())
+  await page.route('**' + thread.thread + '/spark/detail', ok({}))
+  await page.route('**' + thread.thread + '/typing', ok(null))
+  // These scenarios start at the newest attachment, not the first unread divider.
+  for (const message of thread.history) message.readStatus = '1'
+  return thread
 }
 
 async function expectVisibleReceipt(page, id) {
@@ -566,7 +588,7 @@ test.describe('received image preview', () => {
 })
 
 for (const width of [390, 1440]) test(`quoted replies and private stickers at ${width}px`, async ({ page }, info) => {
-  const { thread, history, unexpected } = await mockThread(page, { width, height: 844 })
+  const { thread, history, unexpected } = await mockMediaThread(page, { width, height: 844 })
   if (width === 390) await page.addInitScript(() => localStorage.setItem('skatehub.color-mode', 'dark'))
   const read = name => require('node:fs').readFileSync(require('node:path').join(__dirname, '../public/stickers', name + '.png'))
   const png = read('skateboard')
@@ -636,6 +658,17 @@ for (const width of [390, 1440]) test(`quoted replies and private stickers at ${
       files.set(messageId, bytes)
       Object.assign(message, { content: '[图片]', attachment: attachment(bytes), messageType: 'image',
         replyTo: { available: true, messageId: 60, mine: false, preview: '[图片]' } })
+    } else if (req.postDataJSON().messageType === 'sticker') {
+      const payload = messageId === 64
+        ? { source: 'builtin', pack: 'fluent-3d', key: 'thumbs_up', label: '赞' }
+        : { source: 'personal', stickerId: 1 }
+      expect(req.postDataJSON()).toEqual({ messageType: 'sticker', payload, replyToMessageId: 60 })
+      if (payload.source === 'personal') {
+        files.set(messageId, png)
+        message.attachment = attachment(png)
+      }
+      Object.assign(message, { messageType: 'sticker', payload, content: '[表情]',
+        replyTo: { available: true, messageId: 60, mine: false, preview: '[图片]' } })
     } else {
       expect(req.postDataJSON()).toEqual({ content: '文字草稿', replyToMessageId: 61 })
       message.content = '文字草稿'
@@ -651,54 +684,80 @@ for (const width of [390, 1440]) test(`quoted replies and private stickers at ${
   await row(60).locator('.thumbnail').click()
   await button('关闭').click()
   await input.fill('文字草稿')
-  await button('收藏表情').click()
+  await chooseMessageAction(page, row(60), '收藏表情')
   await expect(page.getByText('已添加到我的表情')).toBeVisible()
-  await button('收藏表情').click()
+  await chooseMessageAction(page, row(60), '收藏表情')
   await expect(page.getByText('该表情已添加')).toBeVisible()
-  await row(60).getByText('引用').click()
+  await chooseMessageAction(page, row(60), '引用回复')
   await button('表情包').click()
-  await expect(page.locator('.tiles img')).toHaveCount(20)
+  const classic = page.getByRole('tab', { name: '经典立体' })
+  await classic.click()
+  await expect(page.locator('.tiles img')).toHaveCount(32)
+  await expect(page.locator('.tiles img:not([src*="/fluent-3d/"])')).toHaveCount(20)
   await expect.poll(() => page.locator('.tiles img').evaluateAll(images => images.every(img => img.naturalWidth > 0))).toBe(true)
   await expect(page.locator('.stickers')).toBeInViewport({ ratio: 1 })
   await page.screenshot({ path: info.outputPath('builtins.png') })
-  await button('赞').click()
+  await button('关闭表情包').click()
+  // Rich stickers now send by ID. Keep the multipart preview and byte checks as separate actions.
+  const chooseImage = buffer => page.locator('.composer input[type=file][accept^=".jpg"]').setInputFiles({
+    name: 'image.png', mimeType: 'image/png', buffer
+  })
+  await expect(input).toHaveValue('文字草稿')
+  await input.clear()
+  await chooseImage(read('thumbs_up'))
   await expect(page.locator('.chosen-file img')).toBeVisible()
   await expect(page.locator('.pending-quote')).toContainText('测试会话：[图片]')
   expect(history).toHaveLength(60)
   await button('发附件').click()
   await expect(row(61).locator('blockquote')).toHaveText('测试会话：[图片]')
-  await expect(input).toHaveValue('文字草稿')
-  await row(61).getByText('引用').click()
+  await input.fill('文字草稿')
+  await chooseMessageAction(page, row(61), '引用回复')
   await input.press('Enter')
   await expect(row(62).locator('blockquote')).toHaveText('我：[图片]')
   await page.reload()
   await expect(row(62).locator('blockquote')).toHaveText('我：[图片]')
-  await row(60).getByText('引用').click()
+  await chooseMessageAction(page, row(60), '引用回复')
   await button('表情包').click()
-  await button('我的').click()
+  await page.getByRole('tab', { name: '我的' }).click()
   await button('重新加载表情1').click()
   await expect(page.locator('.tiles img')).toHaveCount(1)
-  await page.locator('.stickers input').setInputFiles({ name: '爱心.png', mimeType: 'image/png', buffer: local })
+  await page.locator('.stickers input[type=file]').setInputFiles({ name: '爱心.png', mimeType: 'image/png', buffer: local })
   await expect(page.locator('.tiles img')).toHaveCount(2)
   await page.screenshot({ path: info.outputPath('personal.png') })
   const url = await page.locator('.tiles img').first().getAttribute('src')
   await button('管理').click()
   page.once('dialog', dialog => dialog.accept())
-  await button('移除表情1').click()
+  await page.locator('.saved-tile').first().getByTitle('删除').click()
   await expect(page.locator('.tiles img')).toHaveCount(1)
   expect(await page.evaluate(src => fetch(src).then(() => true, () => false), url)).toBe(false)
   await button('完成').click()
-  await button('选择表情1').click()
+  await button('关闭表情包').click()
+  await chooseImage(png)
   await button('发附件').click()
   await expect(row(63).locator('blockquote')).toHaveText('测试会话：[图片]')
   await expect(row(63).locator('.thumbnail img')).toBeVisible()
+  await input.fill('文字草稿')
+  for (const id of [64, 65]) {
+    await chooseMessageAction(page, row(60), '引用回复')
+    await button('表情包').click()
+    if (id === 64) {
+      await classic.click()
+      await page.locator('.pack-tile[title="赞"]').click()
+    } else {
+      await page.getByRole('tab', { name: '我的' }).click()
+      await button('选择表情1').click()
+    }
+    await expect(row(id).locator('blockquote')).toHaveText('测试会话：[图片]')
+    await expect(row(id).locator('.sticker-img')).toBeVisible()
+    await expect(input).toHaveValue('文字草稿')
+  }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await page.screenshot({ path: info.outputPath('sent.png') })
   expect(unexpected).toEqual([])
 })
 
 for (const width of [320, 390, 430, 1440]) test('voice chat at ' + width, async ({ page }, info) => {
-  const { history, thread } = await mockThread(page, { width, height: 800 })
+  const { history, thread } = await mockMediaThread(page, { width, height: 800 })
   if (width === 390) await page.addInitScript(() => localStorage.setItem('skatehub.color-mode', 'dark'))
   await page.addInitScript(() => {
     navigator.mediaDevices.getUserMedia = async () => {
@@ -763,7 +822,7 @@ for (const width of [320, 390, 430, 1440]) test('voice chat at ' + width, async 
   await expect(page.locator('.composer-error')).toContainText('麦克风权限')
   if (width < 760) await page.mouse.up()
   await page.evaluate(() => { window.allowMic = true })
-  await page.locator('[data-message-id="59"] .message-action').click()
+  await chooseMessageAction(page, page.locator('[data-message-id="59"]'), '引用回复')
   if (width < 760) {
     await press()
     await expect(page.locator('.hold-meter i')).toHaveCount(21)
@@ -819,7 +878,7 @@ for (const width of [320, 390, 430, 1440]) test('voice chat at ' + width, async 
   await voice.click()
   await expect(voice).toContainText('播放语音')
   expect(loads).toBe(1)
-  await row.locator('.message-action').click()
+  await chooseMessageAction(page, row, '引用回复')
   await expect(page.locator('.pending-quote')).toContainText('[语音]')
   if (width === 1440) {
     const listened = []
@@ -871,7 +930,7 @@ for (const width of [320, 390, 430, 1440]) test('voice chat at ' + width, async 
   await page.mouse.up()
   expect(sends).toBe(2)
   await btn('返回会话列表').click()
-  await expect(page.getByPlaceholder('搜索会话')).toBeVisible()
+  await expect(page.getByRole('searchbox', { name: '搜索私信会话' })).toBeVisible()
   expect(await page.evaluate(() => window.track.readyState)).toBe('ended')
   await expect(page.locator('.topbar')).toBeVisible()
   await expect(page.locator('.site-footer')).toBeVisible()
@@ -879,7 +938,7 @@ for (const width of [320, 390, 430, 1440]) test('voice chat at ' + width, async 
 })
 
 for (const width of [390, 1440]) test('private video capture and playback at ' + width, async ({ page }, info) => {
-  const { history, thread } = await mockThread(page, { width, height: 844 })
+  const { history, thread } = await mockMediaThread(page, { width, height: 844 })
   if (width === 390) await page.addInitScript(() => localStorage.setItem('skatehub.color-mode', 'dark'))
   const button = name => page.getByRole('button', { name, exact: true })
   const bytes = Buffer.from(await page.evaluate(async () => {
@@ -958,7 +1017,7 @@ for (const width of [390, 1440]) test('private video capture and playback at ' +
   const received = page.locator('[data-message-id="59"]')
   const input = page.locator('.composer textarea')
   await input.fill('保留文字草稿')
-  await received.getByText('引用').click()
+  await chooseMessageAction(page, received, '引用回复')
   await expect(page.locator('.pending-quote')).toContainText('[视频]')
   if (width === 390) await button('录制语音').click()
   const attach = button('选择图片或文件')

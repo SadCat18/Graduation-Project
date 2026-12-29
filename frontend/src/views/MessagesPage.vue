@@ -267,7 +267,7 @@
             <button type="button" :disabled="sendingMessage" @click="retryAllFailed">一键全部重发</button>
           </div>
 
-          <div ref="messageScroller" class="message-scroll" @scroll="handleMessageScroll">
+          <div ref="messageScroller" class="message-scroll" @scroll="handleMessageScroll" @wheel.passive="closeContextMenu">
             <button
               v-if="hasMoreMessages"
               class="load-older"
@@ -305,7 +305,7 @@
                     mine: isMine(message),
                     failed: message.deliveryStatus === 'failed',
                     grouped: isGroupedRow(index),
-                    highlighted: highlightedMessageId === message.messageId,
+                    highlighted: !!message.messageId && highlightedMessageId === message.messageId,
                     selected: multiSelectMode && selectedMessageIds.has(message.messageId)
                   }"
                   @click="multiSelectMode && message.messageId && toggleSelectMessage(message.messageId)"
@@ -330,10 +330,15 @@
                     <div
                       class="message-bubble"
                       :class="{ 'bubble-clear': message.messageType === 'sticker' || message.messageType === 'card' || message.messageType === 'forward' }"
-                      @contextmenu.prevent="message.messageId && openContextMenu($event, message)"
-                      @pointerdown="message.messageId && startLongPress($event, message)"
+                      :tabindex="message.messageId ? 0 : undefined"
+                      :aria-haspopup="message.messageId ? 'menu' : undefined"
+                      @contextmenu.prevent="openContextMenu($event, message)"
+                      @keydown.shift.f10.prevent="openContextMenu($event, message)"
+                      @pointerdown="startLongPress($event, message)"
+                      @pointermove="checkLongPress"
                       @pointerup="cancelLongPress"
                       @pointercancel="cancelLongPress"
+                      @click.capture="suppressLongPressClick"
                       @dblclick="(!message.messageType || message.messageType === 'text') && openReader(message.content)"
                     >
                       <button v-if="message.messageType === 'voice'" type="button" class="voice-play"
@@ -397,17 +402,8 @@
                       <button v-if="message.deliveryStatus === 'cancelled'" type="button" class="message-action" @click.stop="dismissCancelledMessage(message.clientId)">移除</button>
                       <em v-else-if="message.deliveryStatus === 'failed'">发送失败</em>
                       <em v-else-if="isMine(message) && message.deliveryStatus !== 'sending'">{{ message.readStatus === '1' ? '已读' : '已发送' }}</em>
-                      <button v-if="message.messageId" class="message-action" type="button" @click.stop="reply(message)">引用</button>
-                      <button v-if="message.messageId" class="message-action" type="button" @click.stop="toggleReactionPicker(message.messageId)">表态</button>
-                      <button v-if="message.messageId" class="message-action" type="button" @click.stop="copyMessage(message)">复制</button>
-                      <button v-if="message.messageId" class="message-action" type="button" @click.stop="toggleStar(message)">{{ message.starred ? '已收藏' : '收藏' }}</button>
-                      <button v-if="message.messageId && (!message.messageType || message.messageType === 'text')" class="message-action" type="button" @click.stop="openAiCoach(message)">问AI</button>
-                      <button v-if="message.messageId" class="message-action" type="button" @click.stop="enterMultiSelect(message.messageId)">多选</button>
-                      <button v-if="message.messageId && !isMine(message)" class="message-action" type="button" @click.stop="reportTarget = message">举报</button>
-                      <button v-if="message.messageId && (message.messageType === 'image' || message.messageType === 'sticker') && !isMine(message)"
-                        type="button" class="message-action" :disabled="savingSticker" @click.stop="saveSticker(message)">收藏表情</button>
                     </span>
-                    <div v-if="reactionPickerMsgId === message.messageId" class="reaction-picker" @click.stop>
+                    <div v-if="message.messageId && reactionPickerMsgId === message.messageId" class="reaction-picker" @click.stop>
                       <button v-for="em in REACTION_EMOJIS" :key="em" type="button" @click="toggleReaction(message, em)">{{ em }}</button>
                     </div>
                     <button v-if="message.deliveryStatus === 'failed' && message.replyTo" class="message-action"
@@ -432,21 +428,28 @@
               有新消息
             </button>
           </div>
-          <div
-            v-if="contextMenu.open && contextMenu.message"
-            class="bubble-context-menu"
-            role="menu"
-            :style="{ left: contextMenu.x + 'px', top: contextMenu.y + 'px' }"
-            @click.stop
-          >
-            <button type="button" role="menuitem" @click="reply(contextMenu.message); contextMenu.open = false">引用回复</button>
-            <button type="button" role="menuitem" @click="copyMessage(contextMenu.message); contextMenu.open = false">复制内容</button>
-            <button type="button" role="menuitem" @click="toggleReactionPicker(contextMenu.message.messageId); contextMenu.open = false">快捷表态</button>
-            <button type="button" role="menuitem" @click="toggleStar(contextMenu.message); contextMenu.open = false">{{ contextMenu.message.starred ? '取消收藏' : '收藏消息' }}</button>
-            <button type="button" role="menuitem" @click="enterMultiSelect(contextMenu.message.messageId); contextMenu.open = false">多选转发</button>
-            <button v-if="!contextMenu.message.messageType || contextMenu.message.messageType === 'text'" type="button" role="menuitem" @click="openAiCoach(contextMenu.message); contextMenu.open = false">问 AI 教练</button>
-            <button v-if="!isMine(contextMenu.message)" type="button" role="menuitem" @click="reportTarget = contextMenu.message; contextMenu.open = false">举报消息</button>
-          </div>
+          <Teleport to="body">
+            <div
+              v-if="contextMenu.message"
+              ref="bubbleMenu"
+              class="bubble-context-menu"
+              role="menu"
+              aria-label="消息操作"
+              :class="{ compact: menuActions.length <= 6, above: contextMenu.above }"
+              :style="{ left: contextMenu.x + 'px', top: contextMenu.y + 'px', '--tip-x': contextMenu.tip + 'px' }"
+              @pointerdown.stop
+              @click.stop="closeContextMenu"
+            >
+              <button v-for="item in menuActions" :key="item.label" type="button" role="menuitem"
+                :aria-label="item.label" :disabled="item.disabled" @click="item.run()">
+                <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                  stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+                  <path :d="item.icon" />
+                </svg>
+                {{ item.text }}
+              </button>
+            </div>
+          </Teleport>
 
           <div v-if="multiSelectMode" class="multi-select-bar">
             <span>已选 {{ selectedMessageIds.size }} 条</span>
@@ -879,8 +882,9 @@ const reactionPickerMsgId = ref(null)
 const highlightedMessageId = ref(null)
 const firstUnreadMessageId = ref(null)
 const viewingHistoricalContext = ref(false)
-const contextMenu = reactive({ open: false, x: 0, y: 0, message: null })
-let longPressTimer = null
+const contextMenu = reactive({ x: 0, y: 0, tip: 0, above: false, message: null })
+const bubbleMenu = ref(null)
+let longPress = null
 let contextJumpSequence = 0
 let profileCardSequence = 0
 let extrasLoadSequence = 0
@@ -980,30 +984,84 @@ function saveFailedQueueFor(conversationId, leaving = false) {
 function dismissCancelledMessage(clientId) {
   messages.value = messages.value.filter(m => m.clientId !== clientId)
 }
-function openContextMenu(event, message) {
-  const menuW = 148
-  const menuH = 260
-  const x = Math.min(Math.max(8, event.clientX), Math.max(8, window.innerWidth - menuW - 8))
-  const y = Math.min(Math.max(8, event.clientY), Math.max(8, window.innerHeight - menuH - 8))
-  contextMenu.x = x
-  contextMenu.y = y
+const menuActions = computed(() => {
+  const m = contextMenu.message
+  if (!m) return []
+  const items = [
+    { label: '复制内容', text: '复制', run: () => copyMessage(m),
+      icon: 'M9 8h10a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2ZM16 5V4a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 1 2' },
+    { label: '引用回复', text: '引用', run: () => reply(m),
+      icon: 'M10 5 3 11l7 6v-4c5.3 0 8.4 1.3 11 6-.4-7.2-4.1-10.5-11-11Z' },
+    { label: '快捷表态', text: '表态', run: () => toggleReactionPicker(m.messageId),
+      icon: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM8.5 9.5v1m7-1v1M8 14a4.8 4.8 0 0 0 8 0' },
+    { label: m.starred ? '取消收藏' : '收藏消息', text: m.starred ? '取消收藏' : '收藏', run: () => toggleStar(m),
+      icon: 'm12 2.5 3 6 6.5 1-4.7 4.6 1.1 6.6L12 17.6l-5.9 3.1 1.1-6.6-4.7-4.6 6.5-1Z' },
+    { label: '多选转发', text: '多选', run: () => enterMultiSelect(m.messageId),
+      icon: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM7.5 12l3 3 6-6' }
+  ]
+  if (!m.messageType || m.messageType === 'text') {
+    items.push({ label: '问 AI 教练', text: '问 AI', run: () => openAiCoach(m),
+      icon: 'M10 4c1.2 6 2.6 7.4 8.5 8.5C12.6 13.6 11.2 15 10 21c-1.2-6-2.6-7.4-8.5-8.5C7.4 11.4 8.8 10 10 4ZM19 2v6m-3-3h6' })
+  }
+  if (!isMine(m)) {
+    if (['image', 'sticker'].includes(m.messageType)) {
+      items.push({ label: '收藏表情', text: '存表情', disabled: savingSticker.value, run: () => saveSticker(m),
+        icon: 'M12 21H6a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v6M8 9v1m7-1v1m-8 4q2 2.5 5 2M18 14v8m-4-4h8' })
+    }
+    items.push({ label: '举报消息', text: '举报', run: () => { reportTarget.value = m },
+      icon: 'M5 22V4c5-4 9 4 15 0v10c-6 4-10-4-15 0' })
+  }
+  return items
+})
+async function openContextMenu(event, message) {
+  cancelLongPress()
+  if (!message.messageId || multiSelectMode.value) return
+  const keyboard = event.type === 'keydown' || (!event.clientX && !event.clientY)
+  const rect = event.currentTarget?.getBoundingClientRect()
+  reactionPickerMsgId.value = null
   contextMenu.message = message
-  contextMenu.open = true
+  await nextTick()
+  const menu = bubbleMenu.value
+  if (!menu) return
+  const width = menu.offsetWidth
+  const height = menu.offsetHeight
+  const anchor = rect && (keyboard || rect.width < width) ? (rect.left + rect.right) / 2 : event.clientX
+  const top = rect?.top ?? event.clientY
+  const bottom = rect?.bottom ?? event.clientY
+  contextMenu.above = top >= height + 20
+  const y = contextMenu.above ? top - height - 10 : bottom + 10
+  contextMenu.x = Math.max(8, Math.min(anchor - width / 2, window.innerWidth - width - 8))
+  contextMenu.tip = Math.max(18, Math.min(anchor - contextMenu.x, width - 18))
+  contextMenu.y = Math.max(8, Math.min(y, window.innerHeight - height - 8))
+  if (keyboard) menu.querySelector('button')?.focus({ preventScroll: true })
 }
 function closeContextMenu() {
-  contextMenu.open = false
   contextMenu.message = null
 }
+function dismissMessageActions(event) {
+  if (event.type === 'keydown' && event.key !== 'Escape') return
+  closeContextMenu()
+  if (!event.target?.closest?.('.reaction-picker')) reactionPickerMsgId.value = null
+}
 function startLongPress(event, message) {
-  if (event.pointerType === 'mouse') return
-  clearTimeout(longPressTimer)
-  longPressTimer = window.setTimeout(() => {
-    openContextMenu({ clientX: event.clientX, clientY: event.clientY }, message)
-  }, 500)
+  cancelLongPress()
+  if (!message.messageId || multiSelectMode.value || event.pointerType === 'mouse' || event.isPrimary === false) return
+  const { clientX, clientY, currentTarget } = event
+  longPress = { clientX, clientY, timer: window.setTimeout(() => {
+    openContextMenu({ clientX, clientY, currentTarget }, message)
+  }, 500) }
+}
+function checkLongPress(event) {
+  if (longPress && Math.hypot(event.clientX - longPress.clientX, event.clientY - longPress.clientY) > 10) cancelLongPress()
 }
 function cancelLongPress() {
-  clearTimeout(longPressTimer)
-  longPressTimer = null
+  if (longPress) clearTimeout(longPress.timer)
+  longPress = null
+}
+function suppressLongPressClick(event) {
+  if (!contextMenu.message) return
+  event.preventDefault()
+  event.stopPropagation()
 }
 let draftRevision = 0
 watch(messageInput, () => {
@@ -1837,6 +1895,7 @@ function changeThread(id, { skipPersist = false } = {}) {
   viewingHistoricalContext.value = false
   annotateState.open = false
   profileCard.value = null
+  cancelLongPress()
   closeContextMenu()
   sseGapPending = false
   gapResumeCursor = null
@@ -2348,6 +2407,7 @@ async function refreshOlderReceipt(id, firstFetchedId, lastReadId, current) {
 }
 
 function handleMessageScroll() {
+  cancelLongPress()
   if (isNearBottom()) {
     hasNewMessages.value = false
   }
@@ -3005,7 +3065,8 @@ function fitKeyboard() {
 onMounted(async () => {
   restoreDrafts()
   fitKeyboard()
-  document.addEventListener('pointerdown', closeContextMenu)
+  document.addEventListener('pointerdown', dismissMessageActions)
+  document.addEventListener('keydown', dismissMessageActions)
   window.visualViewport?.addEventListener('resize', fitKeyboard)
   window.visualViewport?.addEventListener('scroll', fitKeyboard)
   window.addEventListener('pagehide', cancelVoice)
@@ -3030,8 +3091,9 @@ onBeforeUnmount(() => {
   persistDrafts()
   clearPendingAnnotatedReply()
   clearAttachment()
-  clearTimeout(longPressTimer)
-  document.removeEventListener('pointerdown', closeContextMenu)
+  cancelLongPress()
+  document.removeEventListener('pointerdown', dismissMessageActions)
+  document.removeEventListener('keydown', dismissMessageActions)
   thumbnails.clear()
   media.abort()
   window.visualViewport?.removeEventListener('resize', fitKeyboard)
@@ -3641,7 +3703,10 @@ onBeforeUnmount(() => {
   justify-content: space-between;
 }
 .voice-label { position: absolute; clip-path: inset(50%); }
-.message-bubble { position: relative; }
+.message-bubble { position: relative; -webkit-touch-callout: none; }
+@media (pointer: coarse) {
+  .message-bubble { -webkit-user-select: none; user-select: none; }
+}
 .unheard { position: absolute; top: calc(50% - 4px); right: -13px; width: 8px; height: 8px; background: #f14848; border-radius: 50%; }
 .sounding path:nth-child(2) { animation: sound .8s infinite alternate; }
 .sounding path:last-child { animation: sound .8s .25s infinite alternate; }
@@ -4364,28 +4429,57 @@ onBeforeUnmount(() => {
 }
 .bubble-context-menu {
   position: fixed;
-  z-index: 95;
-  display: flex;
-  flex-direction: column;
-  min-width: 142px;
-  padding: 5px;
-  border-radius: 12px;
-  background: var(--night-surface, #ffffff);
-  color: var(--text, #18181b);
-  border: 1px solid var(--line, #e2e8f0);
-  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.22);
+  z-index: 2000;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  width: min(276px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  box-sizing: border-box;
+  padding: 6px;
+  border-radius: 13px;
+  background: #303133;
+  color: #fff;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, .16);
+}
+.bubble-context-menu::before {
+  content: '';
+  position: absolute;
+  left: var(--tip-x);
+  top: 0;
+  width: 11px;
+  height: 11px;
+  background: inherit;
+  transform: translate(-50%, -50%) rotate(45deg);
+}
+.bubble-context-menu.above::before { top: 100%; }
+@media (max-height: 148px) {
+  .bubble-context-menu { overflow-y: auto; }
+}
+.bubble-context-menu.compact {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: min(214px, calc(100vw - 16px));
 }
 .bubble-context-menu button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 60px;
+  padding: 5px 0;
   border: 0;
-  background: transparent;
-  color: inherit;
-  text-align: left;
-  padding: 7px 11px;
   border-radius: 8px;
-  font-size: 13px;
+  color: inherit;
+  background: transparent;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.2;
   cursor: pointer;
+  box-shadow: none;
+  transform: none;
 }
-.bubble-context-menu button:hover { background: var(--night-surface-muted, #f1f5f9); }
+.bubble-context-menu button::before { display: none; }
+.bubble-context-menu button:is(:hover, :focus-visible, :active) { background: #ffffff19; }
 .back-latest-tip { background: #0f766e !important; color: #ffffff !important; }
 /* WCAG AA contrast hardening for Night Deck theme */
 .message-thread.theme-night_deck .message-bubble { color: #f8fafc; }

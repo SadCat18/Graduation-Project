@@ -191,6 +191,11 @@ describe('MessagesPage runtime behavior', () => {
 
     expect(wrapper.text()).toContain('收到，七点见')
     expect(wrapper.text()).toContain('发送中')
+    const pending = wrapper.get('.message-row.mine')
+    expect(pending.classes()).not.toContain('highlighted')
+    expect(pending.find('.reaction-picker').exists()).toBe(false)
+    await pending.get('.message-bubble').trigger('contextmenu')
+    expect(document.body.querySelector('.bubble-context-menu')).toBeNull()
     expect(api.sendPrivateMessage).toHaveBeenCalledWith(1, { content: '收到，七点见' })
 
     resolveSend({
@@ -808,7 +813,39 @@ it('uses server ownership for equal IDs and keeps the admin retry on the outgoin
   }
 })
 
+async function quoteFromMenu(wrapper) {
+  await wrapper.get('[data-message-id="10"] .message-bubble').trigger('contextmenu')
+  const items = document.body.querySelectorAll('.bubble-context-menu [role="menuitem"]')
+  const quote = Array.from(items).find(item => item.getAttribute('aria-label') === '引用回复')
+  expect(quote).toBeDefined()
+  quote.click()
+  await flushPromises()
+  expect(document.body.querySelector('.bubble-context-menu')).toBeNull()
+}
+
 describe('private replies', () => {
+  it('keeps actions off the row and opens reactions only via the long-press menu', async () => {
+    const wrapper = await mountPage()
+    const row = wrapper.get('[data-message-id="10"]')
+    const bubble = row.get('.message-bubble')
+    expect(row.find('.message-action, .reaction-picker').exists()).toBe(false)
+    expect(document.body.querySelector('.bubble-context-menu')).toBeNull()
+    vi.useFakeTimers()
+    await bubble.trigger('pointerdown', { pointerType: 'touch', clientX: 100, clientY: 100 })
+    await vi.advanceTimersByTimeAsync(600)
+    await bubble.trigger('pointerup', { pointerType: 'touch' })
+    const menu = document.body.querySelector('.bubble-context-menu')
+    expect(menu).not.toBeNull()
+    const items = Array.from(menu.querySelectorAll('[role="menuitem"]'))
+    expect(items.map(item => item.getAttribute('aria-label'))).toEqual(expect.arrayContaining([
+      '引用回复', '复制内容', '快捷表态', '收藏消息', '多选转发', '问 AI 教练', '举报消息'
+    ]))
+    items.find(item => item.getAttribute('aria-label') === '快捷表态').click()
+    await wrapper.vm.$nextTick()
+    expect(row.find('.reaction-picker').exists()).toBe(true)
+    expect(document.body.querySelector('.bubble-context-menu')).toBeNull()
+  })
+
   it('uses mine rather than numeric IDs, quotes only one level and honors a revoked preview on poll', async () => {
     const original = { ...initialMessage, mine: false, senderId: 7, content: '🛹'.repeat(81),
       replyTo: { available: true, mine: true, preview: '<img src=x>' } }
@@ -816,7 +853,7 @@ describe('private replies', () => {
     const wrapper = await mountPage()
     expect(wrapper.get('blockquote').text()).toBe('我：<img src=x>')
     expect(wrapper.find('blockquote img').exists()).toBe(false)
-    await wrapper.get('.message-action').trigger('click')
+    await quoteFromMenu(wrapper)
     expect(wrapper.get('.pending-quote span').text()).toBe('小林：' + '🛹'.repeat(80) + '…')
     await submitMessage(wrapper, '确认')
     expect(api.sendPrivateMessage).toHaveBeenCalledWith(1, { content: '确认', replyToMessageId: 10 })
@@ -830,7 +867,7 @@ describe('private replies', () => {
   it('keeps a rejected text draft and lets the user cancel the invalid reference', async () => {
     const wrapper = await mountPage()
     api.sendPrivateMessage.mockRejectedValueOnce(new Error('引用的消息不可用'))
-    await wrapper.get('.message-action').trigger('click')
+    await quoteFromMenu(wrapper)
     await submitMessage(wrapper, '保留')
     await flushPromises()
     expect(wrapper.get('textarea').element.value).toBe('保留')
@@ -844,7 +881,7 @@ describe('private replies', () => {
     const wrapper = await mountPage()
     const file = new File(['a'], '样例.txt')
     await wrapper.get('textarea').setValue('未发送文字')
-    await wrapper.get('.message-action').trigger('click')
+    await quoteFromMenu(wrapper)
     await choose(wrapper, file)
     api.sendPrivateAttachment.mockRejectedValueOnce(new Error('断线')).mockRejectedValueOnce(new Error('引用的消息不可用'))
     await wrapper.get('form').trigger('submit')
@@ -869,7 +906,7 @@ describe('private replies', () => {
     await wrapper.vm.pollForUpdates()
     await flushPromises()
     expect(wrapper.findAll('blockquote').map(el => el.text())).toEqual(['小林：[图片]', '小林：[图片]'])
-    await wrapper.get('.message-action').trigger('click')
+    await quoteFromMenu(wrapper)
     await wrapper.get('.sticker-toggle').trigger('click')
     await wrapper.vm.selectConversation(2)
     expect(wrapper.find('.pending-quote, .stickers').exists()).toBe(false)
